@@ -4,6 +4,7 @@ import {getFirestore, Timestamp} from "firebase-admin/firestore";
 
 import {respondToAppointment, reviewAppointment} from "./index";
 import {ensureAuthUser} from "./test_auth_helper";
+import {counselorDisplayName} from "./appointment_agreement";
 
 type Callable = {run: (request: {auth?: {uid: string}; data?: Record<string, unknown>}) => Promise<unknown>};
 const db = getFirestore();
@@ -157,4 +158,22 @@ test("concurrent re-schedules to one slot allow exactly one claimant", async () 
   await db.doc(`appointment_user_locks/${studentId}-race`).set({appointmentId: first.id});
   const outcomes = await Promise.allSettled([review.run({auth: {uid: counselorId}, data: payload(first.id, target)}), review.run({auth: {uid: counselorId}, data: payload(second.id, target)})]);
   assert.equal(outcomes.filter((result) => result.status === "fulfilled").length, 1); assert.equal(outcomes.filter((result) => result.status === "rejected").length, 1); assert.equal((await db.collection("appointment_slots").doc(`pacc_${target}`).get()).exists, true);
+});
+
+test("first acting staff member becomes the counselor and is never reassigned or shown by email", async (t) => {
+  // A second counselor serving the same college, so the later action is authorized but must not reassign.
+  const sameCollegeCounselorId = `${prefix}-same-college-counselor`;
+  await Promise.all([ensureAuthUser(sameCollegeCounselorId, true), db.collection("users").doc(sameCollegeCounselorId).set({accessRole: "counselor", name: "Second Counselor", assignedCollegeIds: [college]})]);
+  t.after(() => db.collection("users").doc(sameCollegeCounselorId).delete());
+  const appointment = await seedAppointment("counselor-stamp", {status: "requested"});
+  await review.run({auth: {uid: counselorId}, data: {appointmentId: appointment.id, ...presented.get(appointment.id), action: "confirmed", reply: "See you then."}});
+  let data = (await appointment.get()).data()!;
+  assert.equal(data.counselorId, counselorId); assert.equal(data.counselorName, "Assigned Counselor");
+  presented.set(appointment.id, {expectedScheduledAt: data.scheduledAt.toMillis(), expectedStatus: "confirmed", expectedScheduleRevision: data.scheduleRevision});
+  await review.run({auth: {uid: sameCollegeCounselorId}, data: payload(appointment.id, await futureWeekdaySlot(new Set([data.scheduledAt.toMillis()])))});
+  data = (await appointment.get()).data()!;
+  assert.equal(data.counselorId, counselorId); assert.equal(data.counselorName, "Assigned Counselor");
+  assert.equal(counselorDisplayName({email: "staff@example.com"}), "PACC Counselor");
+  assert.equal(counselorDisplayName({name: "staff@example.com"}), "PACC Counselor");
+  assert.equal(counselorDisplayName({firstName: "Ana", lastName: "Reyes"}), "Ana Reyes");
 });

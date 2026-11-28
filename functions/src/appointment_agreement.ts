@@ -13,6 +13,17 @@ import type {ApprovalAuthority} from "./appointment_approval";
 // The staff side is authorised per appointment (college-scoped approval).
 type StaffAuthorizer = (uid: string, appointment: FirebaseFirestore.DocumentData, input: Record<string, unknown>) => Promise<FirebaseFirestore.DocumentData>;
 type StaffTxAuthorizer = (tx: FirebaseFirestore.Transaction, uid: string, appointment: FirebaseFirestore.DocumentData, input: Record<string, unknown>) => Promise<FirebaseFirestore.DocumentData>;
+
+/** Student-visible counselor name: a profile name, never an email or a generic account label. */
+export function counselorDisplayName(staff: FirebaseFirestore.DocumentData | undefined): string {
+  const name = String(staff?.name ?? `${staff?.firstName ?? ""} ${staff?.lastName ?? ""}`).trim();
+  return !name || name.includes("@") || name.toLowerCase() === "admin" ? "PACC Counselor" : name;
+}
+
+/** The first staff member to act on an appointment becomes its counselor; later actions never reassign it. */
+export function counselorStamp(data: FirebaseFirestore.DocumentData, staffId: string, staff: FirebaseFirestore.DocumentData | undefined): Record<string, string> {
+  return String(data.counselorId ?? "").trim() ? {} : {counselorId: staffId, counselorName: counselorDisplayName(staff)};
+}
 export async function handleAppointmentAgreement(
   uid: string,
   input: Record<string, unknown>,
@@ -91,7 +102,7 @@ export async function handleAppointmentAgreement(
       const violation = bookingPolicyViolation(appointmentBookingPolicy(policy.exists ? policy.data() : null), proposed.millis);
       if (violation) throw new HttpsError("failed-precondition", violation);
     }
-    const patch: FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData> = {updatedAt: FieldValue.serverTimestamp(), proposalRevision: proposalRevision + 1, actionBy: uid, agreementRequestId: requestId};
+    const patch: FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData> = {updatedAt: FieldValue.serverTimestamp(), proposalRevision: proposalRevision + 1, actionBy: uid, agreementRequestId: requestId, ...(isStudent ? {} : counselorStamp(data, uid, liveActor))};
     let event: string;
     if (action === "propose") {
       Object.assign(patch, {proposedScheduledAt: Timestamp.fromMillis(proposed!.millis), proposedScheduledTime: proposed!.scheduledTime, proposedBy: isStudent ? "student" : "counselor", proposalStatus: "pending", proposalRequestId: requestId});

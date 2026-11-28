@@ -257,7 +257,7 @@ class _AppointmentProcessingIndicatorState extends State<AppointmentProcessingIn
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (MediaQuery.disableAnimationsOf(context)) { _controller.stop(); }
-    else { _controller.repeat(reverse: true); }
+    else { _controller.repeat(); }
   }
   @override
   void dispose() { _controller.dispose(); super.dispose(); }
@@ -269,6 +269,39 @@ class _AppointmentProcessingIndicatorState extends State<AppointmentProcessingIn
       width: 16, height: 16,
       decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFFF8BF3C), border: Border.all(color: const Color(0xFF91600B), width: 2), boxShadow: const [BoxShadow(color: Color(0x40F8BF3C), blurRadius: 7, spreadRadius: 2)]),
     );
-    return Semantics(label: 'Awaiting PACC review', child: reduced ? dot : FadeTransition(opacity: Tween<double>(begin: .45, end: 1).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut)), child: dot));
+    if (reduced) return Semantics(label: 'Awaiting PACC review', child: dot);
+    // A soft ring expands and fades from a steady dot, so the status never flashes.
+    final ring = CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic);
+    return Semantics(label: 'Awaiting PACC review', child: SizedBox(width: 16, height: 16, child: Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+      FadeTransition(
+        opacity: Tween<double>(begin: .55, end: 0).animate(ring),
+        child: ScaleTransition(scale: Tween<double>(begin: 1, end: 2.3).animate(ring), child: Container(width: 16, height: 16, decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFF8BF3C)))),
+      ),
+      dot,
+    ])));
   }
+}
+
+TimeOfDay? tryParseAppointmentClock(String value) {
+  final match = RegExp(r'^(\d{1,2}):([0-5]\d)\s*(AM|PM)$', caseSensitive: false).firstMatch(value.trim());
+  if (match == null || int.parse(match[1]!) < 1 || int.parse(match[1]!) > 12) return null;
+  return TimeOfDay(hour: int.parse(match[1]!) % 12 + (match[3]!.toUpperCase() == 'PM' ? 12 : 0), minute: int.parse(match[2]!));
+}
+
+String appointmentClockLabel(TimeOfDay time) => '${time.hourOfPeriod == 0 ? 12 : time.hourOfPeriod}:${time.minute.toString().padLeft(2, '0')} ${time.period == DayPeriod.am ? 'AM' : 'PM'}';
+
+List<String> appointmentTimeRanges(List<String> labels) {
+  final minutes = labels.map(tryParseAppointmentClock).whereType<TimeOfDay>().map((t) => t.hour * 60 + t.minute).toSet().toList()..sort();
+  if (minutes.isEmpty) return const [];
+  String clock(int value) => appointmentClockLabel(TimeOfDay(hour: value ~/ 60, minute: value % 60));
+  final ranges = <String>[];
+  var start = minutes.first;
+  var end = start;
+  void append() => ranges.add(start == end ? clock(start) : '${clock(start)} - ${clock(end)}');
+  for (final minute in minutes.skip(1)) {
+    if (minute == end + 60) { end = minute; }
+    else { append(); start = end = minute; }
+  }
+  append();
+  return ranges;
 }

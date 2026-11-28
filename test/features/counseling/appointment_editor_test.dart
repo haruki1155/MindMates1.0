@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'appointment_time_picker_helper.dart';
 import 'package:provider/provider.dart';
 import 'package:mind_mates/features/counseling/widgets/appointment_details_sheet.dart';
 import 'package:mind_mates/features/counseling/widgets/appointment_presentation.dart';
@@ -143,10 +145,7 @@ Future<void> select(WidgetTester tester, {bool unchanged = false}) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('OK'));
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text(unchanged ? '10:00 AM (current)' : '2:00 PM'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(unchanged ? '10:00 AM (current)' : '2:00 PM'));
-  await tester.pump();
+  await pickAppointmentTime(tester, unchanged ? 10 : 14, pickerKey: const ValueKey('edit-appointment-time-picker'));
 }
 
 void main() {

@@ -5,7 +5,6 @@ import '../../../providers/auth_provider.dart';
 import '../../../repositories/appointment_repository.dart';
 
 import '../../../models/appointment_model.dart';
-import '../../../core/widgets/mindmate_bottom_navigation.dart';
 import 'appointment_presentation.dart';
 
 enum AppointmentDisplayStatus {
@@ -145,14 +144,31 @@ Future<void> showAppointmentDetailsSheet(
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(20), decoration: AppointmentVisuals.card,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _ActivityEntry(title: 'Request received', detail: 'Your request was received on ${formatAppointmentDate(current.createdAt)}.'),
-                  _ActivityEntry(processing: current.hasPendingScheduleChange || current.lifecycleStatus == AppointmentStatus.requested || current.lifecycleStatus == AppointmentStatus.legacyRequested || current.lifecycleStatus == AppointmentStatus.rescheduleProposed, title: 'Current status', detail: _activityDescription(current.lifecycleStatus)),
-                  if (current.scheduleRevision > 0 && current.updatedAt != null)
-                    _ActivityEntry(title: 'Appointment updated', detail: 'Last recorded update: ${formatAppointmentDate(current.updatedAt!)}.'),
-                  if ((current.staffReply ?? '').trim().isNotEmpty)
-                    _ActivityEntry(title: 'Message from PACC', detail: current.staffReply!.trim()),
-                ]),
+                child: Builder(builder: (context) {
+                  // Oldest first so the live status is always the final, most recent step.
+                  final entries = <({String title, String detail})>[
+                    (title: 'Request received', detail: 'Your request was received on ${formatAppointmentDate(current.createdAt)}.'),
+                    if (current.scheduleRevision > 0 && current.updatedAt != null)
+                      (title: 'Appointment updated', detail: 'Last recorded update: ${formatAppointmentDate(current.updatedAt!)}.'),
+                    if ((current.staffReply ?? '').trim().isNotEmpty)
+                      (title: 'Message from PACC', detail: current.staffReply!.trim()),
+                    (title: 'Current status', detail: _currentActivityDetail(current)),
+                  ];
+                  final awaitingPacc = current.lifecycleStatus == AppointmentStatus.requested ||
+                      current.lifecycleStatus == AppointmentStatus.legacyRequested ||
+                      current.lifecycleStatus == AppointmentStatus.rescheduleProposed ||
+                      (current.hasPendingScheduleChange && current.proposedBy != 'counselor');
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (var i = 0; i < entries.length; i++) _ActivityEntry(
+                      index: i,
+                      isLast: i == entries.length - 1,
+                      title: entries[i].title,
+                      detail: entries[i].detail,
+                      color: i == entries.length - 1 ? appointmentStatusColor(appointmentDisplayStatus(current.status)) : null,
+                      processing: i == entries.length - 1 && awaitingPacc,
+                    ),
+                  ]);
+                }),
               ),
               if (current.concern.trim().isNotEmpty || current.preferredContactMethod.trim().isNotEmpty || (current.bestTime ?? '').trim().isNotEmpty) ...[
                 const SizedBox(height: 20),
@@ -204,7 +220,7 @@ Future<void> showAppointmentDetailsSheet(
             icon: const Icon(Icons.cancel_outlined),
             label: const Text('Cancel appointment', textAlign: TextAlign.center),
           ),
-          const MindMateBottomNavigation(active: MindMateNavDestination.appointments),
+          SizedBox(height: MediaQuery.paddingOf(context).bottom),
         ]),
       )),
     );
@@ -280,21 +296,45 @@ class _CancelAppointmentDialogState extends State<_CancelAppointmentDialog> {
 }
 
 class _ActivityEntry extends StatelessWidget {
-  const _ActivityEntry({required this.title, required this.detail, this.processing = false});
-  final bool processing;
+  const _ActivityEntry({required this.title, required this.detail, required this.index, required this.isLast, this.color, this.processing = false});
+  final bool processing, isLast;
+  final int index;
+  final Color? color;
   final String title, detail;
   @override
-  Widget build(BuildContext context) => IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    Column(children: [
-      if (processing) const AppointmentProcessingIndicator() else Container(width: 16, height: 16, decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFFD1EADD), border: Border.all(color: const Color(0xFF99CEB8), width: 2))),
-      Expanded(child: Container(width: 1, color: const Color(0xFFDCEBE3))),
-    ]),
-    const SizedBox(width: 12),
-    Expanded(child: Padding(padding: const EdgeInsets.only(bottom: 22), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(title, style: const TextStyle(color: AppointmentVisuals.ink, fontSize: 13, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 5), Text(detail, style: AppointmentVisuals.body.copyWith(fontSize: 12)),
-    ]))),
-  ]));
+  Widget build(BuildContext context) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final dotColor = color ?? const Color(0xFF3D8B68);
+    final row = IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Column(children: [
+        if (processing) const AppointmentProcessingIndicator()
+        else Container(width: 16, height: 16, decoration: BoxDecoration(shape: BoxShape.circle, color: Color.alphaBlend(dotColor.withValues(alpha: .22), Colors.white), border: Border.all(color: dotColor, width: 2))),
+        if (!isLast) Expanded(child: Container(width: 2, margin: const EdgeInsets.symmetric(vertical: 4), decoration: BoxDecoration(color: const Color(0xFFDCEBE3), borderRadius: BorderRadius.circular(1)))),
+      ]),
+      const SizedBox(width: 12),
+      Expanded(child: Padding(padding: EdgeInsets.only(bottom: isLast ? 0 : 22), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: const TextStyle(color: AppointmentVisuals.ink, fontSize: 13, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 5), Text(detail, style: AppointmentVisuals.body.copyWith(fontSize: 12)),
+      ]))),
+    ]));
+    if (reduced) return row;
+    // Staggered entrance: each step starts a little after the previous one.
+    final start = (index * 120) / (360 + index * 120);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 360 + index * 120),
+      curve: Interval(start, 1, curve: Curves.easeOutCubic),
+      child: row,
+      builder: (context, t, child) => Opacity(opacity: t, child: Transform.translate(offset: Offset(0, (1 - t) * 12), child: child)),
+    );
+  }
+}
+
+String _currentActivityDetail(AppointmentModel appointment) {
+  if (!appointment.hasPendingScheduleChange) return _activityDescription(appointment.lifecycleStatus);
+  return appointment.proposedBy == 'counselor'
+      ? 'PACC proposed a new time. Accept it or suggest another time.'
+      : 'Your proposed time is waiting for PACC to agree. Your current time stays reserved.';
 }
 
 String _weekdayDate(DateTime date) {
@@ -335,12 +375,13 @@ class _EditAppointmentScheduleState extends State<_EditAppointmentSchedule> {
   bool sent = false;
 
   Future<void> chooseDate() async {
-    final now = DateTime.now();
+    final today = DateUtils.dateOnly(DateTime.now());
     final chosen = await showDatePicker(
       context: context,
-      initialDate: now.add(const Duration(days: 1)),
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 365)),
+      helpText: 'Appointment date (PHT)',
+      initialDate: date ?? DateUtils.dateOnly(widget.appointment.scheduledAt.isBefore(today) ? today : widget.appointment.scheduledAt),
+      firstDate: today,
+      lastDate: today.add(const Duration(days: 365)),
     );
     if (chosen == null || !mounted) return;
     setState(() {
@@ -362,6 +403,23 @@ class _EditAppointmentScheduleState extends State<_EditAppointmentSchedule> {
       loading = false;
       error = slots.isEmpty ? provider.slotAvailabilityMessage : null;
     });
+  }
+
+  Future<void> chooseTime() async {
+    // Prefer a new option over the current slot: the student opened this to change it.
+    final fallback = slots.firstWhere((slot) => !slot.label.endsWith('(current)'), orElse: () => slots.first);
+    final picked = await showTimePicker(
+      context: context,
+      helpText: 'Appointment time (PHT)',
+      initialTime: tryParseAppointmentClock(_slotClock(selected ?? fallback)) ?? const TimeOfDay(hour: 9, minute: 0),
+    );
+    if (picked == null || !mounted) return;
+    final match = slots.where((slot) => tryParseAppointmentClock(_slotClock(slot)) == picked);
+    if (match.isEmpty) {
+      setState(() => error = 'That time is unavailable. Choose a whole-hour start within the available times.');
+      return;
+    }
+    setState(() { selected = match.first; requestId = null; error = null; });
   }
 
   Future<void> save() async {
@@ -443,15 +501,29 @@ class _EditAppointmentScheduleState extends State<_EditAppointmentSchedule> {
                       label: Text(date == null ? 'Choose a date' : _weekdayDate(date!)),
                     ),
                     if (loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
-                    for (final slot in slots) Material(color: Colors.transparent, child: ListTile(
-                      title: Text(slot.label),
-                      subtitle: const Text('Philippine Time (PHT)'),
-                      leading: Icon(selected == slot ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: AppointmentVisuals.teal),
-                      selected: selected == slot,
-                      selectedTileColor: const Color(0xFFFFF4D9),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      onTap: busy || refreshRequired ? null : () => setState(() { selected = slot; requestId = null; error = null; }),
-                    )),
+                    if (slots.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const ValueKey('edit-appointment-time-picker'),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                        onPressed: busy || refreshRequired ? null : chooseTime,
+                        icon: const Icon(Icons.schedule),
+                        label: Text(selected?.label ?? 'Choose a time'),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: const Color(0xFFF1F6F2), borderRadius: BorderRadius.circular(14)),
+                        child: Column(children: [
+                          const Text('Available times', textAlign: TextAlign.center, style: AppointmentVisuals.section),
+                          const SizedBox(height: 8),
+                          for (final range in appointmentTimeRanges(slots.map((slot) => _slotClock(slot)).toList()))
+                            Text(range, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppointmentVisuals.teal)),
+                          const SizedBox(height: 6),
+                          const Text('Philippine Time (PHT) - whole-hour starts only', textAlign: TextAlign.center, style: AppointmentVisuals.body),
+                        ]),
+                      ),
+                    ],
                     if (date != null && !loading && slots.isEmpty && error == null) const Text('No appointment times are available for this date. Please choose another date.', style: AppointmentVisuals.body),
                   ])),
                 ],
@@ -509,9 +581,9 @@ class _ScheduleNotice extends StatelessWidget {
   );
 }
 
+String _slotClock(AppointmentSlot slot) => slot.label.replaceAll(' (current)', '');
+
 String _counselorText(AppointmentModel appointment) {
   final name = appointment.counselorName?.trim() ?? '';
-  if (name.isEmpty) return (appointment.assignedStaffId ?? '').trim().isEmpty ? 'To be assigned' : 'PACC Counseling Staff';
-  if (name.toLowerCase() == 'admin') return 'PACC Counseling Staff';
-  return name;
+  return name.isEmpty ? 'To be assigned' : name;
 }
