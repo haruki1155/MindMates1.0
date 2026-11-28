@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
@@ -41,15 +42,25 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
   // Distinct keys keep stage-specific validators independent while
   // AnimatedSwitcher temporarily retains an outgoing page.
   static const _draftStorage = FlutterSecureStorage();
-  bool _personalDraftSaved = false;
+  // null = nothing saved yet, true = saved, false = device storage failed.
+  bool? _draftSaved;
+  // Autosave waits for restore so profile prefill never overwrites a stored draft.
+  bool _draftRestored = false;
+  Timer? _draftTimer;
+  String? _draftUserId;
   Map<String, TextEditingController> get _personalFields => {
     'lastName': _lastNameController, 'firstName': _firstNameController,
     'middleInitial': _middleInitialController, 'age': _ageController,
     'address': _addressController, 'phone': _contactNumberController,
     'email': _emailController, 'facebook': _facebookController,
   };
+  Map<String, TextEditingController> get _counselingFields => {
+    'concern': _concernController,
+  };
 
   Future<void> _restorePersonal(String uid) async {
+    _draftRestored = false;
+    _draftUserId = uid;
     final before = _personalFields.map((key, value) => MapEntry(key, value.text));
     try {
       final raw = await _draftStorage.read(key: 'appointment_personal_v2_$uid');
@@ -60,27 +71,49 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
         for (final entry in _personalFields.entries) {
           if (saved[entry.key] is String) entry.value.text = saved[entry.key] as String;
         }
+        for (final entry in _counselingFields.entries) {
+          if (entry.value.text.trim().isEmpty && saved[entry.key] is String) entry.value.text = saved[entry.key] as String;
+        }
         _sex = saved['sex'] as String?;
-        _course = saved['course'] as String?;
+        _course = saved['course'] as String? ?? _course;
         _yearLevel = saved['yearLevel'] as String?;
-        _personalDraftSaved = true;
+        _preferredContactMethod ??= saved['preferredContactMethod'] as String?;
+        _therapyBefore ??= saved['therapyBefore'] as String?;
+        final savedBestTime = saved['bestTime'] is String ? parseBestContactTime(saved['bestTime'] as String) : null;
+        if (savedBestTime != null && identical(_bestTime, BestContactTime.defaults)) _bestTime = savedBestTime;
+        _draftSaved = true;
       });
     } catch (_) { /* A missing/unavailable local store must not block booking. */ }
+    finally {
+      if (_currentUserId() == uid) _draftRestored = true;
+    }
   }
 
-  Future<void> _savePersonal() async {
-    final uid = _currentUserId();
+  void _scheduleDraftSave() {
+    if (!_draftRestored || _tab != _PaccAppointmentTab.appointNew || _step == _PaccAppointmentStep.confirmation) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 600), _saveDraft);
+  }
+
+  Future<void> _saveDraft({bool includeCounseling = true}) async {
+    _draftTimer?.cancel();
+    // Captured owner, not a provider lookup: this also runs from dispose().
+    final uid = _draftUserId;
     if (uid == null) return;
     try {
       await _draftStorage.write(key: 'appointment_personal_v2_$uid', value: jsonEncode({
         for (final entry in _personalFields.entries) entry.key: entry.value.text,
         'sex': _sex, 'course': _course, 'yearLevel': _yearLevel,
+        if (includeCounseling) ...{
+          for (final entry in _counselingFields.entries) entry.key: entry.value.text,
+          'preferredContactMethod': _preferredContactMethod,
+          'therapyBefore': _therapyBefore,
+          'bestTime': formatBestContactTime(_bestTime),
+        },
       }));
-      if (!mounted || _currentUserId() != uid) return;
-      setState(() => _personalDraftSaved = true);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Personal information saved on this device.')));
+      if (mounted && _currentUserId() == uid) setState(() => _draftSaved = true);
     } catch (_) {
-      if (mounted && _currentUserId() == uid) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to save on this device. Your entries are still available in this form.')));
+      if (mounted && _currentUserId() == uid) setState(() => _draftSaved = false);
     }
   }
 
@@ -132,6 +165,9 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
     _tab = _PaccAppointmentTab.myAppointments;
     final today = _today;
     _visibleMonth = DateTime(today.year, today.month);
+    for (final controller in [..._personalFields.values, ..._counselingFields.values]) {
+      controller.addListener(_scheduleDraftSave);
+    }
   }
 
   @override
@@ -158,7 +194,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       _therapyBefore = null;
       _selectedDate = null;
       _selectedTime = null;
-      _personalDraftSaved = false;
+      _draftSaved = null;
       _restorePersonal(user.id);
     }
     final userId = _currentUserId();
@@ -179,6 +215,9 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
 
   @override
   void dispose() {
+    // Flush a pending autosave so the last edits survive leaving the screen.
+    if (_draftTimer?.isActive ?? false) _saveDraft();
+    _draftTimer?.cancel();
     _lastNameController.dispose();
     _firstNameController.dispose();
     _middleInitialController.dispose();
@@ -268,10 +307,17 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (_step == _PaccAppointmentStep.intake) TextButton.icon(
-                  onPressed: _savePersonal,
-                  icon: Icon(_personalDraftSaved ? Icons.check_circle_outline : Icons.save_outlined),
-                  label: Text(_personalDraftSaved ? 'Saved on this device \u00b7 Save again' : 'Save personal information'),
+                if (_step == _PaccAppointmentStep.intake || _step == _PaccAppointmentStep.counseling) Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Semantics(liveRegion: true, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(_draftSaved == false ? Icons.error_outline : _draftSaved == true ? Icons.check_circle_outline : Icons.sync, size: 16, color: _draftSaved == false ? Theme.of(context).colorScheme.error : AppointmentVisuals.teal),
+                    const SizedBox(width: 6),
+                    Flexible(child: Text(
+                      key: const ValueKey('appointment-draft-status'),
+                      _draftSaved == false ? 'Unable to save on this device. Your entries stay in this form.' : _draftSaved == true ? 'Saved automatically on this device' : 'Your answers save automatically on this device',
+                      style: AppointmentVisuals.body.copyWith(fontSize: 12),
+                    )),
+                  ])),
                 ),
                 SizedBox(width: double.infinity, child: FilledButton(
                 key: const ValueKey('appointment-stage-action'),
@@ -396,23 +442,28 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
         facebookController: _facebookController,
         concernController: _concernController,
         bestTime: _bestTime,
-        onBestTimeChanged: (value) => setState(() {
-          _bestTime = value;
-          _legacyBestTime = null;
-        }),
+        onBestTimeChanged: (value) {
+          setState(() {
+            _bestTime = value;
+            _legacyBestTime = null;
+          });
+          _scheduleDraftSave();
+        },
         sex: _sex,
         course: _course,
         yearLevel: _yearLevel,
         preferredContactMethod: _preferredContactMethod,
         therapyBefore: _therapyBefore,
-        onSexChanged: (value) => setState(() => _sex = value),
-        onCourseChanged: (value) => setState(() => _course = value),
-        onYearLevelChanged: (value) => setState(() => _yearLevel = value),
+        onSexChanged: (value) { setState(() => _sex = value); _scheduleDraftSave(); },
+        onCourseChanged: (value) { setState(() => _course = value); _scheduleDraftSave(); },
+        onYearLevelChanged: (value) { setState(() => _yearLevel = value); _scheduleDraftSave(); },
         onPreferredContactMethodChanged: (value) {
           setState(() => _preferredContactMethod = value);
+          _scheduleDraftSave();
         },
         onTherapyBeforeChanged: (value) {
           setState(() => _therapyBefore = value);
+          _scheduleDraftSave();
         },
         onBack: _backFromIntake,
         onNext: _validateIntakeForm,
@@ -726,6 +777,8 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       return;
     }
     setState(() => _step = _PaccAppointmentStep.confirmation);
+    // The request is sent; keep reusable personal info but drop the counseling draft.
+    unawaited(_saveDraft(includeCounseling: false));
   }
 
   String _newBookingRequestId() =>
@@ -1280,13 +1333,14 @@ class _CalendarView extends StatelessWidget {
           const SizedBox(height: 18),
           const Row(
             children: [
-              _WeekdayLabel('S'),
-              _WeekdayLabel('M'),
-              _WeekdayLabel('T'),
-              _WeekdayLabel('W'),
-              _WeekdayLabel('Th'),
+              // Grid is Sunday-first (leadingSlots = weekday % 7).
+              _WeekdayLabel('Sun'),
+              _WeekdayLabel('Mon'),
+              _WeekdayLabel('Tue'),
+              _WeekdayLabel('Wed'),
+              _WeekdayLabel('Thu'),
+              _WeekdayLabel('Fri'),
               _WeekdayLabel('Sat'),
-              _WeekdayLabel('S'),
             ],
           ),
           const SizedBox(height: 12),
@@ -1403,72 +1457,53 @@ class _TimeSelectionView extends StatelessWidget {
             icon: const Icon(Icons.refresh),
             label: const Text('Retry appointment times'),
           ),
-        ] else
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final time in availableTimes)
-                _TimeChip(
-                  time: time,
-                  selected: selectedTime == time,
-                  onTap: () => onTimeSelected(time),
-                ),
-            ],
+        ] else ...[
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const ValueKey('appointment-time-picker'),
+              icon: const Icon(Icons.schedule),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 52)),
+              label: Text(selectedTime ?? 'Choose appointment time'),
+              onPressed: () async {
+                final picked = await showTimePicker(
+                  context: context,
+                  helpText: 'Appointment time (PHT)',
+                  initialTime: tryParseAppointmentClock(selectedTime ?? availableTimes.first) ?? const TimeOfDay(hour: 9, minute: 0),
+                );
+                if (picked == null || !context.mounted) return;
+                final matchingTimes = availableTimes.where((label) => tryParseAppointmentClock(label) == picked);
+                if (matchingTimes.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text('That time is unavailable. Choose a whole-hour start within the available times.'),
+                  ));
+                  return;
+                }
+                onTimeSelected(matchingTimes.first);
+              },
+            ),
           ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: const Color(0xFFF1F6F2), borderRadius: BorderRadius.circular(14)),
+            child: Column(children: [
+              const Text('Available appointment times', textAlign: TextAlign.center, style: AppointmentVisuals.section),
+              const SizedBox(height: 10),
+              for (final range in appointmentTimeRanges(availableTimes)) Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Text(range, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppointmentVisuals.teal)),
+              ),
+              const SizedBox(height: 8),
+              const Text('PHT - whole-hour starts only', textAlign: TextAlign.center, style: AppointmentVisuals.body),
+            ]),
+          ),
+        ],
         const SizedBox(height: 34),
         const _ReminderCard(),
         const SizedBox(height: 34),
       ],
-    );
-  }
-}
-
-class _TimeChip extends StatelessWidget {
-  const _TimeChip({
-    required this.time,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String time;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      key: Key('time-chip-$time'),
-      color: selected ? const Color(0xFFFFF1C7) : Colors.white,
-      shape: StadiumBorder(
-        side: BorderSide(
-          color: selected
-              ? _PaccColors.sunButton
-              : const Color(0xFFE5C24D),
-          width: selected ? 1.5 : 1,
-        ),
-      ),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 8,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (selected) ...[
-                const Icon(Icons.check, size: 16),
-                const SizedBox(width: 6),
-              ],
-              Text(time, style: _PaccText.cardTitle),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

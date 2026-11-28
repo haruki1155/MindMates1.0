@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'appointment_time_picker_helper.dart';
 import 'package:mind_mates/features/counseling/domain/best_contact_time.dart';
 import 'package:mind_mates/features/counseling/screens/pacc_counseling_screen.dart';
 import 'package:mind_mates/models/appointment_model.dart';
@@ -139,12 +141,7 @@ void main() {
     await tester.tap(date);
     await tester.pumpAndSettle();
 
-    final slot = find.byKey(const Key('time-chip-10:00 AM'));
-    expect(slot, findsOneWidget);
-    await tester.ensureVisible(slot);
-    await tester.pumpAndSettle();
-    await tester.tap(slot);
-    await tester.pumpAndSettle();
+    await pickAppointmentTime(tester, 10);
 
     final review = find.text('Continue to Confirm');
     await tester.ensureVisible(review);

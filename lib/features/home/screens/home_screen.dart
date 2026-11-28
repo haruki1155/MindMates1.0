@@ -34,6 +34,7 @@ import '../../announcements/screens/announcements_screen.dart';
 import '../../notifications/widgets/appointment_notification_banner.dart';
 import '../models/home_dashboard_data.dart';
 import '../widgets/home_dashboard_widgets.dart';
+import 'home_appointment_calendar_screen.dart';
 
 VoidCallback? selfCareReminderActionForMessage(
   BuildContext context,
@@ -752,7 +753,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _openAppointmentCalendar() {
-    _handleNavDestination(_HomeNavDestination.appointments);
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HomeAppointmentCalendarScreen()));
   }
 
   void _openNotifications() {

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'appointment_time_picker_helper.dart';
 import 'package:mind_mates/features/counseling/screens/pacc_counseling_screen.dart';
 import 'package:mind_mates/models/appointment_model.dart';
 import 'package:mind_mates/models/user_model.dart';
@@ -47,8 +49,7 @@ void main() {
     expect(find.text('08:00'), findsOneWidget);
     expect(find.text('12:00'), findsOneWidget);
     await _goToTime(tester, fromCounseling: true);
-    await tester.tap(find.byKey(const Key('time-chip-10:00 AM')));
-    await tester.pumpAndSettle();
+    await pickAppointmentTime(tester, 10, use24Hour: true);
     await tester.tap(find.text('Continue to Confirm'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Send appointment request'));
@@ -56,33 +57,21 @@ void main() {
     expect(repository.created?.bestTime, 'Weekends, 8:00 AM – 12:00 PM');
   });
 
-  testWidgets('shows compact offered hours and selects one', (tester) async {
+  testWidgets('shows offered hours and picks one with the time picker', (tester) async {
     await tester.binding.setSurfaceSize(const Size(430, 3200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(_app());
     await _goToTime(tester);
-    for (final time in ['9:00 AM', '10:00 AM', '11:00 AM']) {
-      expect(find.byKey(Key('time-chip-$time')), findsOneWidget);
-    }
-    expect(find.text('Available'), findsNothing);
-    final chip = find.byKey(const Key('time-chip-10:00 AM'));
-    await tester.tap(chip);
-    await tester.pump();
-    expect(
-      tester
-          .widget<InkWell>(
-            find.descendant(of: chip, matching: find.byType(InkWell)),
-          )
-          .onTap,
-      isNotNull,
-    );
+    expect(find.text('9:00 AM - 11:00 AM'), findsOneWidget);
+    await pickAppointmentTime(tester, 10);
+    expect(find.widgetWithText(OutlinedButton, '10:00 AM'), findsOneWidget);
     await tester.tap(find.text('Continue to Confirm'));
     await tester.pumpAndSettle();
     expect(find.text('Review request'), findsOneWidget);
     expect(find.text('Send appointment request'), findsOneWidget);
   });
 
-  testWidgets('chips wrap at 360 px with large text and 44 px targets', (
+  testWidgets('time picker fits at 360 px with large text and 44 px target', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(360, 3200));
@@ -97,12 +86,10 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(360, 900));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    for (final time in ['9:00 AM', '10:00 AM', '11:00 AM']) {
-      expect(
-        tester.getSize(find.byKey(Key('time-chip-$time'))).height,
-        greaterThanOrEqualTo(44),
-      );
-    }
+    expect(
+      tester.getSize(find.byKey(const Key('appointment-time-picker'))).height,
+      greaterThanOrEqualTo(44),
+    );
   });
 }
 
@@ -195,7 +182,7 @@ Future<void> _goToTime(
   await tester.pumpAndSettle();
 
   expect(
-    find.byKey(const Key('time-chip-10:00 AM')),
+    find.byKey(const Key('appointment-time-picker')),
     findsOneWidget,
   );
 }

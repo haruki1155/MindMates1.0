@@ -1,4 +1,4 @@
-import {handleAppointmentAgreement} from "./appointment_agreement";
+import {counselorStamp, handleAppointmentAgreement} from "./appointment_agreement";
 export {saveAnnouncement, previewAnnouncementLink} from "./announcements_callable";
 export {acknowledgeInquiry, escalateInquiry, reassignInquiry, resolveInquiry, routeExistingInquiries, setInquiryStatus} from "./inquiry_routing_service";
 import {routeInquiry, syncInquiryStatusProjection} from "./inquiry_routing_service";
@@ -2673,6 +2673,7 @@ export const reviewAppointment = onCall(async (request) => {
       // manage the organization-wide queue without silently reassigning it.
       actionBy: staffId,
       actionByName: staffName,
+      ...(["confirmed", "rescheduled", "completed"].includes(action) ? counselorStamp(data, staffId, verifiedStaff) : {}),
       staffReply: reply,
       reviewedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),

@@ -85,8 +85,8 @@ void main() {
     await tester.tap(find.byTooltip('Calendar'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(PaccCounselingScreen), findsOneWidget);
-    expect(find.text('My appointments'), findsOneWidget);
+    expect(find.byType(HomeAppointmentCalendarScreen), findsOneWidget);
+    expect(find.byType(PaccCounselingScreen), findsNothing);
   });
 
   testWidgets('empty Home preview opens PACC booking intake', (tester) async {

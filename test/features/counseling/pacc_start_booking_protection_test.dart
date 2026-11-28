@@ -22,16 +22,26 @@ void main() {
     await tester.pumpWidget(_paccApp(_EmptyAppointmentRepository(), showBottomNavigation: false));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('intake-facebook')), 'Saved contact');
-    await tester.ensureVisible(find.text('Save personal information'));
+    await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save personal information'));
-    await tester.pumpAndSettle();
-    expect(find.text('Personal information saved on this device.'), findsOneWidget);
+    expect(find.text('Saved automatically on this device'), findsOneWidget);
+    expect(find.text('Save personal information'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     await tester.pumpWidget(_paccApp(_EmptyAppointmentRepository(), showBottomNavigation: false));
     await tester.pumpAndSettle();
     expect(tester.widget<TextFormField>(find.byKey(const ValueKey('intake-facebook'))).controller!.text, 'Saved contact');
+  });
+  testWidgets('edits made just before leaving booking are still autosaved', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.pumpWidget(_paccApp(_EmptyAppointmentRepository(), showBottomNavigation: false));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('intake-address')), 'Last-second address');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(_paccApp(_EmptyAppointmentRepository(), showBottomNavigation: false));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(find.byKey(const ValueKey('intake-address'))).controller!.text, 'Last-second address');
   });
   testWidgets('personal Continue scrolls with the form above the keyboard', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
