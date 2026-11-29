@@ -9,7 +9,7 @@ Users accept the responsibility for providing, reviewing, and verifying the accu
 
 MindMate psychological assessments are intended for self-awareness and support purposes only and do not constitute an official psychological or medical diagnosis. The AI chatbot and Expression Check-In feature are supplementary tools and do not replace professional counseling, psychological assessment, medical treatment, or emergency services.
 
-Users are responsible for using MindMate appropriately and respectfully. Content submitted through the Secret Chat must not contain harmful, abusive, threatening, discriminatory, or inappropriate material. Posts may be subject to moderation by authorized personnel.
+Users are responsible for using MindMate appropriately and respectfully. Content submitted through the Forum must not contain harmful, abusive, threatening, discriminatory, or inappropriate material. Posts may be subject to moderation by authorized personnel.
 
 By proceeding with the use of MindMate, I understand that I am giving my consent to the collection, processing, storage, and use of my personal and sensitive information for the purposes of providing psychological assessment, counseling-related services, and other functions of the system. I understand that my information will be handled in accordance with the Data Privacy Act of 2012 (Republic Act No. 10173), the Mental Health Act (Republic Act No. 11036), and applicable Urdaneta City University and PACC policies. I also understand that MindMate does not replace professional psychological or medical services. By selecting “I Agree,” I confirm that I have read, understood, and accepted these Terms and Conditions.''';
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/secret_chat/domain/secret_chat_safety_validator.dart';
@@ -20,12 +22,12 @@ const forumWarning =
     'MindMate is a safe and supportive community. Please revise your message using respectful language before publishing.';
 
 void main() {
-  testWidgets('empty Secret Chat shows real empty state', (tester) async {
+  testWidgets('empty Forum shows real empty state', (tester) async {
     await tester.pumpWidget(_app(posts: const []));
 
     expect(find.text('No thoughts found'), findsOneWidget);
     expect(
-      find.text('No anonymous threads yet. Start a wellbeing conversation.'),
+      find.text('No Forum threads yet. Start a wellbeing conversation.'),
       findsOneWidget,
     );
   });
@@ -55,7 +57,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.textContaining('Secret Chat is only for'), findsOneWidget);
+    expect(find.textContaining('Forum is only for'), findsOneWidget);
   });
 
   testWidgets('tapping comments opens full thread screen', (tester) async {
@@ -65,7 +67,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    expect(find.text('Anonymous Thread'), findsOneWidget);
+    expect(find.text('Forum Thread'), findsOneWidget);
     expect(find.text('You are not alone in this.'), findsOneWidget);
   });
 
@@ -77,7 +79,7 @@ void main() {
       _app(posts: [_post()], onProfile: () => opened = true),
     );
 
-    await tester.tap(find.byTooltip('Secret Chat profile'));
+    await tester.tap(find.byTooltip('Forum Profile'));
 
     expect(opened, isTrue);
   });
@@ -154,7 +156,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(deletedPostId, 'post_1');
-    expect(find.text('Secret Chat post deleted.'), findsOneWidget);
+    expect(find.text('Forum post deleted.'), findsOneWidget);
   });
 
   testWidgets('non-owner does not see post delete options', (tester) async {
@@ -209,7 +211,13 @@ void main() {
       await tester.pumpWidget(
         _app(
           posts: const [],
-          onCreatePost: ({required message, required categories}) async {
+          onCreatePost:
+              ({
+                required message,
+                required categories,
+                forumSpace = ForumSpace.general,
+                openForumTopic,
+              }) async {
             throw const SecretChatValidationException(
               SecretChatValidationResult(
                 code: SecretChatValidationCode.inappropriateLanguage,
@@ -267,8 +275,13 @@ void main() {
     await tester.pumpWidget(
       _app(
         posts: const [],
-        onCreatePost: ({required message, required categories}) async =>
-            created++,
+        onCreatePost:
+            ({
+              required message,
+              required categories,
+              forumSpace = ForumSpace.general,
+              openForumTopic,
+            }) async => created++,
       ),
     );
     await tester.tap(find.byIcon(Icons.edit_rounded));
@@ -400,6 +413,106 @@ void main() {
     expect(find.text('Saved (0)'), findsOneWidget);
   });
 
+  testWidgets('Open Forum displays strictly 3 topic categories and opens room', (
+    tester,
+  ) async {
+    OpenForumTopic? selected;
+    await tester.pumpWidget(
+      _app(
+        posts: const [],
+        selectedSpace: ForumSpace.openForum,
+        openForumTopicCounts: const {
+          OpenForumTopic.academicStress: 2,
+          OpenForumTopic.mentalWellness: 1,
+          OpenForumTopic.peerSupport: 0,
+        },
+        onSelectOpenForumTopic: (topic) => selected = topic,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('open_forum_hub')), findsOneWidget);
+    expect(find.text('Academic & Stress'), findsOneWidget);
+    expect(find.text('Mental Wellness & Coping'), findsOneWidget);
+    expect(find.text('Peer Support & Positivity'), findsOneWidget);
+    expect(find.text('2 posts'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('open_forum_topic_academic_stress')));
+    await tester.pump();
+    expect(selected, OpenForumTopic.academicStress);
+  });
+
+  testWidgets('posting and replying display clear loading indicators', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final postGate = Completer<void>();
+    final replyGate = Completer<SecretChatComment?>();
+
+    await tester.pumpWidget(
+      _app(
+        posts: [_post()],
+        onCreatePost:
+            ({
+              required message,
+              required categories,
+              forumSpace = ForumSpace.general,
+              openForumTopic,
+            }) => postGate.future,
+        onAddComment: ({required postId, required message}) => replyGate.future,
+      ),
+    );
+
+    // Posting loader
+    await tester.tap(find.byIcon(Icons.edit_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.enterText(
+      find.byType(TextField).last,
+      'Feeling stressed with exams but staying hopeful.',
+    );
+    await tester.tap(find.text('Stress').last);
+    await tester.pump();
+    await tester.ensureVisible(find.text('Post anonymously'));
+    await tester.tap(find.text('Post anonymously'));
+    await tester.pump();
+    expect(find.byKey(const Key('forum_compose_loading_bar')), findsOneWidget);
+    expect(find.text('Posting...'), findsOneWidget);
+
+    postGate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Replying loader + no double keyboard inset covering thread
+    await tester.tap(find.byIcon(Icons.mode_comment_outlined));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text('I feel anxious about school pressure.').hitTestable(),
+      findsOneWidget,
+    );
+
+    await tester.enterText(
+      find.byType(TextField).last,
+      'Hang in there, you are doing great!',
+    );
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pump();
+    expect(find.byKey(const Key('forum_reply_loading_bar')), findsOneWidget);
+    expect(find.text('Sending reply...'), findsWidgets);
+
+    replyGate.complete(null);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
   _pageRefreshTests();
 }
 
@@ -444,7 +557,10 @@ class _QuietSecretChatProvider extends SecretChatProvider {
   bool get canCreate => true;
 
   @override
-  Future<void> loadPosts() async {}
+  Future<void> loadPosts({bool silent = false}) async {}
+
+  @override
+  Future<void> loadProfile({bool includeActivity = true}) async {}
 
   @override
   Future<void> toggleLike(String postId) async {}
@@ -478,6 +594,11 @@ class _ProfileUserRepository extends UserRepository {
 
 Widget _app({
   required List<SecretChatModel> posts,
+  ForumSpace selectedSpace = ForumSpace.general,
+  OpenForumTopic? selectedOpenForumTopic,
+  Map<OpenForumTopic, int> openForumTopicCounts = const {},
+  ValueChanged<ForumSpace>? onSpaceChanged,
+  ValueChanged<OpenForumTopic?>? onSelectOpenForumTopic,
   AddSecretComment? onAddComment,
   CreateSecretPost? onCreatePost,
   CheckForumText? onCheckText,
@@ -493,15 +614,26 @@ Widget _app({
         SecretChatCategory(label: 'Stress', color: Color(0xFFFF9D76)),
       ],
       selectedFilter: SecretChatFilter.popular,
+      selectedSpace: selectedSpace,
+      selectedOpenForumTopic: selectedOpenForumTopic,
+      openForumTopicCounts: openForumTopicCounts,
       savedCount: 0,
       searchQuery: '',
       isLoading: false,
       errorMessage: null,
       canCreate: true,
       onFilterChanged: (_) {},
+      onSpaceChanged: onSpaceChanged,
+      onSelectOpenForumTopic: onSelectOpenForumTopic,
       onSearchChanged: (_) {},
       onCreatePost:
-          onCreatePost ?? ({required message, required categories}) async {},
+          onCreatePost ??
+          ({
+            required message,
+            required categories,
+            forumSpace = ForumSpace.general,
+            openForumTopic,
+          }) async {},
       onToggleLike: (_) {},
       onToggleSave: (_) {},
       onFetchComments: (_) async => [

@@ -181,6 +181,16 @@ class NotificationsScreen extends StatelessWidget {
                   onTap: () async {
                     if (!item.isRead) await source.markRead(item.id);
                     if (!context.mounted) return;
+                    if (item.isForum) {
+                      Navigator.of(context).pushNamed(
+                        RouteNames.secretChat,
+                        arguments: <String, String?>{
+                          'postId': item.postId,
+                          'forumTopic': item.forumTopic,
+                        },
+                      );
+                      return;
+                    }
                     final inquiryId = item.inquiryId?.trim();
                     if (inquiryId != null && inquiryId.isNotEmpty) {
                       Navigator.of(context).push(
@@ -255,7 +265,7 @@ class _NotificationEmptyState extends StatelessWidget {
           ),
           SizedBox(height: 8),
           Text(
-            'Appointment confirmations, schedule changes,\nand reminders will appear here.',
+            'Appointment confirmations, Forum activity,\nschedule changes, and reminders will appear here.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 14,
@@ -271,6 +281,9 @@ class _NotificationEmptyState extends StatelessWidget {
 
 IconData _notificationIcon(AppNotificationModel item) {
   final type = item.type.toLowerCase();
+  if (type == 'forum_reaction') return Icons.favorite_rounded;
+  if (type == 'forum_comment') return Icons.mode_comment_outlined;
+  if (type == 'forum_post' || item.isForum) return Icons.forum_outlined;
   if (type == 'inquiry' || type.contains('inquiry')) {
     return Icons.mark_email_unread_outlined;
   }
@@ -283,6 +296,9 @@ IconData _notificationIcon(AppNotificationModel item) {
 
 Color _notificationColor(AppNotificationModel item) {
   final type = item.type.toLowerCase();
+  if (type == 'forum_reaction') return const Color(0xFFD9466E);
+  if (type == 'forum_comment') return const Color(0xFFC27803);
+  if (type == 'forum_post' || item.isForum) return const Color(0xFF1D6F63);
   if (type == 'inquiry' || type.contains('inquiry')) {
     return const Color(0xFFA17720);
   }

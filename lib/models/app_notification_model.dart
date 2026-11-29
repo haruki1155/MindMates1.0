@@ -11,6 +11,8 @@ class AppNotificationModel {
     this.appointmentId,
     this.inquiryId,
     this.emergencyAlertId,
+    this.postId,
+    this.forumTopic,
     this.audience,
     this.readAt,
     this.resolvedAt,
@@ -28,6 +30,8 @@ class AppNotificationModel {
   final String? appointmentId;
   final String? inquiryId;
   final String? emergencyAlertId;
+  final String? postId;
+  final String? forumTopic;
   final String? audience;
   final DateTime? readAt;
   final DateTime? resolvedAt;
@@ -37,6 +41,7 @@ class AppNotificationModel {
 
   bool get isRead => readAt != null;
   bool get isArchived => archivedAt != null;
+  bool get isForum => type.toLowerCase().startsWith('forum_') || postId != null;
 
   factory AppNotificationModel.fromJson(
     Map<String, dynamic> json, {
@@ -50,6 +55,8 @@ class AppNotificationModel {
     appointmentId: _text(json['appointmentId']),
     inquiryId: _text(json['inquiryId']),
     emergencyAlertId: _text(json['emergencyAlertId']),
+    postId: _text(json['postId']),
+    forumTopic: _text(json['forumTopic']),
     audience: _text(json['audience']),
     createdAt: dateTimeFromFirestoreOrNow(json['createdAt']),
     readAt: dateTimeFromFirestore(json['readAt']),

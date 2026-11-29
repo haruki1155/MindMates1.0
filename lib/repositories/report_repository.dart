@@ -753,7 +753,7 @@ class ReportRepository {
       actions.add('Consider a full assessment for deeper insight');
     }
     if (secretChatSummary.engagementCount == 0) {
-      actions.add('Use Secret Chat when peer support feels helpful');
+      actions.add('Use Forum when peer support feels helpful');
     }
     actions.add('Continue daily check-ins');
 

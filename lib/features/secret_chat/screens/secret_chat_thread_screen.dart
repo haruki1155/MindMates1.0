@@ -97,23 +97,27 @@ class _SecretChatThreadScreenState extends State<SecretChatThreadScreen> {
 
   Widget _buildThread(BuildContext context) {
     final post = _post;
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return Scaffold(
       backgroundColor: SecretChatPalette.background,
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: const Text('Anonymous Thread'),
+        title: Text(
+          post.openForumTopicEnum != null
+              ? 'Open Forum · ${post.openForumTopicEnum!.label}'
+              : 'Forum Thread',
+        ),
         backgroundColor: SecretChatPalette.sun,
         foregroundColor: SecretChatPalette.text,
         elevation: 0,
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: CustomScrollView(
-                controller: _scroll,
-                physics: const BouncingScrollPhysics(),
-                slivers: [
+      body: Column(
+        children: [
+          Expanded(
+            child: CustomScrollView(
+              controller: _scroll,
+              physics: const BouncingScrollPhysics(),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
                   SliverPadding(
                     padding: const EdgeInsets.fromLTRB(16, 18, 12, 0),
                     sliver: SliverToBoxAdapter(
@@ -225,10 +229,8 @@ class _SecretChatThreadScreenState extends State<SecretChatThreadScreen> {
                 ],
               ),
             ),
-            AnimatedPadding(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOut,
-              padding: EdgeInsets.only(bottom: bottomInset),
+            SafeArea(
+              top: false,
               child: _ReplyComposer(
                 controller: _controller,
                 focusNode: _replyFocus,
@@ -240,7 +242,6 @@ class _SecretChatThreadScreenState extends State<SecretChatThreadScreen> {
             ),
           ],
         ),
-      ),
     );
   }
 
@@ -250,7 +251,7 @@ class _SecretChatThreadScreenState extends State<SecretChatThreadScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete this post?'),
         content: const Text(
-          'This permanently removes the post and its replies from Secret Chat.',
+          'This permanently removes the post and its replies from Forum.',
         ),
         actions: [
           TextButton(
@@ -645,7 +646,6 @@ class _ReplyComposer extends StatelessWidget {
   Widget build(BuildContext context) {
     final canSend = !isSending && controller.text.trim().isNotEmpty;
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
       decoration: const BoxDecoration(
         color: Colors.white,
         boxShadow: [
@@ -660,62 +660,108 @@ class _ReplyComposer extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  minLines: 1,
-                  maxLines: 4,
-                  maxLength: SecretChatSafetyValidator.commentMaxLength,
-                  onChanged: onChanged,
-                  decoration: InputDecoration(
-                    counterText: '',
-                    hintText: 'Reply anonymously...',
-                    filled: true,
-                    fillColor: SecretChatPalette.background,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: BorderSide.none,
+          if (isSending)
+            const LinearProgressIndicator(
+              key: Key('forum_reply_loading_bar'),
+              minHeight: 2.5,
+              color: SecretChatPalette.gold,
+              backgroundColor: SecretChatPalette.background,
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        readOnly: isSending,
+                        minLines: 1,
+                        maxLines: 3,
+                        maxLength: SecretChatSafetyValidator.commentMaxLength,
+                        onChanged: onChanged,
+                        decoration: InputDecoration(
+                          counterText: '',
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          hintText: isSending
+                              ? 'Sending reply...'
+                              : 'Reply anonymously...',
+                          filled: true,
+                          fillColor: SecretChatPalette.background,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    IconButton.filled(
+                      tooltip: isSending
+                          ? 'Sending reply...'
+                          : 'Send anonymous reply',
+                      onPressed: canSend && !blocksPublishing(validation)
+                          ? onSend
+                          : null,
+                      icon: isSending
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send_rounded),
+                      style: IconButton.styleFrom(
+                        backgroundColor: SecretChatPalette.sun,
+                        foregroundColor: SecretChatPalette.text,
+                      ),
+                    ),
+                  ],
+                ),
+                if (isSending) ...[
+                  const SizedBox(height: 6),
+                  const Row(
+                    children: [
+                      SizedBox.square(
+                        dimension: 12,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'Sending reply...',
+                        style: TextStyle(
+                          color: SecretChatPalette.muted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (validation != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    validation!.message,
+                    style: TextStyle(
+                      color: validation!.isAllowed
+                          ? const Color(0xFF167A56)
+                          : const Color(0xFFB45309),
+                      fontSize: 12,
+                      height: 1.25,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              IconButton.filled(
-                tooltip: 'Send anonymous reply',
-                onPressed: canSend && !blocksPublishing(validation)
-                    ? onSend
-                    : null,
-                icon: isSending
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.send_rounded),
-                style: IconButton.styleFrom(
-                  backgroundColor: SecretChatPalette.sun,
-                  foregroundColor: SecretChatPalette.text,
-                ),
-              ),
-            ],
-          ),
-          if (validation != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              validation!.message,
-              style: TextStyle(
-                color: validation!.isAllowed
-                    ? const Color(0xFF167A56)
-                    : const Color(0xFFB45309),
-                fontSize: 12,
-                height: 1.25,
-                fontWeight: FontWeight.w700,
-              ),
+                ],
+              ],
             ),
-          ],
+          ),
         ],
       ),
     );

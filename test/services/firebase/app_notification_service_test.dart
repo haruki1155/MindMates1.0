@@ -51,4 +51,26 @@ void main() {
     );
     expect(opened.last, 'appointment:appointment-2');
   });
+
+  test('forum notifications dispatch postId and optional forumTopic', () {
+    final opened = <String>[];
+    for (final type in ['forum_reaction', 'forum_comment', 'forum_post']) {
+      AppNotificationService.dispatchOpenedMessage(
+        RemoteMessage(
+          data: {
+            'type': type,
+            'postId': 'post_42',
+            if (type == 'forum_post') 'forumTopic': 'academic_stress',
+          },
+        ),
+        onForumOpened: (postId, topic) =>
+            opened.add('$type:$postId:${topic ?? ''}'),
+      );
+    }
+    expect(opened, [
+      'forum_reaction:post_42:',
+      'forum_comment:post_42:',
+      'forum_post:post_42:academic_stress',
+    ]);
+  });
 }

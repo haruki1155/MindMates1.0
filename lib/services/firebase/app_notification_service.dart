@@ -25,6 +25,7 @@ class AppNotificationService {
     void Function(String appointmentId)? onAppointmentOpened,
     void Function(String inquiryId)? onInquiryOpened,
     void Function(String reminderType)? onSelfCareReminderOpened,
+    void Function(String postId, String? forumTopic)? onForumOpened,
     void Function(RemoteMessage message)? onForegroundMessage,
   }) async {
     final settings = await _instance.requestPermission();
@@ -49,6 +50,7 @@ class AppNotificationService {
         onAppointmentOpened: onAppointmentOpened,
         onInquiryOpened: onInquiryOpened,
         onSelfCareReminderOpened: onSelfCareReminderOpened,
+        onForumOpened: onForumOpened,
       );
     });
     final initial = await _instance.getInitialMessage();
@@ -58,6 +60,7 @@ class AppNotificationService {
         onAppointmentOpened: onAppointmentOpened,
         onInquiryOpened: onInquiryOpened,
         onSelfCareReminderOpened: onSelfCareReminderOpened,
+        onForumOpened: onForumOpened,
       );
     }
     await _foregroundSubscription?.cancel();
@@ -72,7 +75,18 @@ class AppNotificationService {
     void Function(String appointmentId)? onAppointmentOpened,
     void Function(String inquiryId)? onInquiryOpened,
     void Function(String reminderType)? onSelfCareReminderOpened,
+    void Function(String postId, String? forumTopic)? onForumOpened,
   }) {
+    final postId = message.data['postId']?.toString().trim() ?? '';
+    final type = message.data['type']?.toString().trim().toLowerCase() ?? '';
+    if (postId.isNotEmpty || type.startsWith('forum_')) {
+      final forumTopic = message.data['forumTopic']?.toString().trim();
+      onForumOpened?.call(
+        postId,
+        forumTopic == null || forumTopic.isEmpty ? null : forumTopic,
+      );
+      return;
+    }
     final inquiryId = message.data['inquiryId']?.toString().trim() ?? '';
     if (inquiryId.isNotEmpty) {
       onInquiryOpened?.call(inquiryId);
@@ -84,7 +98,6 @@ class AppNotificationService {
       onAppointmentOpened?.call(appointmentId);
       return;
     }
-    final type = message.data['type']?.toString().trim().toLowerCase() ?? '';
     if (RouteNames.selfCareReminderRoute(type) != null) {
       onSelfCareReminderOpened?.call(type);
     }

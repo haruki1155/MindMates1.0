@@ -91,7 +91,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Remove').last);
       await tester.pumpAndSettle();
       expect(source.decisions, ['remove:post_p1']);
-      expect(find.text('Removed from Secret Chat.'), findsOneWidget);
+      expect(find.text('Removed from Forum.'), findsOneWidget);
     });
 
     testWidgets('Restore applies straight away', (tester) async {

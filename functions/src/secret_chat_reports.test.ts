@@ -89,11 +89,17 @@ test("restoring resets the count; removing keeps the item hidden", {skip: !emula
   for (const reporter of ["r1", "r2", "r3"]) await fileSecretChatReport(db, reporter, report);
 
   await moderateSecretChatReport(db, "staff", {targetType: "post", targetId: "post_1", action: "restore"});
-  assert.equal((await db.doc("secret_chats/post_1").get()).data()?.moderationStatus, "active");
+  const restoredPost = (await db.doc("secret_chats/post_1").get()).data();
+  assert.equal(restoredPost?.moderationStatus, "active");
+  assert.ok(restoredPost?.restoredAt);
   const restored = (await db.doc(`${REPORT_SUMMARIES}/post_post_1`).get()).data();
   assert.equal(restored?.reportCount, 0);
   assert.equal(restored?.resolved, true);
-  // Earlier reporters cannot re-hide it.
+  // Reporter docs are marked restored so the app unhides the restored post,
+  // while keeping the doc so earlier reporters cannot re-hide it.
+  const r1Doc = (await db.doc(`${REPORTS}/post_post_1_r1`).get()).data();
+  assert.equal(r1Doc?.moderationOutcome, "restored");
+  assert.ok(r1Doc?.restoredAt);
   assert.equal((await fileSecretChatReport(db, "r1", report)).duplicate, true);
 
   await moderateSecretChatReport(db, "staff", {targetType: "post", targetId: "post_1", action: "remove"});

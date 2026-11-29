@@ -77,6 +77,8 @@ import {assertNotFirstLogin, configuredSuperAdminUid, requireStaff, requireSuper
 import {assertForumTextAllowed} from "./secret_chat_publish";
 export {addSecretChatComment, checkSecretChatText, createSecretChatPost} from "./secret_chat_publish";
 export {moderateSecretChatContent, reportSecretChatContent} from "./secret_chat_reports";
+import {notifyForumComment, notifyForumReaction} from "./forum_notifications";
+export {notifyOnForumPostCreated, updateForumNotificationPreference} from "./forum_notifications";
 import {createHash, randomBytes} from "node:crypto";
 import {ACTOR_SCOPED_AUDIT_ACTIONS, AUDIT_ACTIONS, AUDIT_CATEGORIES, actorName, auditLogOwnerField, writeAudit, writeAuditBatch} from "./audit";
 import {
@@ -196,6 +198,7 @@ function callableProfile(
     userId: snapshot.id,
     alias: String(profile.alias ?? "Anonymous"),
     aliasKey: String(profile.aliasKey ?? ""),
+    notificationsEnabled: profile.notificationsEnabled !== false,
     ...(typeof profile.photoUrl === "string" ? {photoUrl: profile.photoUrl} : {}),
     ...(typeof profile.photoPath === "string" ? {photoPath: profile.photoPath} : {}),
     ...(timestamp instanceof Timestamp ? {updatedAt: timestamp.toDate().toISOString()} : {}),
@@ -220,7 +223,7 @@ export const saveSecretChatProfile = onCall(async (request) => {
       await transaction.get(previousAliasRef) : null;
 
     if (aliasSnapshot.exists && aliasSnapshot.data()?.userId !== userId) {
-      throw new HttpsError("already-exists", "That Secret Chat name is already taken.");
+      throw new HttpsError("already-exists", "That Forum name is already taken.");
     }
 
     transaction.set(aliasRef, {
@@ -264,16 +267,22 @@ export const finalizeSecretChatProfilePhoto = onCall(async (request) => {
 
   const profileRef = secretChatProfiles.doc(userId);
   const before = await profileRef.get();
-  if (!before.exists || typeof before.data()?.alias !== "string") {
-    throw new HttpsError("failed-precondition", "Save a public name before adding a photo.");
-  }
+  const existingData = before.data() ?? {};
+  const existingAlias = typeof existingData.alias === "string" && existingData.alias.trim()
+    ? existingData.alias.trim()
+    : "Anonymous";
+  const existingAliasKey = typeof existingData.aliasKey === "string" ? existingData.aliasKey : "";
   const photoUrl = await getDownloadURL(file);
   await profileRef.set({
+    userId,
+    alias: existingAlias,
+    aliasKey: existingAliasKey,
     photoUrl,
     photoPath,
+    ...(before.exists ? {} : {createdAt: FieldValue.serverTimestamp(), notificationsEnabled: true}),
     updatedAt: FieldValue.serverTimestamp(),
   }, {merge: true});
-  const previousPath = before.data()?.photoPath;
+  const previousPath = existingData.photoPath;
   if (typeof previousPath === "string" && previousPath !== photoPath) {
     await getStorage().bucket().file(previousPath).delete({ignoreNotFound: true}).catch(() => undefined);
   }
@@ -285,7 +294,7 @@ export const removeSecretChatProfilePhoto = onCall(async (request) => {
   const profileRef = secretChatProfiles.doc(userId);
   const before = await profileRef.get();
   if (!before.exists) {
-    throw new HttpsError("not-found", "The Secret Chat profile was not found.");
+    throw new HttpsError("not-found", "The Forum Profile was not found.");
   }
   await profileRef.set({
     photoUrl: FieldValue.delete(),
@@ -303,14 +312,14 @@ export const deleteSecretChatPost = onCall(async (request) => {
   const userId = requireAuthenticatedUser(request);
   const postId = typeof request.data?.postId === "string" ? request.data.postId.trim() : "";
   if (!postId || postId.length > 150 || postId.includes("/")) {
-    throw new HttpsError("invalid-argument", "The Secret Chat post ID is invalid.");
+    throw new HttpsError("invalid-argument", "The Forum post ID is invalid.");
   }
 
   const postRef = posts.doc(postId);
   await db.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(postRef);
     if (!snapshot.exists) {
-      throw new HttpsError("not-found", "This Secret Chat post no longer exists.");
+      throw new HttpsError("not-found", "This Forum post no longer exists.");
     }
     if (snapshot.data()?.authorId !== userId) {
       throw new HttpsError("permission-denied", "Only the post owner can delete it.");
@@ -1570,6 +1579,7 @@ export const syncSecretChatInteraction = onDocumentWritten(
     const firstRead = !(before?.readAt instanceof Timestamp) && after?.readAt instanceof Timestamp;
     if (reactionChange === 0 && !firstRead) return;
 
+    let reactionNotifyTarget: {authorId: string; preview: string; forumTopic: string | null} | null = null;
     await once(`interaction_${event.id}`, async (transaction, marker) => {
       const postRef = posts.doc(postId);
       const postSnapshot = await transaction.get(postRef);
@@ -1581,6 +1591,13 @@ export const syncSecretChatInteraction = onDocumentWritten(
       await transaction.get(statsRef);
       const readerId = String(after?.userId ?? "");
       const readDelta = firstRead && readerId !== authorId ? 1 : 0;
+      if (reactionChange === 1 && readerId && readerId !== authorId) {
+        reactionNotifyTarget = {
+          authorId,
+          preview: String(post.message ?? ""),
+          forumTopic: typeof post.openForumTopic === "string" ? post.openForumTopic : null,
+        };
+      }
       transaction.set(postRef, {
         likeCount: FieldValue.increment(reactionChange),
         readCount: FieldValue.increment(readDelta),
@@ -1594,6 +1611,23 @@ export const syncSecretChatInteraction = onDocumentWritten(
         updatedAt: FieldValue.serverTimestamp(),
       }, {merge: true});
     });
+
+    const actorId = String(after?.userId ?? "");
+    const notifyTarget = reactionNotifyTarget as {
+      authorId: string;
+      preview: string;
+      forumTopic: string | null;
+    } | null;
+    if (notifyTarget && actorId) {
+      await notifyForumReaction({
+        db,
+        postId,
+        postAuthorId: notifyTarget.authorId,
+        postPreview: notifyTarget.preview,
+        actorId,
+        forumTopic: notifyTarget.forumTopic,
+      }).catch((error) => console.warn("Forum reaction notification failed.", error));
+    }
   },
 );
 
@@ -1612,14 +1646,22 @@ export const syncSecretChatComment = onDocumentWritten(
     const postId = String(after?.postId ?? before?.postId ?? "");
     if (!postId || delta === 0) return;
 
+    let commentNotifyTarget: {authorId: string; forumTopic: string | null} | null = null;
     await once(`comment_${event.id}`, async (transaction, marker) => {
       const postRef = posts.doc(postId);
       const postSnapshot = await transaction.get(postRef);
       if (!postSnapshot.exists) return;
-      const authorId = String(postSnapshot.data()?.authorId ?? "");
+      const postData = postSnapshot.data()!;
+      const authorId = String(postData.authorId ?? "");
       if (!authorId) return;
       const statsRef = stats.doc(authorId);
       await transaction.get(statsRef);
+      if (!before && isActive) {
+        commentNotifyTarget = {
+          authorId,
+          forumTopic: typeof postData.openForumTopic === "string" ? postData.openForumTopic : null,
+        };
+      }
       transaction.set(postRef, {
         commentCount: FieldValue.increment(delta),
         updatedAt: FieldValue.serverTimestamp(),
@@ -1632,6 +1674,23 @@ export const syncSecretChatComment = onDocumentWritten(
         updatedAt: FieldValue.serverTimestamp(),
       }, {merge: true});
     });
+
+    const commentAuthorId = String(after?.authorId ?? "");
+    const notifyCommentTarget = commentNotifyTarget as {
+      authorId: string;
+      forumTopic: string | null;
+    } | null;
+    if (notifyCommentTarget && commentAuthorId && commentAuthorId !== notifyCommentTarget.authorId) {
+      await notifyForumComment({
+        db,
+        postId,
+        commentId: event.params.commentId,
+        postAuthorId: notifyCommentTarget.authorId,
+        commentPreview: String(after?.message ?? ""),
+        actorId: commentAuthorId,
+        forumTopic: notifyCommentTarget.forumTopic,
+      }).catch((error) => console.warn("Forum comment notification failed.", error));
+    }
   },
 );
 
@@ -2951,7 +3010,7 @@ export const sendAppointmentNotification = onDocumentCreated(
   async (event) => {
     const notification = event.data?.data();
     const notificationType = String(notification?.type ?? "");
-    if (!notification || !(notificationType === "inquiry" || notificationType.startsWith("appointment") || notificationType.startsWith("reschedule") || notificationType === "mind_aid_emergency" || notificationType === "mood_reminder" || notificationType === "breathing_reminder")) return;
+    if (!notification || !(notificationType === "inquiry" || notificationType.startsWith("appointment") || notificationType.startsWith("reschedule") || notificationType === "mind_aid_emergency" || notificationType === "mood_reminder" || notificationType === "breathing_reminder" || notificationType.startsWith("forum_"))) return;
     if (notificationType === "appointment_reminder" || notification.expectedStatus) {
       await deliverCurrentAppointmentNotification(event.data!.ref);
       return;
@@ -2973,6 +3032,8 @@ export const sendAppointmentNotification = onDocumentCreated(
         appointmentId: String(notification.appointmentId ?? ""),
         inquiryId: String(notification.inquiryId ?? ""),
         emergencyAlertId: String(notification.emergencyAlertId ?? ""),
+        postId: String(notification.postId ?? ""),
+        forumTopic: String(notification.forumTopic ?? ""),
       },
     });
     const invalid = result.responses

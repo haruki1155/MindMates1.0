@@ -144,6 +144,15 @@ export async function moderateSecretChatReport(
   const key = summaryId(input.targetType, input.targetId);
   const targetRef = db.collection(TARGET_COLLECTIONS[input.targetType]).doc(input.targetId);
   const summaryRef = db.collection(REPORT_SUMMARIES).doc(key);
+  const matchingReports = input.action === "restore"
+    ? await db.collection(REPORTS).where("targetId", "==", input.targetId).get()
+    : null;
+  const targetReportRefs = matchingReports
+    ? matchingReports.docs
+      .filter((doc) => doc.data().targetType === input.targetType)
+      .map((doc) => doc.ref)
+    : [];
+
   return db.runTransaction(async (transaction) => {
     const [target, summary] = await Promise.all([transaction.get(targetRef), transaction.get(summaryRef)]);
     if (!summary.exists) throw new HttpsError("not-found", "This report was not found.");
@@ -152,6 +161,7 @@ export async function moderateSecretChatReport(
     if (target.exists) {
       transaction.update(targetRef, {
         moderationStatus: input.action === "restore" ? "active" : "removed",
+        ...(input.action === "restore" ? {restoredAt: now} : {}),
         updatedAt: now,
       });
     }
@@ -162,6 +172,16 @@ export async function moderateSecretChatReport(
       resolvedAt: now,
       ...(status === "restored" ? {reportCount: 0} : {}),
     }, {merge: true});
+    if (status === "restored") {
+      // Keep the report doc so earlier reporters still cannot re-hide the item,
+      // while marking it restored so the app immediately unhides it for them.
+      for (const reportRef of targetReportRefs) {
+        transaction.set(reportRef, {
+          moderationOutcome: "restored",
+          restoredAt: now,
+        }, {merge: true});
+      }
+    }
     return {status};
   });
 }

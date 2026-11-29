@@ -245,11 +245,11 @@ class MentalHealthActivityRepository {
       case 'breathingSession':
         return 'Completed breathing';
       case 'secretChatPost':
-        return 'Posted in Secret Chat';
+        return 'Posted in Forum';
       case 'secretChatComment':
-        return 'Replied in Secret Chat';
+        return 'Replied in Forum';
       case 'secretChatInteraction':
-        return 'Supported a Secret Chat post';
+        return 'Supported a Forum post';
       case 'quickAssessment':
         return 'Completed quick assessment';
       case 'fullAssessment':

@@ -332,6 +332,58 @@ void main() {
     expect(repository.deletedCommentIds, ['comment_1']);
     expect(provider.posts.single.commentCount, 0);
   });
+
+  test('Open Forum supports 3 curated topics and filters posts by topic', () async {
+    final repository = _FakeSecretChatRepository();
+    final provider = SecretChatProvider(repository);
+    await provider.loadPosts();
+
+    expect(OpenForumTopic.values.length, 3);
+    await provider.createPost(
+      message: 'Managing thesis and exam pressure this week.',
+      categories: const ['School Pressure'],
+      forumSpace: ForumSpace.openForum,
+      openForumTopic: OpenForumTopic.academicStress,
+    );
+
+    expect(provider.selectedSpace, ForumSpace.openForum);
+    expect(provider.selectedOpenForumTopic, OpenForumTopic.academicStress);
+    expect(provider.openForumPostCount(OpenForumTopic.academicStress), 1);
+    expect(provider.openForumPostCount(OpenForumTopic.mentalWellness), 0);
+    expect(provider.visiblePosts.length, 1);
+    expect(provider.visiblePosts.single.isOpenForum, isTrue);
+
+    provider.selectOpenForumTopic(OpenForumTopic.peerSupport);
+    expect(provider.visiblePosts, isEmpty);
+
+    // General Forum Popular excludes Open Forum posts while My post keeps all.
+    provider.setFilter(SecretChatFilter.popular);
+    expect(provider.visiblePosts.every((p) => !p.isOpenForum), isTrue);
+    provider.setFilter(SecretChatFilter.mine);
+    expect(provider.visiblePosts.length, 2);
+  });
+
+  test('profile photo/alias updates sync immediately onto feed posts and notification preference toggles', () async {
+    final repository = _FakeSecretChatRepository(
+      profile: const SecretChatProfile(
+        userId: 'user_1',
+        alias: 'Calm Owl',
+        aliasKey: 'calm owl',
+        photoUrl: 'https://example.com/avatar.jpg',
+        notificationsEnabled: true,
+      ),
+    );
+    final provider = SecretChatProvider(repository);
+    await provider.loadPosts();
+    await provider.loadProfile(includeActivity: false);
+
+    expect(provider.posts.single.authorAlias, 'Calm Owl');
+    expect(provider.posts.single.authorPhotoUrl, 'https://example.com/avatar.jpg');
+    expect(provider.forumNotificationsEnabled, isTrue);
+
+    await provider.setForumNotificationsEnabled(false);
+    expect(provider.forumNotificationsEnabled, isFalse);
+  });
 }
 
 SecretChatProfile _profile(String alias) => SecretChatProfile(
@@ -466,6 +518,8 @@ class _FakeSecretChatRepository extends SecretChatRepository {
     required String message,
     required List<String> categories,
     String? postId,
+    String forumSpace = 'general',
+    String? openForumTopic,
     List<String> safetyLabels = const [],
   }) async {
     await createGate?.future;
@@ -478,11 +532,25 @@ class _FakeSecretChatRepository extends SecretChatRepository {
       createdAt: DateTime(2026, 7, 3),
       category: categories.first,
       categories: categories,
+      forumSpace: forumSpace,
+      openForumTopic: openForumTopic,
       likeCount: 0,
       commentCount: 0,
       authorId: 'user_1',
       safetyLabels: safetyLabels,
       isMine: true,
+    );
+  }
+
+  @override
+  Future<SecretChatProfile> updateForumNotificationPreference(
+    bool enabled,
+  ) async {
+    return SecretChatProfile(
+      userId: 'user_1',
+      alias: 'Calm Owl',
+      aliasKey: 'calm owl',
+      notificationsEnabled: enabled,
     );
   }
 

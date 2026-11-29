@@ -141,6 +141,36 @@ class SecretChatPostCard extends StatelessWidget {
           spacing: 6,
           runSpacing: 4,
           children: [
+            if (post.openForumTopicEnum != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: post.openForumTopicEnum!.color.withAlpha(85),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(
+                    color: post.openForumTopicEnum!.color.withAlpha(160),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      post.openForumTopicEnum!.icon,
+                      size: 11,
+                      color: SecretChatPalette.text,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Open Forum · ${post.openForumTopicEnum!.label}',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: SecretChatPalette.text,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             for (final category in post.categoryList)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

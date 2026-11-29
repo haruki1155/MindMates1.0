@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/secret_chat/screens/secret_chat_screen.dart';
@@ -68,7 +70,43 @@ void main() {
     await _settle(tester);
 
     expect(reports, ['post:post_1:spam']);
-    expect(find.textContaining('Thanks for reporting'), findsOneWidget);
+    expect(find.textContaining('Report submitted'), findsOneWidget);
+  });
+
+  testWidgets('report sheet shows loading indicator while sending and preserves draft on error', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    await tester.pumpWidget(
+      _feed(
+        onReport:
+            ({
+              required target,
+              required targetId,
+              required reason,
+              details = '',
+            }) => gate.future,
+      ),
+    );
+    await _settle(tester);
+
+    await tester.tap(find.byTooltip('Post options'));
+    await _settle(tester);
+    await tester.tap(find.text('Report post'));
+    await _settle(tester);
+
+    await tester.tap(find.text('Spam or off-topic'));
+    await tester.pump();
+    await tester.tap(find.text('Send report'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('forum_report_loading_bar')), findsOneWidget);
+    expect(find.text('Sending report...'), findsOneWidget);
+
+    gate.completeError('Network temporarily unavailable');
+    await _settle(tester);
+    expect(find.text('Network temporarily unavailable'), findsOneWidget);
+    expect(find.text('Send report'), findsOneWidget);
   });
 
   testWidgets('Send report stays disabled until a reason is chosen', (
@@ -91,8 +129,11 @@ void main() {
     await tester.tap(find.text('Report post'));
     await _settle(tester);
 
-    final send = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Send report'),
+    final send = tester.widget<ButtonStyleButton>(
+      find.ancestor(
+        of: find.text('Send report'),
+        matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+      ),
     );
     expect(send.onPressed, isNull);
   });
@@ -223,7 +264,13 @@ Widget _feed({required ReportSecretChatContentForTest onReport}) {
       canCreate: true,
       onFilterChanged: (_) {},
       onSearchChanged: (_) {},
-      onCreatePost: ({required message, required categories}) async {},
+      onCreatePost:
+          ({
+            required message,
+            required categories,
+            forumSpace = ForumSpace.general,
+            openForumTopic,
+          }) async {},
       onToggleLike: (_) {},
       onToggleSave: (_) {},
       onFetchComments: (_) async => const [],
