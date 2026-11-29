@@ -100,7 +100,9 @@ class SleepEntry {
   final int napCount;
   final int napMinutes;
   final int restfulness;
-  final int daytimeSleepiness;
+
+  /// Null for a quick log, which does not ask about the following day.
+  final int? daytimeSleepiness;
   final int perceivedQuality;
   final Set<String> contributorTags;
   final Set<String> concernTags;
@@ -232,7 +234,9 @@ class SleepEntry {
       napCount: intFromFirestore(json['napCount']),
       napMinutes: intFromFirestore(json['napMinutes']),
       restfulness: intFromFirestore(json['restfulness']),
-      daytimeSleepiness: intFromFirestore(json['daytimeSleepiness']),
+      daytimeSleepiness: json['daytimeSleepiness'] == null
+          ? null
+          : intFromFirestore(json['daytimeSleepiness']),
       perceivedQuality: intFromFirestore(json['perceivedQuality']),
       contributorTags: strings('contributorTags'),
       concernTags: strings('concernTags'),
@@ -353,10 +357,11 @@ class SleepCalculator {
         entry.napMinutes > 720) {
       return 'Check the nap count and duration.';
     }
+    final sleepiness = entry.daytimeSleepiness;
     if (![
       entry.restfulness,
-      entry.daytimeSleepiness,
       entry.perceivedQuality,
+      ?sleepiness,
     ].every((rating) => rating >= 1 && rating <= 5)) {
       return 'Complete all ratings from 1 to 5.';
     }
@@ -467,7 +472,9 @@ class SleepCalculator {
       ),
       averageEfficiency: avg(metrics.map((value) => value.efficiency)),
       averageRestfulness: avg(sample.map((value) => value.restfulness)),
-      averageSleepiness: avg(sample.map((value) => value.daytimeSleepiness)),
+      averageSleepiness: _avgOrNull(
+        sample.map((value) => value.daytimeSleepiness).nonNulls,
+      ),
       averageQuality: avg(sample.map((value) => value.perceivedQuality)),
       averageScheduleShiftMinutes: schedule,
     );
@@ -501,12 +508,10 @@ class SleepCalculator {
       double avgRestfulness(List<SleepEntry> values) =>
           values.fold<double>(0, (total, entry) => total + entry.restfulness) /
           values.length;
+      // Quick logs have no sleepiness rating; compare only rated nights.
       double avgSleepiness(List<SleepEntry> values) =>
-          values.fold<double>(
-            0,
-            (total, entry) => total + entry.daytimeSleepiness,
-          ) /
-          values.length;
+          _avgOrNull(values.map((entry) => entry.daytimeSleepiness).nonNulls) ??
+          double.nan;
       double avgOnset(List<SleepEntry> values) =>
           values.fold<double>(
             0,
@@ -545,7 +550,9 @@ class SleepCalculator {
             'restfulness was ${restfulnessDiff > 0 ? 'higher' : 'lower'} by ${restfulnessDiff.abs().toStringAsFixed(1)} points';
         strength = restfulnessDiff.abs() / .5;
       }
-      if (sleepinessDiff.abs() >= .5 && sleepinessDiff.abs() / .5 > strength) {
+      if (!sleepinessDiff.isNaN &&
+          sleepinessDiff.abs() >= .5 &&
+          sleepinessDiff.abs() / .5 > strength) {
         detail =
             'daytime sleepiness was ${sleepinessDiff > 0 ? 'higher' : 'lower'} by ${sleepinessDiff.abs().toStringAsFixed(1)} points';
         strength = sleepinessDiff.abs() / .5;
@@ -590,6 +597,12 @@ class SleepCalculator {
           (total, entry) => total + entry.perceivedQuality,
         ) /
         sample.length;
+  }
+
+  static double? _avgOrNull(Iterable<num> values) {
+    if (values.isEmpty) return null;
+    return values.fold<double>(0, (total, value) => total + value) /
+        values.length;
   }
 
   static int _clockDifference(DateTime a, DateTime b) {

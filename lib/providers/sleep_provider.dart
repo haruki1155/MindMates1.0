@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../features/sleep/models/sleep_goals.dart';
 import '../features/sleep/models/sleep_models.dart';
 import '../repositories/sleep_repository.dart';
 
@@ -8,6 +9,7 @@ class SleepProvider extends ChangeNotifier {
 
   final SleepRepository _repository;
   List<SleepEntry> _entries = const [];
+  SleepGoals _goals = SleepGoals.none;
   SleepConsent? _consent;
   SleepSyncState _syncState = SleepSyncState.idle;
   bool _isLoading = false;
@@ -16,6 +18,7 @@ class SleepProvider extends ChangeNotifier {
   String? _loadedUserId;
 
   List<SleepEntry> get entries => List.unmodifiable(_entries);
+  SleepGoals get goals => _goals;
   SleepConsent? get consent => _consent;
   SleepSyncState get syncState => _syncState;
   bool get isLoading => _isLoading;
@@ -30,6 +33,17 @@ class SleepProvider extends ChangeNotifier {
       SleepCalculator.summarize(_entries, days: days, now: now);
   List<SleepContributorObservation> observations({DateTime? now}) =>
       SleepCalculator.observations(_entries, now: now);
+  SleepGoalProgress goalProgress({int days = 7, DateTime? now}) =>
+      SleepGoalCalculator.progress(_entries, _goals, days: days, now: now);
+
+  /// Entry for a wake date, matched on the Manila wake-date key.
+  SleepEntry? entryFor(DateTime wakeDate) {
+    final key = SleepEntry.wakeKey(wakeDate);
+    for (final entry in _entries) {
+      if (entry.wakeDateKey == key) return entry;
+    }
+    return null;
+  }
 
   Future<void> load(String userId, {bool force = false}) async {
     if (!force && _loadedUserId == userId && !_isLoading) return;
@@ -41,6 +55,7 @@ class SleepProvider extends ChangeNotifier {
       final result = await _repository.load(userId);
       _entries = result.entries;
       _consent = result.consent;
+      _goals = result.goals;
       _syncState = result.pendingSync
           ? SleepSyncState.pending
           : SleepSyncState.idle;
@@ -103,6 +118,26 @@ class SleepProvider extends ChangeNotifier {
     } finally {
       _isSaving = false;
       notifyListeners();
+    }
+  }
+
+  Future<bool> saveGoals(String userId, SleepGoals goals) async {
+    final previous = _goals;
+    _goals = goals;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      await _repository.saveGoals(userId, goals, cloudEnabled: cloudEnabled);
+      return true;
+    } catch (_) {
+      // The device copy is written first; only the cloud copy can lag.
+      final stored = (await _repository.load(userId)).goals;
+      _goals = stored == goals ? goals : previous;
+      _errorMessage = stored == goals
+          ? 'Goals saved on this device. Cloud sync will be retried.'
+          : 'Your goals could not be saved. Please try again.';
+      notifyListeners();
+      return stored == goals;
     }
   }
 

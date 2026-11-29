@@ -626,8 +626,10 @@ service cloud.firestore {
         && data.napCount is int && data.napCount >= 0 && data.napCount <= 10
         && data.napMinutes is int && data.napMinutes >= 0 && data.napMinutes <= 720
         && data.restfulness is int && data.restfulness >= 1 && data.restfulness <= 5
-        && data.daytimeSleepiness is int
-        && data.daytimeSleepiness >= 1 && data.daytimeSleepiness <= 5
+        // Null for a quick log, which does not ask about the following day.
+        && (data.daytimeSleepiness == null
+          || (data.daytimeSleepiness is int
+            && data.daytimeSleepiness >= 1 && data.daytimeSleepiness <= 5))
         && data.perceivedQuality is int
         && data.perceivedQuality >= 1 && data.perceivedQuality <= 5
         && data.createdAt is timestamp
@@ -650,12 +652,30 @@ service cloud.firestore {
       allow delete: if isOwner(resource.data.userId);
     }
 
+    function optionalIntInRange(map, key, low, high) {
+      return !(key in map) || map[key] == null
+        || (map[key] is int && map[key] >= low && map[key] <= high);
+    }
+
+    function validSleepGoals(goals) {
+      return goals is map
+        && goals.keys().hasOnly([
+          'targetSleepMinutes', 'targetBedtimeMinute', 'targetWakeMinute'
+        ])
+        && optionalIntInRange(goals, 'targetSleepMinutes', 180, 900)
+        && optionalIntInRange(goals, 'targetBedtimeMinute', 0, 1439)
+        && optionalIntInRange(goals, 'targetWakeMinute', 0, 1439);
+    }
+
     match /sleep_preferences/{userId} {
       allow read, delete: if isOwner(userId);
       allow create, update: if isOwner(userId)
         && request.resource.data.keys().hasOnly([
-          'userId', 'consentVersion', 'cloudConsent', 'grantedAt', 'updatedAt'
+          'userId', 'consentVersion', 'cloudConsent', 'grantedAt', 'updatedAt',
+          'goals'
         ])
+        && (!('goals' in request.resource.data)
+          || validSleepGoals(request.resource.data.goals))
         && request.resource.data.userId == userId
         && request.resource.data.consentVersion == 'sleep-v1'
         && request.resource.data.cloudConsent == true
