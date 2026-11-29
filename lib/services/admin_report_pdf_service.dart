@@ -55,7 +55,9 @@ class AdminReportPdfService {
             : const <ReportPercentageItem>[],
       AdminReportType.emotionalActivity =>
         emotional.isReady
-            ? emotional.valenceBreakdown
+            ? (emotional.moodBreakdown.isNotEmpty
+                      ? emotional.moodBreakdown
+                      : emotional.valenceBreakdown)
                   .where((item) => !item.suppressed && item.percentage != null)
                   .map(
                     (item) => ReportPercentageItem(
@@ -181,15 +183,26 @@ class AdminReportPdfService {
               emotional.isReady) ...[
             _summaryMetricsTable('Emotional activity summary', [
               [
-                'Population participation',
-                emotionalParticipation == null
-                    ? 'Not available'
-                    : _percent(emotionalParticipation),
+                'Active participants',
+                emotional.dataSummary.uniqueParticipants > 0
+                    ? '${emotional.dataSummary.uniqueParticipants} users'
+                          '${emotionalParticipation != null ? ' (${_percent(emotionalParticipation)})' : ''}'
+                    : (emotionalParticipation == null
+                          ? 'Not available'
+                          : _percent(emotionalParticipation)),
               ],
               [
-                'Primary emotional pattern',
-                emotional.dominantValenceLabel ??
-                    'Suppressed (n < ${emotional.suppressionThreshold})',
+                'Live records fetched',
+                emotional.dataSummary.totalRecords > 0
+                    ? '${emotional.dataSummary.totalRecords} total (${emotional.dataSummary.moodCheckInCount} mood check-ins, ${emotional.dataSummary.assessmentCount} assessments)'
+                    : emotional.sourceScopeLabel,
+              ],
+              [
+                'Most common mood / group',
+                emotional.dominantMoodLabel != null
+                    ? '${emotional.dominantMoodLabel!}'
+                          '${emotional.dominantMoodShare != null ? ' (${_percent(emotional.dominantMoodShare!)})' : ''}'
+                    : (emotional.dominantValenceLabel ?? 'Not available'),
               ],
               if (emotional.moodEngagement?.averageMoodLevel != null)
                 [
@@ -202,13 +215,22 @@ class AdminReportPdfService {
                   '${emotional.moodEngagement!.avgCheckInsPerParticipant!.toStringAsFixed(1)}'
                       '${emotional.moodEngagement!.repeatParticipantRate != null ? ' (${_percent(emotional.moodEngagement!.repeatParticipantRate!)} multi-day)' : ''}',
                 ],
-              if (emotional.moodCheckInShare != null &&
-                  emotional.assessmentShare != null)
-                [
-                  'Mood vs assessments mix',
-                  '${_percent(emotional.moodCheckInShare!)} mood / ${_percent(emotional.assessmentShare!)} assessment',
-                ],
+              [
+                'Weekly negative mood log (Mon-Sat)',
+                emotional.elevatedUsersSummary.activeWeekLabel != null
+                    ? '${emotional.elevatedUsersSummary.elevatedStudentCount} elevated (3+ days), '
+                          '${emotional.elevatedUsersSummary.watchStudentCount} watch (2 days), '
+                          '${emotional.elevatedUsersSummary.singleDayNegativeCount} single-day '
+                          'in ${emotional.elevatedUsersSummary.activeWeekLabel}'
+                    : 'No negative moods logged Mon-Sat (Sunday excluded)',
+              ],
             ]),
+            if (emotional.dataSummary.isSmallSample) ...[
+              pw.SizedBox(height: 10),
+              _noticeBox(
+                'Small group notice: Based on ${emotional.dataSummary.uniqueParticipants} active app users (fewer than ${emotional.dataSummary.smallSampleThreshold}). Exact counts are shown alongside percentages. Individual student logs are intentionally omitted from PDF exports under RA 10173.',
+              ),
+            ],
             pw.SizedBox(height: 18),
           ],
           if (reportType == AdminReportType.emotionalActivity &&
@@ -258,16 +280,69 @@ class AdminReportPdfService {
                   emotional.assessmentBreakdown.isNotEmpty ||
                   emotional.periodTrends.isNotEmpty ||
                   emotional.weeklyTrends.isNotEmpty ||
+                  emotional.weeklyStudentLogs.isNotEmpty ||
                   emotional.elevatedMoodSignals.isNotEmpty)) ...[
             pw.SizedBox(height: 24),
             pw.Text(
-              'Detailed emotional analytics',
+              'Detailed emotional analytics (aggregate only)',
               style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold),
             ),
-            if (emotional.elevatedMoodSignals.isNotEmpty) ...[
+            if (emotional.weeklyStudentLogs.isNotEmpty) ...[
               pw.SizedBox(height: 10),
               pw.Text(
-                'Weekly mood elevation watchlist',
+                'Weekly negative mood summary (Mon-Sat, Sunday excluded)',
+                style: pw.TextStyle(
+                  fontSize: 12,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+              pw.SizedBox(height: 3),
+              pw.Text(
+                'Aggregate student counts only. Individual student names and numbers are omitted from PDF exports (RA 10173) and available only in the authenticated PACC portal.',
+                style: const pw.TextStyle(
+                  fontSize: 8.5,
+                  color: PdfColors.grey700,
+                ),
+              ),
+              pw.SizedBox(height: 6),
+              pw.TableHelper.fromTextArray(
+                headers: const [
+                  'School week (Mon-Sat)',
+                  'Elevated (3+ days)',
+                  'Watch (2 days)',
+                  'Logged (1 day)',
+                  'Total users',
+                ],
+                data: emotional.weeklyStudentLogs
+                    .map(
+                      (g) => [
+                        g.weekLabel.replaceAll('–', '-'),
+                        '${g.elevatedCount}',
+                        '${g.watchCount}',
+                        '${g.loggedCount}',
+                        '${g.totalStudents}',
+                      ],
+                    )
+                    .toList(growable: false),
+                headerDecoration: const pw.BoxDecoration(
+                  color: PdfColors.grey200,
+                ),
+                headerStyle: pw.TextStyle(
+                  fontSize: 9,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+                cellStyle: const pw.TextStyle(fontSize: 9),
+                cellPadding: const pw.EdgeInsets.symmetric(
+                  horizontal: 7,
+                  vertical: 5,
+                ),
+                border: pw.TableBorder.all(color: PdfColors.grey300),
+              ),
+            ],
+            if (emotional.elevatedMoodSignals.isNotEmpty) ...[
+              pw.SizedBox(height: 12),
+              pw.Text(
+                'Cohort week-over-week mood shifts',
                 style: pw.TextStyle(
                   fontSize: 12,
                   fontWeight: pw.FontWeight.bold,
@@ -276,10 +351,10 @@ class AdminReportPdfService {
               pw.SizedBox(height: 6),
               pw.TableHelper.fromTextArray(
                 headers: const [
-                  'Mood / Signal',
+                  'Mood / Group',
                   'Status',
                   'Latest week',
-                  'Baseline',
+                  'Prior avg',
                   'Change',
                 ],
                 data: emotional.elevatedMoodSignals
@@ -289,7 +364,7 @@ class AdminReportPdfService {
                         s.severity.toUpperCase(),
                         _percent(s.currentPercentage),
                         _percent(s.baselinePercentage),
-                        '${s.deltaPoints > 0 ? '+' : ''}${s.deltaPoints.toStringAsFixed(1)} pp',
+                        '${s.deltaPoints > 0 ? '+' : ''}${s.deltaPoints.toStringAsFixed(1)} pts',
                       ],
                     )
                     .toList(growable: false),
@@ -330,7 +405,7 @@ class AdminReportPdfService {
             if (emotional.weeklyTrends.isNotEmpty) ...[
               pw.SizedBox(height: 14),
               pw.Text(
-                'Weekly emotional activity trend',
+                'Weekly emotional trend (Mon-Sat weeks)',
                 style: pw.TextStyle(
                   fontSize: 12,
                   fontWeight: pw.FontWeight.bold,
@@ -339,28 +414,26 @@ class AdminReportPdfService {
               pw.SizedBox(height: 6),
               pw.TableHelper.fromTextArray(
                 headers: const [
-                  'Week',
-                  'Dominant mood',
+                  'Week (Mon-Sat)',
+                  'Records / Users',
+                  'Top mood',
                   'Avg score',
-                  'Strained',
-                  'Activity share',
+                  'Negative share',
                 ],
                 data: emotional.weeklyTrends
                     .map(
                       (w) => [
                         w.label.replaceAll('–', '-'),
-                        w.suppressed
-                            ? 'Suppressed (n < ${emotional.suppressionThreshold})'
-                            : (w.dominantMoodLabel ?? '-'),
-                        w.suppressed || w.averageMoodLevel == null
+                        w.eventCount > 0
+                            ? '${w.eventCount} / ${w.userCount}'
+                            : '-',
+                        w.dominantMoodLabel ?? '-',
+                        w.averageMoodLevel == null
                             ? '-'
                             : '${w.averageMoodLevel!.toStringAsFixed(2)} / 5',
-                        w.suppressed || w.strainedShare == null
-                            ? 'Suppressed'
+                        w.strainedShare == null
+                            ? '-'
                             : _percent(w.strainedShare!),
-                        w.suppressed || w.activityShare == null
-                            ? 'Suppressed'
-                            : _percent(w.activityShare!),
                       ],
                     )
                     .toList(growable: false),
@@ -382,7 +455,7 @@ class AdminReportPdfService {
             if (emotional.weekdayBreakdown.isNotEmpty) ...[
               pw.SizedBox(height: 14),
               pw.Text(
-                'Day-of-week check-in & strain pattern',
+                'Monday-Saturday check-in & negative mood pattern (Sunday excluded)',
                 style: pw.TextStyle(
                   fontSize: 12,
                   fontWeight: pw.FontWeight.bold,
@@ -390,18 +463,25 @@ class AdminReportPdfService {
               ),
               pw.SizedBox(height: 6),
               pw.TableHelper.fromTextArray(
-                headers: const ['Day', 'Activity share', 'Strained', 'Top mood'],
+                headers: const [
+                  'Day',
+                  'Records',
+                  'Activity share',
+                  'Negative share',
+                  'Top mood',
+                ],
                 data: emotional.weekdayBreakdown
                     .map(
                       (d) => [
                         d.label,
-                        d.suppressed || d.activityShare == null
-                            ? 'Suppressed (n < ${emotional.suppressionThreshold})'
+                        '${d.eventCount}',
+                        d.activityShare == null
+                            ? '0%'
                             : _percent(d.activityShare!),
-                        d.suppressed || d.strainedShare == null
-                            ? 'Suppressed'
+                        d.strainedShare == null
+                            ? '0%'
                             : _percent(d.strainedShare!),
-                        d.suppressed ? '-' : (d.dominantMoodLabel ?? '-'),
+                        d.dominantMoodLabel ?? '-',
                       ],
                     )
                     .toList(growable: false),
@@ -423,47 +503,42 @@ class AdminReportPdfService {
             if (emotional.valenceBreakdown.isNotEmpty) ...[
               pw.SizedBox(height: 14),
               _emotionalTable(
-                'Emotional valence summary',
-                const ['Pattern', 'Share'],
+                'Emotional mood groups',
+                const ['Mood group', 'Records', 'Users', 'Share'],
                 emotional.valenceBreakdown,
-                emotional.suppressionThreshold,
               ),
             ],
             if (emotional.moodBreakdown.isNotEmpty) ...[
               pw.SizedBox(height: 14),
               _emotionalTable(
                 'Mood check-in breakdown',
-                const ['Mood state', 'Share'],
+                const ['Mood state', 'Check-ins', 'Users', 'Share'],
                 emotional.moodBreakdown,
-                emotional.suppressionThreshold,
               ),
             ],
             if (emotional.moodEngagement != null &&
                 emotional.moodEngagement!.entryMethodBreakdown.isNotEmpty) ...[
               pw.SizedBox(height: 14),
               _emotionalTable(
-                'Log your Mood entry methods',
-                const ['Check-in method', 'Share'],
+                'How students logged moods',
+                const ['Check-in method', 'Check-ins', 'Users', 'Share'],
                 emotional.moodEngagement!.entryMethodBreakdown,
-                emotional.suppressionThreshold,
               ),
             ],
             if (emotional.assessmentBreakdown.isNotEmpty) ...[
               pw.SizedBox(height: 14),
               _emotionalTable(
                 'Well-being assessment breakdown',
-                const ['Assessment pattern', 'Share'],
+                const ['Assessment band', 'Results', 'Users', 'Share'],
                 emotional.assessmentBreakdown,
-                emotional.suppressionThreshold,
               ),
             ],
             if (emotional.periodTrends.isNotEmpty) ...[
               pw.SizedBox(height: 14),
               _emotionalTable(
-                'Monthly emotional activity trend',
-                const ['Period', 'Share of activity'],
+                'Monthly emotional activity overview',
+                const ['Month', 'Records', 'Users', 'Share'],
                 emotional.periodTrends,
-                emotional.suppressionThreshold,
               ),
             ],
           ] else if (reportType != AdminReportType.emotionalActivity &&
@@ -708,7 +783,6 @@ class AdminReportPdfService {
     String sectionTitle,
     List<String> headers,
     List<EmotionalActivityBucket> buckets,
-    int suppressionThreshold,
   ) => pw.Column(
     crossAxisAlignment: pw.CrossAxisAlignment.start,
     children: [
@@ -723,15 +797,16 @@ class AdminReportPdfService {
             .map(
               (item) => [
                 item.label,
-                item.suppressed || item.percentage == null
-                    ? 'Suppressed (n < $suppressionThreshold)'
-                    : _percent(item.percentage!),
+                item.eventCount > 0 ? '${item.eventCount}' : '-',
+                item.userCount > 0 ? '${item.userCount}' : '-',
+                item.percentage == null ? '-' : _percent(item.percentage!),
               ],
             )
             .toList(growable: false),
         headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
-        headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
-        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9.5),
+        cellStyle: const pw.TextStyle(fontSize: 9.5),
+        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 9, vertical: 6),
         border: pw.TableBorder.all(color: PdfColors.grey300),
       ),
     ],

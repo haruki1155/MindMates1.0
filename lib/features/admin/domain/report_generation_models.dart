@@ -352,12 +352,16 @@ class EmotionalActivityBucket {
     required this.label,
     required this.percentage,
     required this.suppressed,
+    this.eventCount = 0,
+    this.userCount = 0,
   });
 
   final String key;
   final String label;
   final double? percentage;
   final bool suppressed;
+  final int eventCount;
+  final int userCount;
 
   factory EmotionalActivityBucket.fromJson(Map<String, dynamic> json) =>
       EmotionalActivityBucket(
@@ -367,7 +371,325 @@ class EmotionalActivityBucket {
             ? null
             : _nullableNumber(json['percentage']),
         suppressed: json['suppressed'] == true,
+        eventCount: _integer(json['eventCount'], 0),
+        userCount: _integer(json['userCount'], 0),
       );
+}
+
+class EmotionalActivityDataSourceInfo {
+  const EmotionalActivityDataSourceInfo({
+    required this.key,
+    required this.label,
+    required this.description,
+    required this.recordCount,
+    required this.userCount,
+  });
+
+  final String key;
+  final String label;
+  final String description;
+  final int recordCount;
+  final int userCount;
+
+  factory EmotionalActivityDataSourceInfo.fromJson(Map<String, dynamic> json) =>
+      EmotionalActivityDataSourceInfo(
+        key: json['key']?.toString() ?? '',
+        label: json['label']?.toString() ?? 'Data source',
+        description: json['description']?.toString() ?? '',
+        recordCount: _integer(json['recordCount'], 0),
+        userCount: _integer(json['userCount'], 0),
+      );
+}
+
+class EmotionalActivityDataSummary {
+  const EmotionalActivityDataSummary({
+    required this.uniqueParticipants,
+    required this.scopedUsersCount,
+    required this.configuredPopulation,
+    required this.totalRecords,
+    required this.moodCheckInCount,
+    required this.moodParticipantCount,
+    required this.assessmentCount,
+    required this.assessmentParticipantCount,
+    required this.sundayExcludedCount,
+    required this.isSmallSample,
+    required this.smallSampleThreshold,
+    required this.dataSources,
+  });
+
+  const EmotionalActivityDataSummary.empty()
+    : uniqueParticipants = 0,
+      scopedUsersCount = 0,
+      configuredPopulation = null,
+      totalRecords = 0,
+      moodCheckInCount = 0,
+      moodParticipantCount = 0,
+      assessmentCount = 0,
+      assessmentParticipantCount = 0,
+      sundayExcludedCount = 0,
+      isSmallSample = false,
+      smallSampleThreshold = 10,
+      dataSources = const [];
+
+  final int uniqueParticipants;
+  final int scopedUsersCount;
+  final int? configuredPopulation;
+  final int totalRecords;
+  final int moodCheckInCount;
+  final int moodParticipantCount;
+  final int assessmentCount;
+  final int assessmentParticipantCount;
+  final int sundayExcludedCount;
+  final bool isSmallSample;
+  final int smallSampleThreshold;
+  final List<EmotionalActivityDataSourceInfo> dataSources;
+
+  factory EmotionalActivityDataSummary.fromJson(Map<String, dynamic> json) {
+    final rawPop = json['configuredPopulation'];
+    final configuredPop = rawPop is num
+        ? rawPop.toInt()
+        : int.tryParse(rawPop?.toString() ?? '');
+    return EmotionalActivityDataSummary(
+      uniqueParticipants: _integer(json['uniqueParticipants'], 0),
+      scopedUsersCount: _integer(json['scopedUsersCount'], 0),
+      configuredPopulation: configuredPop,
+      totalRecords: _integer(json['totalRecords'], 0),
+      moodCheckInCount: _integer(json['moodCheckInCount'], 0),
+      moodParticipantCount: _integer(json['moodParticipantCount'], 0),
+      assessmentCount: _integer(json['assessmentCount'], 0),
+      assessmentParticipantCount: _integer(
+        json['assessmentParticipantCount'],
+        0,
+      ),
+      sundayExcludedCount: _integer(json['sundayExcludedCount'], 0),
+      isSmallSample: json['isSmallSample'] == true,
+      smallSampleThreshold: _integer(json['smallSampleThreshold'], 10),
+      dataSources: _list(
+        json['dataSources'],
+      ).map(EmotionalActivityDataSourceInfo.fromJson).toList(growable: false),
+    );
+  }
+}
+
+class EmotionalActivityDayCell {
+  const EmotionalActivityDayCell({
+    required this.dayKey,
+    required this.dayLabel,
+    required this.dateKey,
+    required this.hasLog,
+    required this.hasNegative,
+    required this.dominantMoodKey,
+    required this.dominantMoodLabel,
+    required this.checkInCount,
+    required this.negativeCount,
+  });
+
+  final String dayKey;
+  final String dayLabel;
+  final String dateKey;
+  final bool hasLog;
+  final bool hasNegative;
+  final String? dominantMoodKey;
+  final String? dominantMoodLabel;
+  final int checkInCount;
+  final int negativeCount;
+
+  factory EmotionalActivityDayCell.fromJson(Map<String, dynamic> json) =>
+      EmotionalActivityDayCell(
+        dayKey: json['dayKey']?.toString() ?? '',
+        dayLabel: json['dayLabel']?.toString() ?? '',
+        dateKey: json['dateKey']?.toString() ?? '',
+        hasLog: json['hasLog'] == true,
+        hasNegative: json['hasNegative'] == true,
+        dominantMoodKey: json['dominantMoodKey']?.toString(),
+        dominantMoodLabel: json['dominantMoodLabel']?.toString(),
+        checkInCount: _integer(json['checkInCount'], 0),
+        negativeCount: _integer(json['negativeCount'], 0),
+      );
+}
+
+class EmotionalActivityStudentWeeklyLog {
+  const EmotionalActivityStudentWeeklyLog({
+    required this.userId,
+    required this.displayName,
+    required this.studentNumber,
+    required this.college,
+    required this.program,
+    required this.yearLevel,
+    required this.populationRole,
+    required this.weekKey,
+    required this.weekLabel,
+    required this.elevationTier,
+    required this.negativeDaysCount,
+    required this.loggedDaysCount,
+    required this.negativeCheckInCount,
+    required this.totalCheckInCount,
+    required this.negativeShare,
+    required this.dominantNegativeMoodKey,
+    required this.dominantNegativeMoodLabel,
+    required this.stressedCount,
+    required this.sadCount,
+    required this.angryCount,
+    required this.averageMoodLevel,
+    required this.hasStrainedAssessment,
+    required this.latestAssessmentBandLabel,
+    required this.lastNegativeAt,
+    required this.dailyStrip,
+  });
+
+  final String userId;
+  final String displayName;
+  final String? studentNumber;
+  final String college;
+  final String program;
+  final String yearLevel;
+  final String populationRole;
+  final String weekKey;
+  final String weekLabel;
+  final String elevationTier;
+  final int negativeDaysCount;
+  final int loggedDaysCount;
+  final int negativeCheckInCount;
+  final int totalCheckInCount;
+  final double negativeShare;
+  final String dominantNegativeMoodKey;
+  final String dominantNegativeMoodLabel;
+  final int stressedCount;
+  final int sadCount;
+  final int angryCount;
+  final double averageMoodLevel;
+  final bool hasStrainedAssessment;
+  final String? latestAssessmentBandLabel;
+  final DateTime? lastNegativeAt;
+  final List<EmotionalActivityDayCell> dailyStrip;
+
+  bool get isElevated => elevationTier == 'elevated';
+  bool get isWatch => elevationTier == 'watch';
+
+  factory EmotionalActivityStudentWeeklyLog.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    final counts = _map(json['negativeMoodCounts']);
+    final rawNum = json['studentNumber']?.toString().trim();
+    return EmotionalActivityStudentWeeklyLog(
+      userId: json['userId']?.toString() ?? '',
+      displayName: json['displayName']?.toString() ?? 'Student',
+      studentNumber: (rawNum != null && rawNum.isNotEmpty) ? rawNum : null,
+      college: json['college']?.toString() ?? 'Not specified',
+      program: json['program']?.toString() ?? 'Not specified',
+      yearLevel: json['yearLevel']?.toString() ?? 'Not specified',
+      populationRole: json['populationRole']?.toString() ?? 'unspecified',
+      weekKey: json['weekKey']?.toString() ?? '',
+      weekLabel: json['weekLabel']?.toString() ?? '',
+      elevationTier: json['elevationTier']?.toString() ?? 'logged',
+      negativeDaysCount: _integer(json['negativeDaysCount'], 0),
+      loggedDaysCount: _integer(json['loggedDaysCount'], 0),
+      negativeCheckInCount: _integer(json['negativeCheckInCount'], 0),
+      totalCheckInCount: _integer(json['totalCheckInCount'], 0),
+      negativeShare: _number(json['negativeShare']),
+      dominantNegativeMoodKey:
+          json['dominantNegativeMoodKey']?.toString() ?? 'stressed',
+      dominantNegativeMoodLabel:
+          json['dominantNegativeMoodLabel']?.toString() ?? 'Stressed',
+      stressedCount: _integer(counts['stressed'], 0),
+      sadCount: _integer(counts['sad'], 0),
+      angryCount: _integer(counts['angry'], 0),
+      averageMoodLevel: _number(json['averageMoodLevel']),
+      hasStrainedAssessment: json['hasStrainedAssessment'] == true,
+      latestAssessmentBandLabel: json['latestAssessmentBandLabel']?.toString(),
+      lastNegativeAt: DateTime.tryParse(
+        json['lastNegativeAt']?.toString() ?? '',
+      ),
+      dailyStrip: _list(
+        json['dailyStrip'],
+      ).map(EmotionalActivityDayCell.fromJson).toList(growable: false),
+    );
+  }
+}
+
+class EmotionalActivityWeeklyStudentGroup {
+  const EmotionalActivityWeeklyStudentGroup({
+    required this.weekKey,
+    required this.weekLabel,
+    required this.elevatedCount,
+    required this.watchCount,
+    required this.loggedCount,
+    required this.totalStudents,
+    required this.students,
+  });
+
+  final String weekKey;
+  final String weekLabel;
+  final int elevatedCount;
+  final int watchCount;
+  final int loggedCount;
+  final int totalStudents;
+  final List<EmotionalActivityStudentWeeklyLog> students;
+
+  factory EmotionalActivityWeeklyStudentGroup.fromJson(
+    Map<String, dynamic> json,
+  ) => EmotionalActivityWeeklyStudentGroup(
+    weekKey: json['weekKey']?.toString() ?? '',
+    weekLabel: json['weekLabel']?.toString() ?? 'Week',
+    elevatedCount: _integer(json['elevatedCount'], 0),
+    watchCount: _integer(json['watchCount'], 0),
+    loggedCount: _integer(json['loggedCount'], 0),
+    totalStudents: _integer(json['totalStudents'], 0),
+    students: _list(
+      json['students'],
+    ).map(EmotionalActivityStudentWeeklyLog.fromJson).toList(growable: false),
+  );
+}
+
+class EmotionalActivityElevatedSummary {
+  const EmotionalActivityElevatedSummary({
+    required this.activeWeekKey,
+    required this.activeWeekLabel,
+    required this.elevatedStudentCount,
+    required this.watchStudentCount,
+    required this.singleDayNegativeCount,
+    required this.totalNegativeLogStudents,
+    required this.periodUniqueElevatedStudents,
+    required this.periodUniqueNegativeStudents,
+  });
+
+  const EmotionalActivityElevatedSummary.empty()
+    : activeWeekKey = null,
+      activeWeekLabel = null,
+      elevatedStudentCount = 0,
+      watchStudentCount = 0,
+      singleDayNegativeCount = 0,
+      totalNegativeLogStudents = 0,
+      periodUniqueElevatedStudents = 0,
+      periodUniqueNegativeStudents = 0;
+
+  final String? activeWeekKey;
+  final String? activeWeekLabel;
+  final int elevatedStudentCount;
+  final int watchStudentCount;
+  final int singleDayNegativeCount;
+  final int totalNegativeLogStudents;
+  final int periodUniqueElevatedStudents;
+  final int periodUniqueNegativeStudents;
+
+  factory EmotionalActivityElevatedSummary.fromJson(
+    Map<String, dynamic> json,
+  ) => EmotionalActivityElevatedSummary(
+    activeWeekKey: json['activeWeekKey']?.toString(),
+    activeWeekLabel: json['activeWeekLabel']?.toString(),
+    elevatedStudentCount: _integer(json['elevatedStudentCount'], 0),
+    watchStudentCount: _integer(json['watchStudentCount'], 0),
+    singleDayNegativeCount: _integer(json['singleDayNegativeCount'], 0),
+    totalNegativeLogStudents: _integer(json['totalNegativeLogStudents'], 0),
+    periodUniqueElevatedStudents: _integer(
+      json['periodUniqueElevatedStudents'],
+      0,
+    ),
+    periodUniqueNegativeStudents: _integer(
+      json['periodUniqueNegativeStudents'],
+      0,
+    ),
+  );
 }
 
 class EmotionalActivityWeeklyTrend {
@@ -382,6 +704,8 @@ class EmotionalActivityWeeklyTrend {
     required this.strainedShare,
     required this.valenceBreakdown,
     required this.moodBreakdown,
+    this.eventCount = 0,
+    this.userCount = 0,
   });
 
   final String weekKey;
@@ -392,6 +716,8 @@ class EmotionalActivityWeeklyTrend {
   final String? dominantMoodKey;
   final String? dominantMoodLabel;
   final double? strainedShare;
+  final int eventCount;
+  final int userCount;
   final List<EmotionalActivityBucket> valenceBreakdown;
   final List<EmotionalActivityBucket> moodBreakdown;
 
@@ -416,6 +742,8 @@ class EmotionalActivityWeeklyTrend {
       strainedShare: isSuppressed
           ? null
           : _nullableNumber(json['strainedShare']),
+      eventCount: _integer(json['eventCount'], 0),
+      userCount: _integer(json['userCount'], 0),
       valenceBreakdown: isSuppressed
           ? const []
           : _list(
@@ -483,6 +811,8 @@ class EmotionalActivityWeekdayBucket {
     required this.strainedShare,
     required this.dominantMoodLabel,
     required this.suppressed,
+    this.eventCount = 0,
+    this.userCount = 0,
   });
 
   final String key;
@@ -491,6 +821,8 @@ class EmotionalActivityWeekdayBucket {
   final double? strainedShare;
   final String? dominantMoodLabel;
   final bool suppressed;
+  final int eventCount;
+  final int userCount;
 
   factory EmotionalActivityWeekdayBucket.fromJson(Map<String, dynamic> json) {
     final isSuppressed = json['suppressed'] == true;
@@ -507,6 +839,8 @@ class EmotionalActivityWeekdayBucket {
           ? null
           : json['dominantMoodLabel']?.toString(),
       suppressed: isSuppressed,
+      eventCount: _integer(json['eventCount'], 0),
+      userCount: _integer(json['userCount'], 0),
     );
   }
 }
@@ -559,6 +893,12 @@ class EmotionalActivityReport {
     required this.assessmentBreakdown,
     required this.periodTrends,
     required this.departmentCoverageNote,
+    this.dominantMoodLabel,
+    this.dominantMoodShare,
+    this.dataSummary = const EmotionalActivityDataSummary.empty(),
+    this.elevatedUsersSummary = const EmotionalActivityElevatedSummary.empty(),
+    this.weeklyStudentLogs = const [],
+    this.defaultStudentLogWeekKey,
     this.weeklyTrends = const [],
     this.elevatedMoodSignals = const [],
     this.weekdayBreakdown = const [],
@@ -572,15 +912,21 @@ class EmotionalActivityReport {
       suppressionThreshold = 10,
       suppressionReason = null,
       sourceScopeKey = 'all',
-      sourceScopeLabel = 'All approved sources',
+      sourceScopeLabel = 'Mood check-ins & assessments',
       schoolYear = '',
       dateRangeLabel = 'Selected period',
       participationRate = null,
       appUserCohortShare = null,
       dominantValenceLabel = null,
+      dominantMoodLabel = null,
+      dominantMoodShare = null,
       hasMixedCategories = false,
       moodCheckInShare = null,
       assessmentShare = null,
+      dataSummary = const EmotionalActivityDataSummary.empty(),
+      elevatedUsersSummary = const EmotionalActivityElevatedSummary.empty(),
+      weeklyStudentLogs = const [],
+      defaultStudentLogWeekKey = null,
       departmentOptions = const [],
       valenceBreakdown = const [],
       moodBreakdown = const [],
@@ -604,9 +950,15 @@ class EmotionalActivityReport {
   final double? participationRate;
   final double? appUserCohortShare;
   final String? dominantValenceLabel;
+  final String? dominantMoodLabel;
+  final double? dominantMoodShare;
   final bool hasMixedCategories;
   final double? moodCheckInShare;
   final double? assessmentShare;
+  final EmotionalActivityDataSummary dataSummary;
+  final EmotionalActivityElevatedSummary elevatedUsersSummary;
+  final List<EmotionalActivityWeeklyStudentGroup> weeklyStudentLogs;
+  final String? defaultStudentLogWeekKey;
   final List<ReportFilterOption> departmentOptions;
   final List<EmotionalActivityBucket> valenceBreakdown;
   final List<EmotionalActivityBucket> moodBreakdown;
@@ -630,15 +982,30 @@ class EmotionalActivityReport {
         suppressionReason: json['suppressionReason']?.toString(),
         sourceScopeKey: json['sourceScopeKey']?.toString() ?? 'all',
         sourceScopeLabel:
-            json['sourceScopeLabel']?.toString() ?? 'All approved sources',
+            json['sourceScopeLabel']?.toString() ??
+            'Mood check-ins & assessments',
         schoolYear: json['schoolYear']?.toString() ?? '',
         dateRangeLabel: json['dateRangeLabel']?.toString() ?? 'Selected period',
         participationRate: _nullableNumber(json['participationRate']),
         appUserCohortShare: _nullableNumber(json['appUserCohortShare']),
         dominantValenceLabel: json['dominantValenceLabel']?.toString(),
+        dominantMoodLabel: json['dominantMoodLabel']?.toString(),
+        dominantMoodShare: _nullableNumber(json['dominantMoodShare']),
         hasMixedCategories: json['hasMixedCategories'] == true,
         moodCheckInShare: _nullableNumber(json['moodCheckInShare']),
         assessmentShare: _nullableNumber(json['assessmentShare']),
+        dataSummary: json['dataSummary'] is Map
+            ? EmotionalActivityDataSummary.fromJson(_map(json['dataSummary']))
+            : const EmotionalActivityDataSummary.empty(),
+        elevatedUsersSummary: json['elevatedUsersSummary'] is Map
+            ? EmotionalActivityElevatedSummary.fromJson(
+                _map(json['elevatedUsersSummary']),
+              )
+            : const EmotionalActivityElevatedSummary.empty(),
+        weeklyStudentLogs: _list(json['weeklyStudentLogs'])
+            .map(EmotionalActivityWeeklyStudentGroup.fromJson)
+            .toList(growable: false),
+        defaultStudentLogWeekKey: json['defaultStudentLogWeekKey']?.toString(),
         departmentOptions: _options(json['departmentOptions']),
         valenceBreakdown: _list(
           json['valenceBreakdown'],
