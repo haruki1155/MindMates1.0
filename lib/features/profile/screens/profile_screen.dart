@@ -1496,7 +1496,6 @@ class _ViewProfileSheetState extends State<_ViewProfileSheet> {
               const Text('View Profile', style: _ProfileText.title),
               const SizedBox(height: 14),
               _EditProfilePhotoPicker(
-                image: null,
                 photoUrl:
                     provider.user?.profilePhotoUrl ?? user.profilePhotoUrl,
                 onTap: isSaving ? null : _pickImage,
@@ -1624,22 +1623,15 @@ class _ViewProfileSheetState extends State<_ViewProfileSheet> {
 }
 
 class _EditProfilePhotoPicker extends StatelessWidget {
-  const _EditProfilePhotoPicker({
-    required this.image,
-    required this.photoUrl,
-    required this.onTap,
-  });
+  const _EditProfilePhotoPicker({required this.photoUrl, required this.onTap});
 
-  final Uint8List? image;
   final String? photoUrl;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final existingUrl = photoUrl?.trim() ?? '';
-    final imageProvider = image != null
-        ? MemoryImage(image!) as ImageProvider<Object>
-        : existingUrl.isNotEmpty
+    final imageProvider = existingUrl.isNotEmpty
         ? NetworkImage(existingUrl)
         : null;
 
