@@ -237,6 +237,38 @@ test("clients cannot publish posts or comments directly, bypassing moderation", 
   }));
 });
 
+test("reports are server-written; reporters read only their own, staff read all", async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/admin"), {
+      role: "admin", accessRole: "admin", accountStatus: "active",
+    });
+    await setDoc(doc(db, "secret_chat_reports/post_p1_reporter"), {
+      targetType: "post", targetId: "p1", postId: "p1", reporterId: "reporter",
+      reason: "spam", details: "", createdAt: Timestamp.now(),
+    });
+    await setDoc(doc(db, "secret_chat_report_summaries/post_p1"), {
+      targetType: "post", targetId: "p1", reportCount: 1, resolved: false,
+    });
+  });
+  const reporterDb = environment.authenticatedContext("reporter").firestore();
+  const otherDb = environment.authenticatedContext("other").firestore();
+  const adminDb = environment.authenticatedContext("admin", {email_verified: true}).firestore();
+
+  await assertSucceeds(getDocs(query(
+    collection(reporterDb, "secret_chat_reports"), where("reporterId", "==", "reporter"),
+  )));
+  await assertFails(getDoc(doc(otherDb, "secret_chat_reports/post_p1_reporter")));
+  await assertFails(getDocs(collection(otherDb, "secret_chat_reports")));
+  await assertFails(setDoc(doc(reporterDb, "secret_chat_reports/post_p2_reporter"), {
+    targetType: "post", targetId: "p2", reporterId: "reporter", reason: "spam",
+  }));
+  await assertFails(getDoc(doc(reporterDb, "secret_chat_report_summaries/post_p1")));
+  await assertFails(updateDoc(doc(adminDb, "secret_chat_report_summaries/post_p1"), {resolved: true}));
+  await assertSucceeds(getDoc(doc(adminDb, "secret_chat_report_summaries/post_p1")));
+  await assertSucceeds(getDoc(doc(adminDb, "secret_chat_reports/post_p1_reporter")));
+});
+
 test("staff can change moderation status but never rewrite published text", async () => {
   await environment.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();

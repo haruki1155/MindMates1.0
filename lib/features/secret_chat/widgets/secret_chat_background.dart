@@ -9,6 +9,7 @@ class SecretChatPalette {
   static const text = Color(0xFF252017);
   static const muted = Color(0xFF766E5D);
   static const cardShadow = Color(0x30000000);
+  static const divider = Color(0xFFE8DDAF);
 }
 
 class SecretChatBackground extends StatelessWidget {

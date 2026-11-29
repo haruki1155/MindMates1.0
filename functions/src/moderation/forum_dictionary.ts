@@ -7,7 +7,7 @@
  * never be entries: they are disclosures, handled by the crisis path.
  */
 
-export const FORUM_DICTIONARY_VERSION = "2026-11-27.1";
+export const FORUM_DICTIONARY_VERSION = "2026-11-29.2";
 
 export type ModerationCategory =
   | "profanity" | "vulgar" | "sexual" | "discriminatory" | "harassment";
@@ -63,15 +63,16 @@ export const TERM_ENTRIES: TermEntry[] = [
   // English profanity and abbreviations.
   en("profanity", "high", "fuck", "fucking", "fucker", "fucked", "fucks", "fck", "fk", "fuk", "fking",
     "fcking", "fukin", "fuking", "motherfucker", "motherfucking", "mofo", "fml", "fuq", "fvck", "phuck",
-    "phuk", "fuckyou", "fuckoff", "fuckface"),
+    "phuk", "fuckyou", "fuckoff", "fuckface", "fkn", "fku", "fcku", "mfer", "mf", "phck", "mfker"),
   en("profanity", "high", "shit", "shitty", "shits", "bullshit", "sht", "shithead", "shite"),
   en("profanity", "high", "bitch", "bitches", "bitchy", "btch", "biatch", "bitchass"),
-  en("profanity", "high", "asshole", "assholes", "asshat", "jackass", "dumbass", "arse", "arsehole"),
+  en("profanity", "high", "asshole", "assholes", "asshat", "jackass", "dumbass", "arse", "arsehole",
+    "asswipe"),
   en("profanity", "high", "bastard", "bastards", "prick", "twat", "wanker", "douche", "douchebag"),
   en("profanity", "low", "damn", "goddamn", "dammit", "crap", "crappy"),
   en("profanity", "high", "stfu", "wtf", "gtfo", "omfg", "lmfao"),
   // English vulgar and sexual.
-  en("vulgar", "high", "dick", "dickhead", "cock", "cunt", "pussy", "tits", "titties", "boner"),
+  en("vulgar", "high", "dick", "dickhead", "dckhead", "cock", "cunt", "pussy", "tits", "titties", "boner"),
   en("sexual", "high", "whore", "slut", "slutty", "jizz", "blowjob", "handjob",
     "dildo", "horny", "porn", "porno", "nudes"),
   // Discriminatory slurs.
@@ -109,6 +110,34 @@ export const TERM_ENTRIES: TermEntry[] = [
   tl("profanity", "high", "yawa", "piste", "pisti", "pastilan"),
   // Filipino sexual and vulgar.
   tl("vulgar", "high", "kepyas", "hindot", "jutay", "iyot", "tsupa", "salsal", "libog", "malibog"),
+];
+
+/**
+ * Distinctive words also caught inside glued text ("ikawgago", "hellofuck").
+ * Only stems that do not hide inside everyday words: never "puta"
+ * (reputation), "tite" (appetite), "titi" (petition) or "cum" (document).
+ */
+export const EMBEDDED_STEMS = [
+  "putangina", "tangina", "fuck", "bitch", "shit", "gago", "ulol", "kupal", "tarantado",
+  "punyeta", "pakyu", "pakshet", "kantot", "jakol", "hindot", "asshole", "bullshit",
+  "dickhead", "nigger", "faggot", "pokpok", "hinayupak",
+  // English shortcuts that no everyday English word contains.
+  "fck", "btch", "wtf", "fkn", "gtfo",
+];
+/**
+ * Caught only at the start or end of a glued word: "sht" sits inside
+ * "fishtail", "stfu" inside "restful".
+ */
+export const EMBEDDED_EDGE_STEMS = ["sht", "stfu"];
+/** Innocent words that contain an embedded stem. */
+export const EMBEDDED_EXCEPTIONS = ["shitake", "snigger", "shtick", "shtetl", "borsht", "shtg"];
+/** Everyday words that read as a vowel-less shortcut ("salot" -> "slot"). */
+export const SHORTCUT_EXCEPTIONS = [
+  "slot", "salt", "bang", "bung", "intl",
+  // Texting shortcuts of everyday Filipino: tingin, tingnan, kapal, bubong.
+  "tngin", "tngnan", "kpal", "bbong",
+  // English texting and abbreviations: can't, tweet, where, manufacturer.
+  "cnt", "twt", "whr", "mfr", "mfd", "shtg", "fgn",
 ];
 
 export const PHRASE_ENTRIES: PhraseEntry[] = [

@@ -61,6 +61,7 @@ import '../widgets/clinical_interview_widgets.dart';
 import '../widgets/counselor_inquiry_workspace.dart';
 import '../domain/session_evidence.dart';
 import 'admin_testing_service_page.dart';
+import 'forum_reports_page.dart';
 
 const _yellow = AdminColors.accentStrong;
 const _cream = AdminColors.canvas;
@@ -91,6 +92,7 @@ enum AdminPortalPage {
   notifications,
   availability,
   inquiries,
+  forumReports,
   assessments,
   activityLogs,
   backupData,
@@ -116,6 +118,7 @@ extension on AdminPortalPage {
     AdminPortalPage.notifications => 'Notifications',
     AdminPortalPage.availability => 'Schedule',
     AdminPortalPage.inquiries => 'Inquiries',
+    AdminPortalPage.forumReports => 'Forum Reports',
     AdminPortalPage.assessments => 'Assessment',
     AdminPortalPage.activityLogs => 'Activity Logs',
     AdminPortalPage.backupData => 'Back-up Data',
@@ -147,6 +150,7 @@ extension on AdminPortalPage {
     AdminPortalPage.notifications => Icons.notifications_outlined,
     AdminPortalPage.availability => Icons.storefront_outlined,
     AdminPortalPage.inquiries => Icons.chat_bubble_outline_rounded,
+    AdminPortalPage.forumReports => Icons.flag_outlined,
     AdminPortalPage.assessments => Icons.assignment_outlined,
     AdminPortalPage.activityLogs => Icons.history_rounded,
     AdminPortalPage.backupData => Icons.backup_outlined,
@@ -928,6 +932,7 @@ class _AdminPortalHomeState extends State<AdminPortalHome> {
       seenController: _seenController,
     ),
     AdminPortalPage.assessments => _AssessmentsPage(repository: _repository),
+    AdminPortalPage.forumReports => const ForumReportsPage(),
     AdminPortalPage.activityLogs => ActivityLogsPage(repository: _repository),
     AdminPortalPage.backupData =>
       _repository.isSuperAdmin
@@ -992,6 +997,8 @@ class PortalWorkspaceNavigation extends StatelessWidget {
     // duplicating the destination in the workspace navigation.
     AdminPortalPage.notifications => false,
     AdminPortalPage.assessments => accessRole.canAccessClinicalData,
+    // Matches isAdmin() in firestore.rules, which gates forum moderation.
+    AdminPortalPage.forumReports => accessRole.canAccessClinicalData,
     AdminPortalPage.activityLogs => isSuperAdmin,
     AdminPortalPage.backupData => isSuperAdmin,
     AdminPortalPage.inquiries =>
@@ -1024,6 +1031,7 @@ class PortalWorkspaceNavigation extends StatelessWidget {
         AdminPortalPage.availability,
         AdminPortalPage.cases,
         AdminPortalPage.inquiries,
+        AdminPortalPage.forumReports,
       ]),
       const _NavSection('Insights', [
         AdminPortalPage.assessments,

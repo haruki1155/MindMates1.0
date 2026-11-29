@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../database/firestore_collections.dart';
 import '../features/secret_chat/domain/secret_chat_safety_validator.dart';
@@ -112,10 +113,17 @@ class SecretChatRepository {
         limit: 50,
       ),
       _fetchInteractions(uid),
+      fetchMyReportedKeys(),
     ]);
     final docs = results[0] as List<Map<String, dynamic>>;
     final interactions = results[1] as Map<String, Map<String, dynamic>>;
+    final reported = results[2] as Set<String>;
     final posts = docs
+        .where(
+          (doc) => !reported.contains(
+            reportKey(SecretChatReportTarget.post, doc['id']?.toString() ?? ''),
+          ),
+        )
         .map((doc) {
           final id = doc['id']?.toString() ?? '';
           final interaction = interactions[id];
@@ -259,19 +267,87 @@ class SecretChatRepository {
   }
 
   Future<List<SecretChatComment>> fetchComments(String postId) async {
-    _requireUserId();
-    final docs = await _firestoreService.getDocuments(
-      FirestoreCollections.secretChatComments,
-      whereEquals: {'postId': postId, 'moderationStatus': 'active'},
-      orderBy: 'createdAt',
-      descending: false,
-    );
+    final uid = _requireUserId();
+    final results = await Future.wait([
+      _firestoreService.getDocuments(
+        FirestoreCollections.secretChatComments,
+        whereEquals: {'postId': postId, 'moderationStatus': 'active'},
+        orderBy: 'createdAt',
+        descending: false,
+      ),
+      fetchMyReportedKeys(),
+    ]);
+    final docs = results[0] as List<Map<String, dynamic>>;
+    final reported = results[1] as Set<String>;
     final comments = docs
         .map(
-          (doc) => SecretChatComment.fromJson(doc, id: doc['id']?.toString()),
+          (doc) => SecretChatComment.fromJson(
+            doc,
+            id: doc['id']?.toString(),
+            currentUserId: uid,
+          ),
+        )
+        .where(
+          (comment) => !reported.contains(
+            reportKey(SecretChatReportTarget.comment, comment.id),
+          ),
         )
         .toList(growable: false);
     return _resolveCommentProfiles(comments);
+  }
+
+  /// The rules let an author delete their own reply; the
+  /// `syncSecretChatComment` trigger then corrects the post's reply count.
+  Future<void> deleteComment(SecretChatComment comment) async {
+    final uid = _requireUserId();
+    if (comment.authorId != uid || comment.isPending) {
+      throw StateError('Only the reply author can delete it.');
+    }
+    await _firestoreService.firestore
+        .collection(FirestoreCollections.secretChatComments)
+        .doc(comment.id)
+        .delete();
+  }
+
+  /// Files a report through the server, which records one report per person
+  /// and hides the item for review once enough different people report it.
+  Future<void> reportContent({
+    required SecretChatReportTarget target,
+    required String targetId,
+    required SecretChatReportReason reason,
+    String details = '',
+  }) async {
+    _requireUserId();
+    await functions.httpsCallable('reportSecretChatContent').call({
+      'targetType': target.value,
+      'targetId': targetId,
+      'reason': reason.value,
+      'details': details.trim(),
+    });
+  }
+
+  static String reportKey(SecretChatReportTarget target, String id) =>
+      '${target.value}_$id';
+
+  /// Items this user reported stay hidden for them. The rules let a reporter
+  /// read only their own reports.
+  Future<Set<String>> fetchMyReportedKeys() async {
+    final uid = _requireUserId();
+    try {
+      final docs = await _firestoreService.getDocuments(
+        FirestoreCollections.secretChatReports,
+        whereEquals: {'reporterId': uid},
+        limit: 500,
+      );
+      return {
+        for (final doc in docs)
+          '${doc['targetType'] ?? ''}_${doc['targetId'] ?? ''}',
+      };
+    } catch (error) {
+      // The feed must still load before the reports rules are deployed.
+      debugPrint('Unable to load reported Secret Chat items: $error');
+      return const {};
+    }
   }
 
   Future<SecretChatComment> addComment({
@@ -297,6 +373,7 @@ class SecretChatRepository {
       id: commentRef.id,
       postId: postId,
       authorId: uid,
+      isMine: true,
       message: message.trim(),
       createdAt: createdAt,
       moderationStatus: 'active',
@@ -585,6 +662,7 @@ class SecretChatRepository {
           moderationStatus: comment.moderationStatus,
           safetyLabels: comment.safetyLabels,
           isAnonymous: comment.isAnonymous,
+          isMine: comment.isMine,
         ),
     ];
   }

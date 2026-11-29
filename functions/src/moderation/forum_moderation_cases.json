@@ -165,23 +165,23 @@
    "why": "split word"
   },
   {
-   "text": "fu\u200bck",
+   "text": "fu​ck",
    "why": "zero-width space"
   },
   {
-   "text": "g\u200da\u200dg\u200do",
+   "text": "g‍a‍g‍o",
    "why": "zero-width joiners"
   },
   {
-   "text": "\u0455hit",
+   "text": "ѕhit",
    "why": "cyrillic dze confusable"
   },
   {
-   "text": "g\u0430go",
+   "text": "gаgo",
    "why": "cyrillic a confusable"
   },
   {
-   "text": "\uff46\uff55\uff43\uff4b",
+   "text": "ｆｕｃｋ",
    "why": "fullwidth letters NFKC"
   },
   {
@@ -193,11 +193,11 @@
    "why": "mixed case"
   },
   {
-   "text": "f\ud83d\ude00uck",
+   "text": "f😀uck",
    "why": "emoji inserted"
   },
   {
-   "text": "g\u00e1go",
+   "text": "gágo",
    "why": "accent mark"
   },
   {
@@ -349,15 +349,15 @@
    "why": "split, wildcard or swap"
   },
   {
-   "text": "\ua731\u029c\u026a\u1d1b",
+   "text": "ꜱʜɪᴛ",
    "why": "non-decomposing look-alike letters"
   },
   {
-   "text": "\u0192uck",
+   "text": "ƒuck",
    "why": "non-decomposing look-alike letters"
   },
   {
-   "text": "p\u00f8ta",
+   "text": "pøta",
    "why": "non-decomposing look-alike letters"
   },
   {
@@ -405,7 +405,7 @@
    "why": "harassment or death wish"
   },
   {
-   "text": "u\u0142ol",
+   "text": "ułol",
    "why": "non-decomposing look-alike letters"
   },
   {
@@ -695,11 +695,227 @@
   {
    "text": "He was dumb as a rock about it",
    "why": "insult about someone else"
+  },
+  {
+   "text": "tanginamogago",
+   "why": "glued words"
+  },
+  {
+   "text": "ikawgago",
+   "why": "glued words"
+  },
+  {
+   "text": "fuckyoubitch",
+   "why": "glued words"
+  },
+  {
+   "text": "hellofuck",
+   "why": "glued words"
+  },
+  {
+   "text": "shitbitch",
+   "why": "glued words"
+  },
+  {
+   "text": "gagoulol",
+   "why": "glued words"
+  },
+  {
+   "text": "ang galing mo tanginamokaulol",
+   "why": "glued words in a sentence"
+  },
+  {
+   "text": "hayopka",
+   "why": "glued phrase"
+  },
+  {
+   "text": "animalka",
+   "why": "glued phrase"
+  },
+  {
+   "text": "shutup",
+   "why": "glued phrase"
+  },
+  {
+   "text": "tngnmo",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "ptngnmo",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "tngn",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "ptngn",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "pksht",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "pkshet",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "kpl",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "bbo",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "gg0 ka",
+   "why": "shortcut with leet"
+  },
+  {
+   "text": "tnga mo",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "pta",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "ul0l",
+   "why": "shortcut with leet"
+  },
+  {
+   "text": "trntdo",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "pnyta",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "knttan",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "jkol",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "lntk",
+   "why": "shortcut, vowels dropped"
+  },
+  {
+   "text": "fkn",
+   "why": "english shortcut"
+  },
+  {
+   "text": "fcku",
+   "why": "english shortcut"
+  },
+  {
+   "text": "mfer",
+   "why": "english shortcut"
+  },
+  {
+   "text": "fckkkschoolyoushittbitchh",
+   "why": "glued english with stretched letters"
+  },
+  {
+   "text": "fckschool",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "schoolfck",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "youfck",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "fckyou",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "btchschool",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "schoolbtch",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "shtschool",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "schoolsht",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "bullsht",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "wtfschool",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "stfuschool",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "fknschool",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "ihateyoufck",
+   "why": "glued english shortcut"
+  },
+  {
+   "text": "mtherfcker",
+   "why": "english shortcut, vowels dropped"
+  },
+  {
+   "text": "mfker",
+   "why": "english shortcut"
+  },
+  {
+   "text": "phck",
+   "why": "english shortcut"
+  },
+  {
+   "text": "dckhead",
+   "why": "english shortcut, vowels dropped"
+  },
+  {
+   "text": "btchs",
+   "why": "english shortcut, vowels dropped"
+  },
+  {
+   "text": "shtty",
+   "why": "english shortcut, vowels dropped"
+  },
+  {
+   "text": "fckr",
+   "why": "english shortcut, vowels dropped"
+  },
+  {
+   "text": "pssy",
+   "why": "english shortcut, vowels dropped"
+  },
+  {
+   "text": "asswipe",
+   "why": "english insult"
+  },
+  {
+   "text": "dmn",
+   "why": "english shortcut, vowels dropped"
   }
  ],
  "notBlocked": [
   {
-   "text": "\u0431\u0438\u0442\u0441\u04bb is not english",
+   "text": "битсһ is not english",
    "why": "cyrillic word that is not a confusable spelling"
   }
  ],
@@ -895,6 +1111,182 @@
   {
    "text": "Freaking out about exams, need support.",
    "why": "freaking is not freak"
+  },
+  {
+   "text": "my reputation matters",
+   "why": "contains puta"
+  },
+  {
+   "text": "I lost my appetite",
+   "why": "contains tite"
+  },
+  {
+   "text": "sign the petition",
+   "why": "contains titi"
+  },
+  {
+   "text": "shitake mushrooms are good",
+   "why": "contains shit"
+  },
+  {
+   "text": "open the document",
+   "why": "contains cum"
+  },
+  {
+   "text": "the potato is hot",
+   "why": "contains pota"
+  },
+  {
+   "text": "book a time slot",
+   "why": "looks like salot without a vowel"
+  },
+  {
+   "text": "Bob helped me study",
+   "why": "looks like bobo without a vowel"
+  },
+  {
+   "text": "the bang was loud",
+   "why": "looks like buang without a vowel"
+  },
+  {
+   "text": "kapal ng libro",
+   "why": "everyday word"
+  },
+  {
+   "text": "snigger",
+   "why": "contains a slur"
+  },
+  {
+   "text": "computation homework",
+   "why": "contains puta"
+  },
+  {
+   "text": "classmates",
+   "why": "contains ass"
+  },
+  {
+   "text": "tangan ko ang libro",
+   "why": "holding"
+  },
+  {
+   "text": "pag-asa",
+   "why": "hope"
+  },
+  {
+   "text": "kantahan tayo",
+   "why": "singing"
+  },
+  {
+   "text": "ginagawa ko",
+   "why": "doing"
+  },
+  {
+   "text": "pinapatay ang ilaw",
+   "why": "turning off the light"
+  },
+  {
+   "text": "bubong ng bahay",
+   "why": "roof"
+  },
+  {
+   "text": "putahe sa bahay",
+   "why": "dish"
+  },
+  {
+   "text": "pakyawan",
+   "why": "bulk buying"
+  },
+  {
+   "text": "tingnan mo",
+   "why": "look at it"
+  },
+  {
+   "text": "tanging ikaw",
+   "why": "only you"
+  },
+  {
+   "text": "tinga sa ngipin",
+   "why": "food in teeth"
+  },
+  {
+   "text": "tngin mo to",
+   "why": "texting shortcut for tingin"
+  },
+  {
+   "text": "tngnan mo",
+   "why": "texting shortcut for tingnan"
+  },
+  {
+   "text": "kpal ng libro",
+   "why": "texting shortcut for kapal"
+  },
+  {
+   "text": "bbong ng bahay",
+   "why": "texting shortcut for bubong"
+  },
+  {
+   "text": "nmn tlga pnta tyo",
+   "why": "everyday texting shortcuts"
+  },
+  {
+   "text": "fishtail and dishtowel",
+   "why": "contains sht in the middle"
+  },
+  {
+   "text": "washtub",
+   "why": "contains sht in the middle"
+  },
+  {
+   "text": "the rhythm of the gym",
+   "why": "words with no vowels"
+  },
+  {
+   "text": "my myth is shy",
+   "why": "words with no vowels"
+  },
+  {
+   "text": "idk tbh ngl brb ttyl",
+   "why": "texting shortcuts"
+  },
+  {
+   "text": "thx pls msg me tmrw",
+   "why": "texting shortcuts"
+  },
+  {
+   "text": "i cnt sleep",
+   "why": "can't without vowels"
+  },
+  {
+   "text": "nice twt",
+   "why": "tweet without vowels"
+  },
+  {
+   "text": "psych class",
+   "why": "psychology"
+  },
+  {
+   "text": "hmm psst",
+   "why": "sounds"
+  },
+  {
+   "text": "the batch is ready",
+   "why": "looks like biatch minus a vowel"
+  },
+  {
+   "text": "whr r u",
+   "why": "texting shortcut for where"
+  },
+  {
+   "text": "he has a funny shtick",
+   "why": "contains sht at the start"
+  },
+  {
+   "text": "a restful and trustful night",
+   "why": "contains stfu"
+  },
+  {
+   "text": "mfr of the phone",
+   "why": "manufacturer"
   }
  ]
 }

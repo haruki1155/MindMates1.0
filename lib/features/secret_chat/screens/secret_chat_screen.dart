@@ -1,14 +1,16 @@
-import '../domain/forum_live_check.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/widgets/mindmate_bottom_navigation.dart';
-
 import '../../../models/secret_chat_model.dart';
-import 'secret_chat_thread_screen.dart';
+import '../domain/forum_live_check.dart';
 import '../widgets/secret_chat_background.dart';
 import '../widgets/secret_chat_compose_sheet.dart';
 import '../widgets/secret_chat_header.dart';
 import '../widgets/secret_chat_post_card.dart';
+import '../widgets/secret_chat_report_sheet.dart';
+import 'secret_chat_thread_screen.dart';
 
 typedef CreateSecretPost =
     Future<void> Function({
@@ -17,7 +19,10 @@ typedef CreateSecretPost =
     });
 
 typedef AddSecretComment =
-    Future<void> Function({required String postId, required String message});
+    Future<SecretChatComment?> Function({
+      required String postId,
+      required String message,
+    });
 
 class SecretChatScreen extends StatefulWidget {
   const SecretChatScreen({
@@ -42,6 +47,10 @@ class SecretChatScreen extends StatefulWidget {
     this.onPostOpened,
     this.onRetryPost,
     this.onDeletePost,
+    this.onDeleteComment,
+    this.onReport,
+    this.postUpdates,
+    this.lookupPost,
     this.onCheckText,
   });
 
@@ -65,6 +74,10 @@ class SecretChatScreen extends StatefulWidget {
   final Future<void> Function(String postId)? onPostOpened;
   final Future<void> Function(String postId)? onRetryPost;
   final Future<void> Function(String postId)? onDeletePost;
+  final Future<void> Function(SecretChatComment comment)? onDeleteComment;
+  final ReportSecretChatContent? onReport;
+  final Listenable? postUpdates;
+  final SecretChatModel? Function(String postId)? lookupPost;
 
   /// Server check of a draft while typing (posts and comments).
   final CheckForumText? onCheckText;
@@ -169,7 +182,7 @@ class _SecretChatScreenState extends State<SecretChatScreen>
 
     return SliverList.separated(
       itemCount: widget.posts.length + 1,
-      separatorBuilder: (_, index) => SizedBox(height: index == 0 ? 14 : 18),
+      separatorBuilder: (_, index) => SizedBox(height: index == 0 ? 14 : 12),
       itemBuilder: (context, index) {
         if (index == 0) {
           return const _PrivacyNotice();
@@ -190,6 +203,14 @@ class _SecretChatScreenState extends State<SecretChatScreen>
           onDelete: post.isMine && widget.onDeletePost != null
               ? () => _confirmDeletePost(post)
               : null,
+          onReport: widget.onReport == null
+              ? null
+              : () => reportSecretChatItem(
+                  context,
+                  target: SecretChatReportTarget.post,
+                  targetId: post.id,
+                  onReport: widget.onReport!,
+                ),
         );
       },
     );
@@ -223,9 +244,7 @@ class _SecretChatScreenState extends State<SecretChatScreen>
   }
 
   Future<void> _openCommentsSheet(SecretChatModel post) async {
-    await widget.onPostOpened?.call(post.id);
-    if (!mounted) return;
-    await Navigator.of(context).push(
+    final navigation = Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SecretChatThreadScreen(
           post: post,
@@ -235,10 +254,26 @@ class _SecretChatScreenState extends State<SecretChatScreen>
           onToggleLike: widget.onToggleLike,
           onToggleSave: widget.onToggleSave,
           onDeletePost: widget.onDeletePost,
+          onDeleteComment: widget.onDeleteComment,
+          onReport: widget.onReport,
+          postUpdates: widget.postUpdates,
+          lookupPost: widget.lookupPost,
           onCheckText: widget.onCheckText,
         ),
       ),
     );
+
+    // Read tracking is secondary to opening the thread. A slow or failed
+    // transaction must not block navigation.
+    final onPostOpened = widget.onPostOpened;
+    if (onPostOpened != null) {
+      unawaited(
+        onPostOpened(post.id).catchError((Object error) {
+          debugPrint('Unable to record Secret Chat read: $error');
+        }),
+      );
+    }
+    await navigation;
   }
 
   Future<void> _confirmDeletePost(SecretChatModel post) async {
@@ -369,160 +404,5 @@ class _FeedMessage extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _CommentsSheet extends StatefulWidget {
-  const _CommentsSheet({
-    required this.post,
-    required this.fetchComments,
-    required this.addComment,
-  });
-
-  final SecretChatModel post;
-  final Future<List<SecretChatComment>> Function(String postId) fetchComments;
-  final AddSecretComment addComment;
-
-  @override
-  State<_CommentsSheet> createState() => _CommentsSheetState();
-}
-
-class _CommentsSheetState extends State<_CommentsSheet> {
-  final _controller = TextEditingController();
-  late Future<List<SecretChatComment>> _commentsFuture;
-  bool _isSending = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _commentsFuture = widget.fetchComments(widget.post.id);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .78,
-        ),
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-        ),
-        child: Column(
-          children: [
-            Container(
-              width: 44,
-              height: 5,
-              decoration: BoxDecoration(
-                color: const Color(0xFFE4D9B8),
-                borderRadius: BorderRadius.circular(99),
-              ),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Anonymous replies',
-              style: TextStyle(
-                color: SecretChatPalette.text,
-                fontSize: 16,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: FutureBuilder<List<SecretChatComment>>(
-                future: _commentsFuture,
-                builder: (context, snapshot) {
-                  if (!snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final comments = snapshot.data!;
-                  if (comments.isEmpty) {
-                    return const Center(
-                      child: Text('No replies yet. Be the first to respond.'),
-                    );
-                  }
-                  return ListView.separated(
-                    itemCount: comments.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (context, index) {
-                      return DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: SecretChatPalette.background,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(
-                            comments[index].message,
-                            style: const TextStyle(
-                              color: SecretChatPalette.text,
-                              height: 1.3,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    minLines: 1,
-                    maxLines: 3,
-                    decoration: InputDecoration(
-                      hintText: 'Reply anonymously...',
-                      filled: true,
-                      fillColor: SecretChatPalette.background,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                IconButton.filled(
-                  onPressed: _isSending ? null : _send,
-                  icon: const Icon(Icons.send_rounded),
-                  style: IconButton.styleFrom(
-                    backgroundColor: SecretChatPalette.sun,
-                    foregroundColor: SecretChatPalette.text,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _send() async {
-    final message = _controller.text.trim();
-    if (message.isEmpty) return;
-    setState(() => _isSending = true);
-    await widget.addComment(postId: widget.post.id, message: message);
-    _controller.clear();
-    setState(() {
-      _isSending = false;
-      _commentsFuture = widget.fetchComments(widget.post.id);
-    });
   }
 }

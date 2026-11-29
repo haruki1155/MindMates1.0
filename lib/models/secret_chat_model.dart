@@ -155,6 +155,7 @@ class SecretChatComment {
     this.moderationStatus = 'active',
     this.safetyLabels = const [],
     this.isAnonymous = true,
+    this.isMine = false,
     this.isPending = false,
     this.hasFailed = false,
   });
@@ -169,38 +170,52 @@ class SecretChatComment {
   final String moderationStatus;
   final List<String> safetyLabels;
   final bool isAnonymous;
+  final bool isMine;
   final bool isPending;
   final bool hasFailed;
 
-  SecretChatComment copyWith({bool? isPending, bool? hasFailed}) {
+  SecretChatComment copyWith({
+    String? id,
+    String? authorAlias,
+    String? authorPhotoUrl,
+    bool? isPending,
+    bool? hasFailed,
+  }) {
     return SecretChatComment(
-      id: id,
+      id: id ?? this.id,
       postId: postId,
       message: message,
       createdAt: createdAt,
       authorId: authorId,
-      authorAlias: authorAlias,
-      authorPhotoUrl: authorPhotoUrl,
+      authorAlias: authorAlias ?? this.authorAlias,
+      authorPhotoUrl: authorPhotoUrl ?? this.authorPhotoUrl,
       moderationStatus: moderationStatus,
       safetyLabels: safetyLabels,
       isAnonymous: isAnonymous,
+      isMine: isMine,
       isPending: isPending ?? this.isPending,
       hasFailed: hasFailed ?? this.hasFailed,
     );
   }
 
-  factory SecretChatComment.fromJson(Map<String, dynamic> json, {String? id}) {
+  factory SecretChatComment.fromJson(
+    Map<String, dynamic> json, {
+    String? id,
+    String? currentUserId,
+  }) {
+    final authorId = json['authorId']?.toString();
     return SecretChatComment(
       id: (json['id'] ?? id ?? '').toString(),
       postId: (json['postId'] ?? '').toString(),
       message: (json['message'] ?? '').toString(),
       createdAt: dateTimeFromFirestoreOrNow(json['createdAt']),
-      authorId: json['authorId']?.toString(),
+      authorId: authorId,
       authorAlias: (json['authorAlias'] ?? 'Anonymous').toString(),
       authorPhotoUrl: _optionalString(json['authorPhotoUrl']),
       moderationStatus: (json['moderationStatus'] ?? 'active').toString(),
       safetyLabels: _stringList(json['safetyLabels']),
       isAnonymous: boolFromFirestore(json['isAnonymous'], fallback: true),
+      isMine: currentUserId != null && authorId == currentUserId,
     );
   }
 
@@ -220,6 +235,30 @@ class SecretChatComment {
 String? _optionalString(Object? value) {
   final text = value?.toString().trim() ?? '';
   return text.isEmpty ? null : text;
+}
+
+/// Reasons a student can give when reporting a post or reply. The wire values
+/// must match `REPORT_REASONS` in `functions/src/secret_chat_reports.ts`.
+enum SecretChatReportReason {
+  bullying('bullying', 'Bullying or harassment'),
+  selfHarmConcern('self_harm_concern', "I'm worried about someone's safety"),
+  personalInfo('personal_info', 'Shares personal information'),
+  spam('spam', 'Spam or off-topic'),
+  other('other', 'Something else');
+
+  const SecretChatReportReason(this.value, this.label);
+
+  final String value;
+  final String label;
+}
+
+enum SecretChatReportTarget {
+  post('post'),
+  comment('comment');
+
+  const SecretChatReportTarget(this.value);
+
+  final String value;
 }
 
 class SecretChatCategory {

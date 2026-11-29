@@ -8,6 +8,10 @@ import {
   PHRASE_ENTRIES,
   PhraseEntry,
   ADDRESSEE_WORDS,
+  EMBEDDED_EDGE_STEMS,
+  EMBEDDED_EXCEPTIONS,
+  EMBEDDED_STEMS,
+  SHORTCUT_EXCEPTIONS,
   SELF_REFERENCE_PREFIXES,
   SELF_REFERENCE_WINDOW,
   SELF_REFERENCE_WORDS,
@@ -62,6 +66,86 @@ for (const entry of PHRASE_ENTRIES) {
   PHRASES_BY_FIRST.set(words[0], list);
 }
 
+/** Phrases typed as one word ("hayopka", "shutup"); whole token only. */
+const GLUED_PHRASES = new Map<string, PhraseEntry>();
+for (const entry of PHRASE_ENTRIES) {
+  const glued = collapseRepeats(entry.words.join(""));
+  if (glued.length >= 5 && !TERMS.has(glued)) GLUED_PHRASES.set(glued, entry);
+}
+
+const EMBEDDED = EMBEDDED_STEMS.map((stem) => {
+  const collapsed = collapseRepeats(stem);
+  return {stem: collapsed, match: TERMS.get(collapsed)!};
+});
+const EMBEDDED_EDGE = EMBEDDED_EDGE_STEMS.map((stem) => ({stem, match: TERMS.get(stem)!}));
+const EMBEDDED_SAFE = EMBEDDED_EXCEPTIONS.map(collapseRepeats);
+
+/** A distinctive word inside a longer glued token ("tanginamogago"). */
+function embedded(token: string): IndexedTerm | undefined {
+  if (EMBEDDED_SAFE.some((safe) => token.includes(safe))) return undefined;
+  for (const {stem, match} of EMBEDDED) {
+    if (token.length > stem.length && token.includes(stem)) return match;
+  }
+  for (const {stem, match} of EMBEDDED_EDGE) {
+    if (token.length > stem.length && (token.startsWith(stem) || token.endsWith(stem))) return match;
+  }
+  return undefined;
+}
+
+const isVowel = (char: string) => "aeiou".includes(char);
+const skeleton = (word: string) => [...word].filter((char) => !isVowel(char)).join("");
+
+/**
+ * Shortcuts typed without vowels ("tngnmo", "pksht", "pssy"). English counts
+ * only when every vowel is gone: dropping just some lands on everyday words
+ * ("biatch" -> "batch"). English insults allowed about oneself stay out
+ * ("psycho" -> "psych").
+ */
+const SHORTCUTS = new Map<string, {variant: string; match: IndexedTerm}[]>();
+for (const [variant, match] of TERMS) {
+  if (match.entry.exceptNext) continue;
+  if (match.entry.language === "en" && match.entry.selfAllowed) continue;
+  const key = skeleton(variant);
+  if (key.length < 2) continue;
+  const list = SHORTCUTS.get(key) ?? [];
+  list.push({variant, match});
+  SHORTCUTS.set(key, list);
+}
+
+/**
+ * True when [token] is [variant] with only vowels removed, keeping the first
+ * letter. At least half the vowels must be gone, so real words that drop one
+ * ("potato" vs "pota" + "ito") do not count. The last letter may go only for
+ * long words ("tngn" for "tangina"), so "bob" never reads as "bobo".
+ */
+export function isVowelShortcut(token: string, variant: string, anyEnding = false): boolean {
+  if (token.length < 3 || token.length >= variant.length || token[0] !== variant[0]) return false;
+  let j = 0;
+  let dropped = 0;
+  for (let i = 0; i < variant.length; i++) {
+    if (j < token.length && variant[i] === token[j]) j++;
+    else if (isVowel(variant[i])) dropped++;
+    else return false;
+  }
+  if (j !== token.length) return false;
+  const vowels = variant.length - skeleton(variant).length;
+  if (dropped * 2 < vowels) return false;
+  return anyEnding || token[token.length - 1] === variant[variant.length - 1] ||
+    skeleton(variant).length >= 4;
+}
+
+function shortcut(token: string): IndexedTerm | undefined {
+  if (SHORTCUT_EXCEPTIONS.includes(token)) return undefined;
+  const vowelless = skeleton(token) === token;
+  for (const {variant, match} of SHORTCUTS.get(skeleton(token)) ?? []) {
+    const english = match.entry.language === "en";
+    if (english && !vowelless) continue;
+    // A vowel-less English token may drop a final vowel too ("whore" -> "whr").
+    if (isVowelShortcut(token, variant, english)) return match;
+  }
+  return undefined;
+}
+
 /** True when this match is innocent in context ("leche flan", "ang tanga ko"). */
 function excused(match: IndexedTerm, tokens: string[], at: number): boolean {
   if (match.entry.exceptNext?.includes(tokens[at + 1] ?? "")) return true;
@@ -85,8 +169,10 @@ export function moderateForumText(text: string): ForumModerationResult {
 
   const check = (candidates: string[], tokens: string[], at: number) => {
     for (const candidate of candidates) {
-      const match = TERMS.get(candidate);
+      const match = TERMS.get(candidate) ?? shortcut(candidate) ?? embedded(candidate);
       if (match && !excused(match, tokens, at)) record(match.entry.category, match.entry.severity);
+      const phrase = GLUED_PHRASES.get(candidate);
+      if (phrase) record(phrase.category, phrase.severity);
     }
   };
   const {spaced, forms, split, joined} = normalized;
@@ -100,7 +186,7 @@ export function moderateForumText(text: string): ForumModerationResult {
   }
   for (let i = 0; i < split.length; i++) check([split[i]], split, i);
   for (const token of joined) {
-    const match = TERMS.get(token);
+    const match = TERMS.get(token) ?? embedded(token);
     if (match) record(match.entry.category, match.entry.severity);
   }
 

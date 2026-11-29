@@ -10,6 +10,8 @@ import '../../../models/secret_chat_model.dart';
 import '../../../providers/secret_chat_provider.dart';
 import '../widgets/secret_chat_avatar.dart';
 import '../widgets/secret_chat_background.dart';
+import '../widgets/secret_chat_post_card.dart'
+    show secretChatCount, secretChatTimeAgo;
 
 class SecretChatProfileScreen extends StatefulWidget {
   const SecretChatProfileScreen({super.key});
@@ -24,6 +26,7 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
   final _aliasController = TextEditingController();
   String? _confirmedAlias;
   bool _aliasDirty = false;
+  bool _showSaved = false;
 
   @override
   void initState() {
@@ -46,6 +49,7 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
     if (profile != null && (!_aliasDirty || _confirmedAlias == null)) {
       _syncConfirmedAlias(profile.alias);
     }
+    final saved = provider.posts.where((post) => post.isSaved).toList();
     return Scaffold(
       backgroundColor: SecretChatPalette.background,
       appBar: AppBar(
@@ -64,9 +68,16 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
                 ],
               )
             : ListView(
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
                 children: [
-                  _ProfileHero(profile: profile, onPhoto: _choosePhoto),
+                  _ProfileHeader(
+                    profile: profile,
+                    stats: provider.isProfileStatsLoading
+                        ? null
+                        : provider.profileStats,
+                    onPhoto: _choosePhoto,
+                    onEdit: _openEditSheet,
+                  ),
                   if (provider.profileError != null) ...[
                     const SizedBox(height: 14),
                     _ErrorMessage(
@@ -74,13 +85,128 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
                       onRetry: provider.loadProfile,
                     ),
                   ],
-                  const SizedBox(height: 20),
+                  if (provider.profileStatsError != null) ...[
+                    const SizedBox(height: 12),
+                    _ErrorMessage(
+                      message: 'Post statistics could not be refreshed.',
+                      onRetry: provider.loadProfileStats,
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: [
+                      const ButtonSegment(
+                        value: false,
+                        label: Text('Your posts'),
+                        icon: Icon(Icons.forum_outlined),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        label: Text('Saved (${saved.length})'),
+                        icon: const Icon(Icons.bookmark_border_rounded),
+                      ),
+                    ],
+                    selected: {_showSaved},
+                    onSelectionChanged: (value) =>
+                        setState(() => _showSaved = value.first),
+                    style: SegmentedButton.styleFrom(
+                      selectedBackgroundColor: SecretChatPalette.sun,
+                      selectedForegroundColor: SecretChatPalette.text,
+                      backgroundColor: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_showSaved)
+                    if (saved.isEmpty)
+                      const _EmptyList(
+                        icon: Icons.bookmark_border_rounded,
+                        title: 'Nothing saved yet',
+                        message:
+                            'Tap the bookmark on a post in the feed to keep it here.',
+                      )
+                    else
+                      for (final post in saved) _ProfilePostTile(post: post)
+                  else ...[
+                    if (!provider.isProfileStatsLoading &&
+                        provider.profileStatsError == null &&
+                        !provider.isRecentPostsLoading &&
+                        provider.recentPostsError == null &&
+                        provider.recentPosts.isNotEmpty &&
+                        provider.profileStats.reads == 0 &&
+                        provider.profileStats.reactions == 0 &&
+                        provider.profileStats.comments == 0)
+                      const _EmptyList(
+                        icon: Icons.insights_outlined,
+                        title: 'No engagement yet',
+                        message:
+                            'Reads, reactions, and comments will appear here when other people engage with your posts.',
+                      ),
+                    if (provider.isRecentPostsLoading)
+                      const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (provider.recentPostsError != null)
+                      _ErrorMessage(
+                        message: 'Recent posts could not be refreshed.',
+                        onRetry: provider.loadRecentPosts,
+                      )
+                    else if (provider.recentPosts.isEmpty)
+                      const _EmptyList(
+                        icon: Icons.forum_outlined,
+                        title: 'No recent posts yet',
+                        message:
+                            'Your active Secret Chat posts will appear here after you share one.',
+                      )
+                    else
+                      for (final post in provider.recentPosts)
+                        _ProfilePostTile(post: post),
+                  ],
+                  const SizedBox(height: 24),
+                  const _PrivacyNote(),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Future<void> _openEditSheet() async {
+    // The sheet is a new route; hand it this screen's provider directly.
+    final provider = context.read<SecretChatProvider>();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+        ),
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+            child: ListenableBuilder(
+              listenable: provider,
+              builder: (_, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Edit profile',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 12),
                   _AliasCard(
                     formKey: _formKey,
                     controller: _aliasController,
                     saving: provider.isProfileSaving,
                     onChanged: _onAliasChanged,
-                    onSave: _saveAlias,
+                    onSave: () => _saveAlias(
+                      onSaved: () => Navigator.of(sheetContext).pop(),
+                    ),
                   ),
                   if (provider.profileSaveError != null) ...[
                     const SizedBox(height: 10),
@@ -90,91 +216,37 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
                       style: const TextStyle(color: Colors.redAccent),
                     ),
                   ],
-                  if (profile?.photoUrl != null) ...[
-                    const SizedBox(height: 10),
-                    TextButton.icon(
-                      onPressed: provider.isProfileSaving ? null : _removePhoto,
-                      icon: const Icon(Icons.delete_outline_rounded),
-                      label: const Text('Remove profile photo'),
-                    ),
-                  ],
-                  const SizedBox(height: 22),
-                  const Text(
-                    'Your post activity',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 12),
-                  if (provider.isProfileStatsLoading)
-                    const Center(child: CircularProgressIndicator())
-                  else
-                    Row(
-                      children: [
-                        _StatCard(
-                          label: 'Unique reads',
-                          value: provider.profileStats.reads,
-                          icon: Icons.visibility_outlined,
+                  const SizedBox(height: 6),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    children: [
+                      TextButton.icon(
+                        onPressed: provider.isProfileSaving
+                            ? null
+                            : _choosePhoto,
+                        icon: const Icon(Icons.photo_camera_outlined),
+                        label: const Text('Change photo'),
+                      ),
+                      if (provider.profile?.photoUrl != null)
+                        TextButton.icon(
+                          onPressed: provider.isProfileSaving
+                              ? null
+                              : _removePhoto,
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          label: const Text('Remove profile photo'),
                         ),
-                        const SizedBox(width: 10),
-                        _StatCard(
-                          label: 'Reactions',
-                          value: provider.profileStats.reactions,
-                          icon: Icons.favorite_border_rounded,
-                        ),
-                        const SizedBox(width: 10),
-                        _StatCard(
-                          label: 'Comments',
-                          value: provider.profileStats.comments,
-                          icon: Icons.chat_bubble_outline_rounded,
-                        ),
-                      ],
-                    ),
-                  if (provider.profileStatsError != null) ...[
-                    const SizedBox(height: 12),
-                    _ErrorMessage(
-                      message: 'Post statistics could not be refreshed.',
-                      onRetry: provider.loadProfileStats,
-                    ),
-                  ],
-                  if (!provider.isProfileStatsLoading &&
-                      provider.profileStatsError == null &&
-                      !provider.isRecentPostsLoading &&
-                      provider.recentPostsError == null &&
-                      provider.recentPosts.isNotEmpty &&
-                      provider.profileStats.reads == 0 &&
-                      provider.profileStats.reactions == 0 &&
-                      provider.profileStats.comments == 0) ...[
-                    const SizedBox(height: 18),
-                    const _EmptyEngagement(),
-                  ],
-                  const SizedBox(height: 22),
-                  const Text(
-                    'Recent posts',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 10),
-                  if (provider.isRecentPostsLoading)
-                    const Center(child: CircularProgressIndicator())
-                  else if (provider.recentPostsError != null)
-                    _ErrorMessage(
-                      message: 'Recent posts could not be refreshed.',
-                      onRetry: provider.loadRecentPosts,
-                    )
-                  else if (provider.recentPosts.isEmpty)
-                    const _EmptyRecentPosts()
-                  else
-                    for (final post in provider.recentPosts) ...[
-                      _RecentPostCard(post: post),
-                      const SizedBox(height: 10),
                     ],
-                  const SizedBox(height: 24),
-                  const _PrivacyNote(),
+                  ),
                 ],
               ),
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  Future<void> _saveAlias() async {
+  Future<void> _saveAlias({VoidCallback? onSaved}) async {
     if (!_formKey.currentState!.validate()) return;
     try {
       await context.read<SecretChatProvider>().saveProfile(
@@ -186,6 +258,7 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
           _aliasDirty = false;
           _syncConfirmedAlias(profile.alias);
         }
+        onSaved?.call();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Secret Chat profile updated.')),
         );
@@ -299,45 +372,149 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
   }
 }
 
-class _ProfileHero extends StatelessWidget {
-  const _ProfileHero({required this.profile, required this.onPhoto});
+class _ProfileHeader extends StatelessWidget {
+  const _ProfileHeader({
+    required this.profile,
+    required this.stats,
+    required this.onPhoto,
+    required this.onEdit,
+  });
+
   final SecretChatProfile? profile;
+  final SecretChatProfileStats? stats;
   final VoidCallback onPhoto;
+  final VoidCallback onEdit;
+
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Stack(
-        children: [
-          SecretChatAvatar(
-            alias: profile?.alias ?? 'Anonymous',
-            photoUrl: profile?.photoUrl,
-            radius: 52,
-          ),
-          Positioned(
-            right: 0,
-            bottom: 0,
-            child: IconButton.filled(
-              onPressed: onPhoto,
-              icon: const Icon(Icons.camera_alt_rounded),
-              style: IconButton.styleFrom(
-                backgroundColor: SecretChatPalette.sun,
-                foregroundColor: SecretChatPalette.text,
+  Widget build(BuildContext context) {
+    final stats = this.stats;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    profile?.alias ?? 'Anonymous',
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: SecretChatPalette.text,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Your public pseudonym in Secret Chat',
+                    style: TextStyle(color: SecretChatPalette.muted),
+                  ),
+                ],
               ),
             ),
+            Stack(
+              children: [
+                SecretChatAvatar(
+                  alias: profile?.alias ?? 'Anonymous',
+                  photoUrl: profile?.photoUrl,
+                  radius: 36,
+                ),
+                Positioned(
+                  right: -6,
+                  bottom: -6,
+                  child: IconButton.filled(
+                    tooltip: 'Change profile photo',
+                    iconSize: 16,
+                    onPressed: onPhoto,
+                    icon: const Icon(Icons.camera_alt_rounded),
+                    style: IconButton.styleFrom(
+                      backgroundColor: SecretChatPalette.sun,
+                      foregroundColor: SecretChatPalette.text,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (stats == null)
+          const SizedBox(
+            height: 20,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          )
+        else
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _InlineStat(value: stats.reads, label: 'reads'),
+              const _Dot(),
+              _InlineStat(value: stats.reactions, label: 'reactions'),
+              const _Dot(),
+              _InlineStat(value: stats.comments, label: 'replies'),
+            ],
           ),
-        ],
-      ),
-      const SizedBox(height: 12),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: onEdit,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: SecretChatPalette.text,
+              side: const BorderSide(color: SecretChatPalette.divider),
+              backgroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text(
+              'Edit profile',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _InlineStat extends StatelessWidget {
+  const _InlineStat({required this.value, required this.label});
+
+  final int value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
       Text(
-        profile?.alias ?? 'Anonymous',
-        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+        secretChatCount(value),
+        style: const TextStyle(
+          fontWeight: FontWeight.w900,
+          color: SecretChatPalette.text,
+        ),
       ),
-      const SizedBox(height: 5),
-      const Text(
-        'Your public pseudonym in Secret Chat',
-        style: TextStyle(color: SecretChatPalette.muted),
-      ),
+      Text(' $label', style: const TextStyle(color: SecretChatPalette.muted)),
     ],
+  );
+}
+
+class _Dot extends StatelessWidget {
+  const _Dot();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.symmetric(horizontal: 8),
+    child: Text('·', style: TextStyle(color: SecretChatPalette.muted)),
   );
 }
 
@@ -436,92 +613,6 @@ class _ErrorMessage extends StatelessWidget {
   );
 }
 
-class _StatCard extends StatelessWidget {
-  const _StatCard({
-    required this.label,
-    required this.value,
-    required this.icon,
-  });
-  final String label;
-  final int value;
-  final IconData icon;
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 5),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, color: const Color(0xFFE1A700)),
-          const SizedBox(height: 7),
-          Text(
-            '$value',
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
-          ),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 10,
-              color: SecretChatPalette.muted,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _EmptyEngagement extends StatelessWidget {
-  const _EmptyEngagement();
-  @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.all(14),
-    child: Column(
-      children: [
-        Icon(Icons.insights_outlined, size: 34, color: SecretChatPalette.muted),
-        SizedBox(height: 8),
-        Text(
-          'No engagement yet',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        Text(
-          'Reads, reactions, and comments will appear here when other people engage with your posts.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: SecretChatPalette.muted),
-        ),
-      ],
-    ),
-  );
-}
-
-class _EmptyRecentPosts extends StatelessWidget {
-  const _EmptyRecentPosts();
-
-  @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.all(14),
-    child: Column(
-      children: [
-        Icon(Icons.forum_outlined, size: 34, color: SecretChatPalette.muted),
-        SizedBox(height: 8),
-        Text(
-          'No recent posts yet',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        Text(
-          'Your active Secret Chat posts will appear here after you share one.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: SecretChatPalette.muted),
-        ),
-      ],
-    ),
-  );
-}
-
 class _PrivacyNote extends StatelessWidget {
   const _PrivacyNote();
   @override
@@ -540,50 +631,112 @@ class _PrivacyNote extends StatelessWidget {
   );
 }
 
-class _RecentPostCard extends StatelessWidget {
-  const _RecentPostCard({required this.post});
+class _EmptyList extends StatelessWidget {
+  const _EmptyList({
+    required this.icon,
+    required this.title,
+    required this.message,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(14),
+    child: Column(
+      children: [
+        Icon(icon, size: 34, color: SecretChatPalette.muted),
+        const SizedBox(height: 8),
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: SecretChatPalette.muted),
+        ),
+      ],
+    ),
+  );
+}
+
+/// A post in the thread style used by the feed, with its engagement counts.
+class _ProfilePostTile extends StatelessWidget {
+  const _ProfilePostTile({required this.post});
 
   final SecretChatModel post;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(15),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE9DFAF)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: SecretChatPalette.divider),
       ),
-      child: Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 5,
-            runSpacing: 5,
-            children: [
-              for (final category in post.categoryList)
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(category, style: const TextStyle(fontSize: 10)),
-                  backgroundColor: SecretChatPalette.background,
-                  side: BorderSide.none,
-                ),
-            ],
+          SecretChatAvatar(
+            alias: post.authorAlias,
+            photoUrl: post.authorPhotoUrl,
+            radius: 16,
           ),
-          const SizedBox(height: 7),
-          Text(post.message, maxLines: 2, overflow: TextOverflow.ellipsis),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const Icon(Icons.visibility_outlined, size: 16),
-              Text(' ${post.readCount}'),
-              const SizedBox(width: 14),
-              const Icon(Icons.favorite_border_rounded, size: 16),
-              Text(' ${post.likeCount}'),
-              const SizedBox(width: 14),
-              const Icon(Icons.chat_bubble_outline_rounded, size: 16),
-              Text(' ${post.commentCount}'),
-            ],
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${post.categoryList.join(' · ')}  ·  ${secretChatTimeAgo(post.createdAt)}',
+                  style: const TextStyle(
+                    color: SecretChatPalette.muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  post.message,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(height: 1.35),
+                ),
+                const SizedBox(height: 8),
+                DefaultTextStyle.merge(
+                  style: const TextStyle(
+                    color: SecretChatPalette.muted,
+                    fontSize: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.visibility_outlined,
+                        size: 15,
+                        color: SecretChatPalette.muted,
+                      ),
+                      Text(' ${secretChatCount(post.readCount)}'),
+                      const SizedBox(width: 14),
+                      const Icon(
+                        Icons.favorite_border_rounded,
+                        size: 15,
+                        color: SecretChatPalette.muted,
+                      ),
+                      Text(' ${secretChatCount(post.likeCount)}'),
+                      const SizedBox(width: 14),
+                      const Icon(
+                        Icons.mode_comment_outlined,
+                        size: 15,
+                        color: SecretChatPalette.muted,
+                      ),
+                      Text(' ${secretChatCount(post.commentCount)}'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

@@ -277,6 +277,61 @@ void main() {
       expect(provider.posts.single.hasFailed, isFalse);
     },
   );
+
+  test('a sent report hides the post for the reporter', () async {
+    final repository = _FakeSecretChatRepository();
+    final provider = SecretChatProvider(repository);
+    await provider.loadPosts();
+
+    await provider.reportContent(
+      target: SecretChatReportTarget.post,
+      targetId: 'post_1',
+      reason: SecretChatReportReason.spam,
+    );
+
+    expect(repository.reports, ['post:post_1:spam']);
+    expect(provider.posts, isEmpty);
+  });
+
+  test('a failed report keeps the post and explains why', () async {
+    final repository = _FakeSecretChatRepository(
+      reportError: StateError('offline'),
+    );
+    final provider = SecretChatProvider(repository);
+    await provider.loadPosts();
+
+    await expectLater(
+      provider.reportContent(
+        target: SecretChatReportTarget.post,
+        targetId: 'post_1',
+        reason: SecretChatReportReason.bullying,
+      ),
+      throwsA(
+        isA<SecretChatActionException>().having(
+          (error) => error.message,
+          'message',
+          'Unable to send this report. Please try again.',
+        ),
+      ),
+    );
+    expect(provider.posts.single.id, 'post_1');
+  });
+
+  test('deleting a reply lowers the post reply count', () async {
+    final repository = _FakeSecretChatRepository();
+    final provider = SecretChatProvider(repository);
+    await provider.loadPosts();
+    final saved = await provider.addComment(
+      postId: 'post_1',
+      message: 'You are not alone in feeling anxious.',
+    );
+    expect(provider.posts.single.commentCount, 1);
+
+    await provider.deleteComment(saved!);
+
+    expect(repository.deletedCommentIds, ['comment_1']);
+    expect(provider.posts.single.commentCount, 0);
+  });
 }
 
 SecretChatProfile _profile(String alias) => SecretChatProfile(
@@ -308,7 +363,28 @@ class _FakeSecretChatRepository extends SecretChatRepository {
     this.stats = SecretChatProfileStats.empty,
     List<SecretChatModel>? recentPosts,
     this.deleteError,
+    this.reportError,
   }) : recentPosts = recentPosts ?? [];
+
+  final Object? reportError;
+  final reports = <String>[];
+  final deletedCommentIds = <String>[];
+
+  @override
+  Future<void> reportContent({
+    required SecretChatReportTarget target,
+    required String targetId,
+    required SecretChatReportReason reason,
+    String details = '',
+  }) async {
+    if (reportError != null) throw reportError!;
+    reports.add('${target.value}:$targetId:${reason.value}');
+  }
+
+  @override
+  Future<void> deleteComment(SecretChatComment comment) async {
+    deletedCommentIds.add(comment.id);
+  }
 
   final Object? commentError;
   Object? createError;

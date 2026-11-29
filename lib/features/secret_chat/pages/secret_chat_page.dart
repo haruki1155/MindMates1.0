@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../models/secret_chat_model.dart';
 import '../../../providers/insights_provider.dart';
 import '../../../providers/report_provider.dart';
 import '../../../providers/secret_chat_provider.dart';
@@ -51,6 +52,10 @@ class _SecretChatPageState extends State<SecretChatPage> {
       onPostOpened: provider.recordUniqueRead,
       onRetryPost: provider.retryPost,
       onDeletePost: provider.deletePost,
+      onDeleteComment: provider.deleteComment,
+      onReport: provider.reportContent,
+      postUpdates: provider,
+      lookupPost: provider.postById,
       onCheckText: provider.checkText,
     );
   }
@@ -66,15 +71,16 @@ class _SecretChatPageState extends State<SecretChatPage> {
     _refreshProfileAndReport();
   }
 
-  Future<void> _addComment({
+  Future<SecretChatComment?> _addComment({
     required String postId,
     required String message,
   }) async {
-    await context.read<SecretChatProvider>().addComment(
+    final saved = await context.read<SecretChatProvider>().addComment(
       postId: postId,
       message: message,
     );
     _refreshProfileAndReport();
+    return saved;
   }
 
   Future<void> _toggleLike(String postId) async {
