@@ -34,6 +34,7 @@ import '../../announcements/screens/announcements_screen.dart';
 import '../../notifications/widgets/appointment_notification_banner.dart';
 import '../models/home_dashboard_data.dart';
 import '../widgets/home_dashboard_widgets.dart';
+import '../widgets/home_greeting.dart';
 import 'home_appointment_calendar_screen.dart';
 
 VoidCallback? selfCareReminderActionForMessage(
@@ -116,12 +117,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _scheduleMoodMidnight() {
     _moodMidnight?.cancel();
     final now = widget._nowProvider().toUtc();
-    final manila = now.add(const Duration(hours: 8));
-    final next = DateTime.utc(
-      manila.year,
-      manila.month,
-      manila.day + 1,
-    ).subtract(const Duration(hours: 8));
+    // Midnight is one of these, so the mood refresh still fires; the others
+    // move the greeting and thought question along while the app stays open.
+    final next = nextHomeGreetingChange(now);
     _moodMidnight = Timer(next.difference(now), () {
       if (!mounted) return;
       setState(() {});
@@ -346,6 +344,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 unreadNotificationCount: unreadNotifications,
                                 onCalendarTap: _openAppointmentCalendar,
                                 onProfileTap: _openProfile,
+                                now: widget._nowProvider(),
                               ),
                             ),
                             const SizedBox(height: 12),
