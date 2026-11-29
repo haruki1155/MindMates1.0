@@ -217,7 +217,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                             child: _ProfileSummaryCard(
                               data: data,
                               isLoading: userProvider.isLoading,
-                              onEditTap: () => _openEditProfile(
+                              onEditTap: () => _openViewProfile(
                                 context,
                                 userProvider.user,
                                 imagePicker: widget.imagePicker,
@@ -493,7 +493,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  Future<void> _openEditProfile(
+  Future<void> _openViewProfile(
     BuildContext context,
     UserModel? user, {
     EditProfileImagePicker? imagePicker,
@@ -511,7 +511,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _EditProfileSheet(user: user, imagePicker: imagePicker),
+      builder: (_) => _ViewProfileSheet(user: user, imagePicker: imagePicker),
     );
   }
 
@@ -749,7 +749,7 @@ class _ProfileSummaryCard extends StatelessWidget {
                       ),
               ),
               Tooltip(
-                message: 'Edit profile',
+                message: 'View profile',
                 child: Material(
                   color: Colors.black,
                   shape: const CircleBorder(),
@@ -1441,185 +1441,106 @@ class _SkeletonBoxState extends State<_SkeletonBox>
   }
 }
 
-class _EditProfileSheet extends StatefulWidget {
-  const _EditProfileSheet({required this.user, this.imagePicker});
+class _ViewProfileSheet extends StatefulWidget {
+  const _ViewProfileSheet({required this.user, this.imagePicker});
 
   final UserModel user;
   final EditProfileImagePicker? imagePicker;
 
   @override
-  State<_EditProfileSheet> createState() => _EditProfileSheetState();
+  State<_ViewProfileSheet> createState() => _ViewProfileSheetState();
 }
 
-class _EditProfileSheetState extends State<_EditProfileSheet> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _firstNameController;
-  late final TextEditingController _middleNameController;
-  late final TextEditingController _lastNameController;
-  late final TextEditingController _schoolIdController;
-  late final TextEditingController _departmentController;
-  Uint8List? _image;
-  String _contentType = 'image/jpeg';
-
-  @override
-  void initState() {
-    super.initState();
-    _firstNameController = TextEditingController(
-      text: widget.user.firstName ?? '',
-    );
-    _middleNameController = TextEditingController(
-      text: widget.user.middleName ?? '',
-    );
-    _lastNameController = TextEditingController(
-      text: widget.user.lastName ?? '',
-    );
-    _schoolIdController = TextEditingController(
-      text: widget.user.schoolId ?? '',
-    );
-    _departmentController = TextEditingController(
-      text: widget.user.department ?? '',
-    );
-  }
-
-  @override
-  void dispose() {
-    _firstNameController.dispose();
-    _middleNameController.dispose();
-    _lastNameController.dispose();
-    _schoolIdController.dispose();
-    _departmentController.dispose();
-    super.dispose();
-  }
-
+class _ViewProfileSheetState extends State<_ViewProfileSheet> {
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    final isSaving = context.watch<UserProvider>().isSaving;
+    final provider = context.watch<UserProvider>();
+    final isSaving = provider.isSaving;
+    final user = widget.user;
+    final fields = [
+      ('First name', user.firstName),
+      ('Middle name', user.middleName),
+      ('Last name', user.lastName),
+      ('School ID', user.schoolId),
+      ('College or Department', user.department),
+      ('Verified population role', user.roleLabel),
+    ];
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        decoration: const BoxDecoration(
-          color: _ProfileColors.background,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 42,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD7CBA7),
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
+    return Container(
+      decoration: const BoxDecoration(
+        color: _ProfileColors.background,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD7CBA7),
+                    borderRadius: BorderRadius.circular(99),
                   ),
-                  const SizedBox(height: 18),
-                  const Text('Edit Profile', style: _ProfileText.title),
-                  const SizedBox(height: 14),
-                  _EditProfilePhotoPicker(
-                    image: _image,
-                    photoUrl: widget.user.profilePhotoUrl,
-                    onTap: isSaving ? null : _pickImage,
-                  ),
-                  const SizedBox(height: 14),
-                  _EditField(
-                    controller: _firstNameController,
-                    label: 'First name',
-                    textInputAction: TextInputAction.next,
-                    validator: _required,
-                  ),
-                  const SizedBox(height: 10),
-                  _EditField(
-                    controller: _middleNameController,
-                    label: 'Middle name',
-                    textInputAction: TextInputAction.next,
-                  ),
-                  const SizedBox(height: 10),
-                  _EditField(
-                    controller: _lastNameController,
-                    label: 'Last name',
-                    textInputAction: TextInputAction.next,
-                    validator: _required,
-                  ),
-                  const SizedBox(height: 10),
-                  _EditField(
-                    controller: _schoolIdController,
-                    label: 'School ID',
-                    enabled: false,
-                    textInputAction: TextInputAction.next,
-                    validator: _required,
-                  ),
-                  const SizedBox(height: 10),
-                  _EditField(
-                    controller: _departmentController,
-                    label: 'College or Department',
-                    enabled: false,
-                    textInputAction: TextInputAction.done,
-                    validator: _required,
-                  ),
-                  const SizedBox(height: 10),
-                  InputDecorator(
-                    decoration: _editDecoration('Verified population role'),
-                    child: Text(widget.user.roleLabel),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: isSaving ? null : _requestRoleCorrection,
-                      icon: const Icon(Icons.swap_horiz),
-                      label: const Text('Request role correction'),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  SizedBox(
-                    height: 48,
-                    child: FilledButton(
-                      onPressed: isSaving ? null : _save,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _ProfileColors.sun,
-                        foregroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        textStyle: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      child: isSaving
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.black,
-                              ),
-                            )
-                          : const Text('Save Profile'),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+              const SizedBox(height: 18),
+              const Text('View Profile', style: _ProfileText.title),
+              const SizedBox(height: 14),
+              _EditProfilePhotoPicker(
+                image: null,
+                photoUrl:
+                    provider.user?.profilePhotoUrl ?? user.profilePhotoUrl,
+                onTap: isSaving ? null : _pickImage,
+              ),
+              for (final (label, value) in fields) ...[
+                const SizedBox(height: 10),
+                InputDecorator(
+                  decoration: _editDecoration(label),
+                  child: Text(
+                    (value ?? '').trim().isEmpty ? '—' : value!.trim(),
+                    style: const TextStyle(
+                      color: _ProfileColors.text,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Text(
+                'Your name, School ID and college come from your official record.',
+                style: _ProfileText.body,
+              ),
+              if (user.effectivePopulationRole == PopulationRole.student) ...[
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  key: const Key('view-profile-student-information'),
+                  onPressed: () {
+                    final navigator = Navigator.of(context);
+                    navigator.pop();
+                    navigator.push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const StudentInformationScreen(
+                          mode: StudentInfoMode.edit,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.badge_outlined),
+                  label: const Text('Update in Student Information'),
+                ),
+              ],
+            ],
           ),
         ),
       ),
     );
-  }
-
-  String? _required(String? value) {
-    if (value == null || value.trim().isEmpty) return 'Required';
-    return null;
   }
 
   Future<void> _pickImage() async {
@@ -1636,10 +1557,18 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
         _showMessage('Choose an image smaller than 5 MB.');
         return;
       }
-      setState(() {
-        _image = selected.bytes;
-        _contentType = selected.contentType;
-      });
+      final uploaded = await context.read<UserProvider>().uploadProfileImage(
+        widget.user.id,
+        selected.bytes,
+        contentType: selected.contentType,
+      );
+      if (!mounted) return;
+      _showMessage(
+        uploaded
+            ? 'Profile photo updated.'
+            : context.read<UserProvider>().errorMessage ??
+                  'The photo could not be uploaded.',
+      );
     } on FormatException catch (error) {
       if (mounted) _showMessage(error.message.toString());
     } catch (_) {
@@ -1683,136 +1612,6 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-
-    final updated = widget.user.copyWith(
-      firstName: _firstNameController.text.trim(),
-      middleName: _middleNameController.text.trim(),
-      lastName: _lastNameController.text.trim(),
-    );
-    final success = await context.read<UserProvider>().updateProfile(updated);
-
-    if (!mounted) return;
-
-    if (success) {
-      if (_image != null) {
-        final uploaded = await context.read<UserProvider>().uploadProfileImage(
-          widget.user.id,
-          _image!,
-          contentType: _contentType,
-        );
-        if (!mounted) return;
-        if (!uploaded) {
-          _showMessage(
-            context.read<UserProvider>().errorMessage ??
-                'Your profile was saved, but the photo could not be uploaded.',
-          );
-          return;
-        }
-      }
-      Navigator.of(context).pop();
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Profile updated.')));
-      return;
-    }
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            context.read<UserProvider>().errorMessage ??
-                'Unable to update profile.',
-          ),
-        ),
-      );
-  }
-
-  Future<void> _requestRoleCorrection() async {
-    final reasonController = TextEditingController();
-    var requested =
-        widget.user.effectivePopulationRole == PopulationRole.student
-        ? PopulationRole.teaching
-        : PopulationRole.student;
-    final submitted = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Request role correction'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<PopulationRole>(
-                initialValue: requested,
-                items: PopulationRole.values
-                    .where(
-                      (role) => role != widget.user.effectivePopulationRole,
-                    )
-                    .map(
-                      (role) => DropdownMenuItem(
-                        value: role,
-                        child: Text(role.label),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) setDialogState(() => requested = value);
-                },
-                decoration: const InputDecoration(labelText: 'Requested role'),
-              ),
-              TextField(
-                controller: reasonController,
-                maxLength: 500,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  labelText: 'Reason',
-                  hintText:
-                      'Explain why your institutional role needs correction.',
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (reasonController.text.trim().length >= 10) {
-                  Navigator.pop(dialogContext, true);
-                }
-              },
-              child: const Text('Submit'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (submitted != true || !mounted) {
-      reasonController.dispose();
-      return;
-    }
-    final success = await context.read<UserProvider>().requestRoleCorrection(
-      requestedRole: requested,
-      reason: reasonController.text,
-    );
-    reasonController.dispose();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          success
-              ? 'Role correction request submitted.'
-              : 'Unable to submit request.',
-        ),
-      ),
-    );
   }
 }
 
@@ -1860,38 +1659,6 @@ class _EditProfilePhotoPicker extends StatelessWidget {
           label: Text(imageProvider == null ? 'Upload photo' : 'Change photo'),
         ),
       ],
-    );
-  }
-}
-
-class _EditField extends StatelessWidget {
-  const _EditField({
-    required this.controller,
-    required this.label,
-    this.textInputAction,
-    this.validator,
-    this.enabled = true,
-  });
-
-  final TextEditingController controller;
-  final String label;
-  final TextInputAction? textInputAction;
-  final String? Function(String?)? validator;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextFormField(
-      controller: controller,
-      enabled: enabled,
-      textInputAction: textInputAction,
-      validator: validator,
-      decoration: _editDecoration(label),
-      style: const TextStyle(
-        color: _ProfileColors.text,
-        fontSize: 14,
-        fontWeight: FontWeight.w700,
-      ),
     );
   }
 }

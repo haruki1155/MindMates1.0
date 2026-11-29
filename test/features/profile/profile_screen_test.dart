@@ -167,23 +167,59 @@ void main() {
     });
   }
 
-  testWidgets('Edit Profile offers a photo upload action', (tester) async {
-    final imageBytes = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
-    );
-    final repository = _FakeUserRepository();
-    final provider = UserProvider(repository)
-      ..setUser(
-        const UserModel(
-          id: 'user_1',
-          email: 'leo@example.com',
-          firstName: 'Leonardo',
-          lastName: 'Molar',
-          schoolId: '2026-0001',
-          department: 'Computer Science',
-        ),
-      );
+  const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
 
+  UserProvider viewProfileProvider(
+    _FakeUserRepository repository, {
+    PopulationRole role = PopulationRole.student,
+  }) {
+    return UserProvider(repository)..setUser(
+      UserModel(
+        id: 'user_1',
+        email: 'leo@example.com',
+        firstName: 'Leonardo',
+        lastName: 'Molar',
+        schoolId: '2026-0001',
+        department: 'Computer Science',
+        populationRole: role,
+      ),
+    );
+  }
+
+  Future<void> openViewProfile(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('View profile'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  testWidgets('View Profile is read-only and has no role correction', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _profileApp(viewProfileProvider(_FakeUserRepository())),
+    );
+    await openViewProfile(tester);
+
+    expect(find.text('View Profile'), findsOneWidget);
+    expect(find.text('Edit Profile'), findsNothing);
+    expect(find.text('Request role correction'), findsNothing);
+    expect(find.text('Save Profile'), findsNothing);
+    expect(find.byType(TextFormField), findsNothing);
+    expect(find.text('2026-0001'), findsOneWidget);
+    expect(find.text('Computer Science'), findsOneWidget);
+    expect(
+      find.byKey(const Key('view-profile-student-information')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('View Profile uploads a picked photo immediately', (
+    tester,
+  ) async {
+    final imageBytes = base64Decode(pngBase64);
+    final repository = _FakeUserRepository();
+    final provider = viewProfileProvider(repository);
     await tester.pumpWidget(
       _profileApp(
         provider,
@@ -191,23 +227,60 @@ void main() {
             EditProfileImage(bytes: imageBytes, contentType: 'image/png'),
       ),
     );
-    await tester.tap(find.byTooltip('Edit profile'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await openViewProfile(tester);
 
-    expect(find.text('Upload photo'), findsOneWidget);
     await tester.tap(find.text('Upload photo'));
-    await tester.pump();
-    expect(find.text('Change photo'), findsOneWidget);
-
-    final saveButton = find.widgetWithText(FilledButton, 'Save Profile');
-    await tester.ensureVisible(saveButton);
-    await tester.tap(saveButton);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(repository.uploadedBytes, imageBytes);
     expect(provider.user?.profilePhotoUrl, 'https://example.com/profile.png');
+    expect(find.text('Profile photo updated.'), findsOneWidget);
+    expect(find.text('View Profile'), findsOneWidget);
+    // The refreshed avatar requests the fake URL; tests get HTTP 400 for it.
+    expect(tester.takeException(), isA<NetworkImageLoadException>());
+  });
+
+  testWidgets('View Profile keeps the sheet open when upload fails', (
+    tester,
+  ) async {
+    final repository = _FakeUserRepository()..failUpload = true;
+    await tester.pumpWidget(
+      _profileApp(
+        viewProfileProvider(repository),
+        imagePicker: () async => EditProfileImage(
+          bytes: base64Decode(pngBase64),
+          contentType: 'image/png',
+        ),
+      ),
+    );
+    await openViewProfile(tester);
+
+    await tester.tap(find.text('Upload photo'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('View Profile'), findsOneWidget);
+    expect(find.text('Profile photo updated.'), findsNothing);
+  });
+
+  testWidgets('Teaching profile has no Student Information shortcut', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _profileApp(
+        viewProfileProvider(
+          _FakeUserRepository(),
+          role: PopulationRole.teaching,
+        ),
+      ),
+    );
+    await openViewProfile(tester);
+
+    expect(
+      find.byKey(const Key('view-profile-student-information')),
+      findsNothing,
+    );
   });
 
   testWidgets('mental health summary buttons and routes are ready', (
@@ -944,6 +1017,7 @@ class _FakeUserRepository extends UserRepository {
   UserModel? updatedUser;
   Uint8List? uploadedBytes;
   String? uploadedContentType;
+  bool failUpload = false;
 
   @override
   Future<UserModel?> fetchUserProfile(String uid) async {
@@ -961,6 +1035,7 @@ class _FakeUserRepository extends UserRepository {
     Uint8List bytes, {
     required String contentType,
   }) async {
+    if (failUpload) throw Exception('upload failed');
     uploadedBytes = bytes;
     uploadedContentType = contentType;
     return (
