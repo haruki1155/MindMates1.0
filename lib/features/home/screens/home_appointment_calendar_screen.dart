@@ -96,29 +96,11 @@ class _HomeAppointmentCalendarScreenState
       backgroundColor: _CalendarV2Palette.background,
       appBar: AppBar(
         toolbarHeight: 100,
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'PACC COUNSELING',
-              style: TextStyle(
-                color: Color(0xFFA17720),
-                fontSize: 10,
-                letterSpacing: 1.2,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            SizedBox(height: 6),
-            Text(
-              'Appointment Calendar',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: _CalendarV2Palette.ink,
-              ),
-            ),
-          ],
-        ),
+        title: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('PACC COUNSELING', style: TextStyle(color: Color(0xFFA17720), fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
+          SizedBox(height: 6),
+          Text('Appointment Calendar', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _CalendarV2Palette.ink)),
+        ]),
         backgroundColor: _CalendarV2Palette.background,
         foregroundColor: _CalendarV2Palette.ink,
         surfaceTintColor: Colors.transparent,
@@ -405,8 +387,7 @@ class _CalendarDay extends StatelessWidget {
         ? null
         : appointmentStatusColor(primaryStatus);
     return Semantics(
-      label:
-          '${formatAppointmentDate(date)}${selected ? ', selected' : ''}'
+      label: '${formatAppointmentDate(date)}${selected ? ', selected' : ''}'
           '${appointments.isEmpty ? '' : ', ${appointments.length} appointment${appointments.length == 1 ? '' : 's'}'}',
       child: Container(
         key: ValueKey(
@@ -530,12 +511,18 @@ class _SelectedDayAgenda extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           formatAppointmentDate(date),
-          style: const TextStyle(color: _CalendarV2Palette.muted, fontSize: 14),
+          style: const TextStyle(
+            color: _CalendarV2Palette.muted,
+            fontSize: 14,
+          ),
         ),
         const SizedBox(height: 3),
         const Text(
           'Philippine Time (PHT)',
-          style: TextStyle(color: _CalendarV2Palette.muted, fontSize: 12),
+          style: TextStyle(
+            color: _CalendarV2Palette.muted,
+            fontSize: 12,
+          ),
         ),
         const SizedBox(height: 12),
         if (appointments.isEmpty)
@@ -614,7 +601,10 @@ class _AgendaCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right, color: _CalendarV2Palette.muted),
+              const Icon(
+                Icons.chevron_right,
+                color: _CalendarV2Palette.muted,
+              ),
             ],
           ),
         ),

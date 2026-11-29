@@ -1452,6 +1452,9 @@ class _ViewProfileSheet extends StatefulWidget {
 }
 
 class _ViewProfileSheetState extends State<_ViewProfileSheet> {
+  // Shown inline: a SnackBar would render on the Scaffold behind this sheet.
+  String? _photoStatus;
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<UserProvider>();
@@ -1498,6 +1501,15 @@ class _ViewProfileSheetState extends State<_ViewProfileSheet> {
                     provider.user?.profilePhotoUrl ?? user.profilePhotoUrl,
                 onTap: isSaving ? null : _pickImage,
               ),
+              if (_photoStatus != null)
+                Padding(
+                  key: const Key('view-profile-photo-status'),
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(_photoStatus!, style: _ProfileText.body),
+                  ),
+                ),
               for (final (label, value) in fields) ...[
                 const SizedBox(height: 10),
                 InputDecorator(
@@ -1608,11 +1620,7 @@ class _ViewProfileSheetState extends State<_ViewProfileSheet> {
     );
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
+  void _showMessage(String message) => setState(() => _photoStatus = message);
 }
 
 class _EditProfilePhotoPicker extends StatelessWidget {

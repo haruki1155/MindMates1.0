@@ -235,7 +235,13 @@ void main() {
 
     expect(repository.uploadedBytes, imageBytes);
     expect(provider.user?.profilePhotoUrl, 'https://example.com/profile.png');
-    expect(find.text('Profile photo updated.'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('view-profile-photo-status')),
+        matching: find.text('Profile photo updated.'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('View Profile'), findsOneWidget);
     // The refreshed avatar requests the fake URL; tests get HTTP 400 for it.
     expect(tester.takeException(), isA<NetworkImageLoadException>());
@@ -262,6 +268,13 @@ void main() {
 
     expect(find.text('View Profile'), findsOneWidget);
     expect(find.text('Profile photo updated.'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('view-profile-photo-status')),
+        matching: find.text('Unable to upload profile image.'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Teaching profile has no Student Information shortcut', (
