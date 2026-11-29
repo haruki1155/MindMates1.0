@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/admin/domain/report_generation_models.dart';
 import 'package:mind_mates/features/admin/screens/report_generation_page.dart';
 import 'package:mind_mates/features/admin/theme/admin_theme.dart';
+import 'package:mind_mates/features/admin/widgets/emotional_activity_report_view.dart';
 import 'package:mind_mates/models/profile_roles.dart';
 import 'package:mind_mates/repositories/admin_portal_repository.dart';
 import 'package:mind_mates/services/admin_report_pdf_service.dart';
@@ -1074,14 +1075,17 @@ void main() {
       expect(find.text('1 student'), findsOneWidget);
       expect(find.textContaining('Suppressed (n < 10)'), findsNothing);
 
-      // Weekly Negative Mood Log (Mon-Sat, Sunday excluded).
+      // Weekly Negative Mood Log (Mon-Sat, Sunday excluded) with censored names.
       expect(
         find.byKey(const Key('emotional_weekly_student_log')),
         findsOneWidget,
       );
-      expect(find.text('Ana Reyes'), findsOneWidget);
-      expect(find.text('Ben Cruz'), findsOneWidget);
-      expect(find.text('Eva Tan'), findsOneWidget);
+      expect(find.text('A*** R***'), findsOneWidget);
+      expect(find.text('B*** C***'), findsOneWidget);
+      expect(find.text('E*** T***'), findsOneWidget);
+      expect(find.text('Ana Reyes'), findsNothing);
+      expect(find.text('Ben Cruz'), findsNothing);
+      expect(find.text('Eva Tan'), findsNothing);
       expect(find.text('Elevated · 4 days'), findsOneWidget);
       expect(find.text('Watch · 2 days'), findsOneWidget);
       expect(find.text('Logged · 1 day'), findsOneWidget);
@@ -1094,31 +1098,38 @@ void main() {
       await tester.ensureVisible(elevatedChip);
       await tester.tap(elevatedChip);
       await tester.pumpAndSettle();
-      expect(find.text('Ana Reyes'), findsOneWidget);
-      expect(find.text('Ben Cruz'), findsNothing);
-      expect(find.text('Eva Tan'), findsNothing);
+      expect(find.text('A*** R***'), findsOneWidget);
+      expect(find.text('B*** C***'), findsNothing);
+      expect(find.text('E*** T***'), findsNothing);
 
-      // Reset to All and test search box.
+      // Reset to All and verify raw uncensored names are not searchable,
+      // while student number search still works cleanly.
       await tester.tap(find.byKey(const Key('emotional_tier_all')));
       await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('emotional_student_search')),
+        'Ana Reyes',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('A*** R***'), findsNothing);
       await tester.enterText(
         find.byKey(const Key('emotional_student_search')),
         '20260002',
       );
       await tester.pumpAndSettle();
-      expect(find.text('Ben Cruz'), findsOneWidget);
-      expect(find.text('Ana Reyes'), findsNothing);
+      expect(find.text('B*** C***'), findsOneWidget);
+      expect(find.text('A*** R***'), findsNothing);
       await tester.enterText(
         find.byKey(const Key('emotional_student_search')),
         '',
       );
       await tester.pumpAndSettle();
 
-      // Switch to previous Mon-Sat week -> only Ben Cruz appears.
+      // Switch to previous Mon-Sat week -> only B*** C*** appears.
       await tester.tap(find.byKey(const Key('emotional_prev_week_btn')));
       await tester.pumpAndSettle();
-      expect(find.text('Ben Cruz'), findsOneWidget);
-      expect(find.text('Ana Reyes'), findsNothing);
+      expect(find.text('B*** C***'), findsOneWidget);
+      expect(find.text('A*** R***'), findsNothing);
 
       // Chart mode toggle uses plain-English labels (All 7 Moods / Mood Groups, no Valence).
       final groupsChip = find.widgetWithText(ChoiceChip, 'Mood Groups');
@@ -1274,4 +1285,18 @@ void main() {
       expect(pdfText, isNot(contains('20260002')));
     },
   );
+
+  test('censorEmotionalStudentName masks names idempotently for privacy', () {
+    expect(censorEmotionalStudentName('Maria Clara'), 'M*** C***');
+    expect(
+      censorEmotionalStudentName('Juan M. Dela Cruz'),
+      'J*** M*** D*** C***',
+    );
+    expect(censorEmotionalStudentName("Anne-Marie O'Brien"), 'A***-M*** O***');
+    expect(censorEmotionalStudentName('José Ñ. Rizal'), 'J*** Ñ*** R***');
+    expect(censorEmotionalStudentName('M*** C***'), 'M*** C***');
+    expect(censorEmotionalStudentName('Student'), 'Student');
+    expect(censorEmotionalStudentName('   '), 'Student');
+    expect(censorEmotionalStudentName('maria.clara@example.edu'), 'm***');
+  });
 }
