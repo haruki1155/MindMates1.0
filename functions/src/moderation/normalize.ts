@@ -76,13 +76,13 @@ export function collapseRepeats(token: string): string {
   return out;
 }
 
-function lettersOnly(chars: string[]): string {
+function lettersOnly(chars: string[], collapse = true): string {
   let out = "";
   for (const char of chars) {
     const mapped = LEET[char] ?? char;
     if (isLetter(mapped)) out += mapped;
   }
-  return collapseRepeats(out);
+  return collapse ? collapseRepeats(out) : out;
 }
 
 /** Drops leading and trailing non-letters, so "gago!" and "gago1" read as "gago". */
@@ -101,6 +101,9 @@ function tokenForms(raw: string): string[] {
   const trimmed = trimEdges(chars);
   forms.add(lettersOnly(trimmed));
   forms.add(lettersOnly(chars));
+  // Uncollapsed, for shortcuts whose doubled letters matter ("ggo", "bbo").
+  forms.add(lettersOnly(trimmed, false));
+  forms.add(lettersOnly(chars, false));
   // "p*ta", "g*go": an asterisk standing for a vowel (bounded to two).
   const stars = trimmed.filter((char) => char === "*").length;
   if (stars > 0 && stars <= 2) {
