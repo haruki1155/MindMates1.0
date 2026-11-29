@@ -346,6 +346,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 unreadNotificationCount: unreadNotifications,
                                 onCalendarTap: _openAppointmentCalendar,
                                 onProfileTap: _openProfile,
+                                now: widget._nowProvider(),
                               ),
                             ),
                             const SizedBox(height: 12),
@@ -753,7 +754,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _openAppointmentCalendar() {
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HomeAppointmentCalendarScreen()));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const HomeAppointmentCalendarScreen(),
+      ),
+    );
   }
 
   void _openNotifications() {

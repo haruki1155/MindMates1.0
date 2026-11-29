@@ -439,14 +439,10 @@ class _VectorFlamePainter extends CustomPainter {
       glowCenter,
       glowRadius,
       Paint()
-        ..shader = ui.Gradient.radial(
-          glowCenter,
-          glowRadius,
-          [
-            palette.mid.withValues(alpha: glowAlpha),
-            palette.outer.withValues(alpha: 0),
-          ],
-        ),
+        ..shader = ui.Gradient.radial(glowCenter, glowRadius, [
+          palette.mid.withValues(alpha: glowAlpha),
+          palette.outer.withValues(alpha: 0),
+        ]),
     );
 
     // Side tongues.
@@ -546,8 +542,15 @@ class _VectorFlamePainter extends CustomPainter {
       final r = ((1 - prog) * 4.5 + 1.4) * unit;
       final alpha = math.sin(prog * math.pi).clamp(0.0, 1.0);
       canvas.drawOval(
-        Rect.fromCenter(center: Offset(sx, sy), width: r * 1.4, height: r * 2.4),
-        Paint()..color = (i == 1 ? palette.core : palette.mid).withValues(alpha: alpha),
+        Rect.fromCenter(
+          center: Offset(sx, sy),
+          width: r * 1.4,
+          height: r * 2.4,
+        ),
+        Paint()
+          ..color = (i == 1 ? palette.core : palette.mid).withValues(
+            alpha: alpha,
+          ),
       );
     }
   }

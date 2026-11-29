@@ -211,7 +211,6 @@ void main() {
     expect(find.text('Completed'), findsWidgets);
   });
 
-
   testWidgets('calendar V2 keeps actual agenda and handles a narrow viewport', (
     tester,
   ) async {
@@ -224,21 +223,29 @@ void main() {
     );
     await appointments.loadAppointments('user_1');
 
-    await tester.pumpWidget(_app(
-      appointments,
-      HomeAppointmentCalendarScreen(
-        initialDate: DateTime(2026, 4, 15),
-        nowProvider: () => now,
+    await tester.pumpWidget(
+      _app(
+        appointments,
+        HomeAppointmentCalendarScreen(
+          initialDate: DateTime(2026, 4, 15),
+          nowProvider: () => now,
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Appointments for this day'), findsOneWidget);
     expect(find.text('Philippine Time (PHT)'), findsOneWidget);
-    expect(find.byKey(const ValueKey('appointment-agenda-first')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('appointment-agenda-first')),
+      findsOneWidget,
+    );
     expect(find.text('09:00 AM'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    expect(tester.getSize(find.widgetWithText(TextButton, 'Today')).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.getSize(find.widgetWithText(TextButton, 'Today')).height,
+      greaterThanOrEqualTo(48),
+    );
     final semantics = tester.ensureSemantics();
     expect(find.bySemanticsLabel(RegExp('.*April 15, 2026.*')), findsWidgets);
     semantics.dispose();
@@ -256,13 +263,15 @@ void main() {
     );
     await appointments.loadAppointments('user_1');
 
-    await tester.pumpWidget(_app(
-      appointments,
-      HomeAppointmentCalendarScreen(
-        initialDate: DateTime(2026, 4, 15),
-        nowProvider: () => now,
+    await tester.pumpWidget(
+      _app(
+        appointments,
+        HomeAppointmentCalendarScreen(
+          initialDate: DateTime(2026, 4, 15),
+          nowProvider: () => now,
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Previous month'));
@@ -271,12 +280,13 @@ void main() {
     await tester.tap(find.byTooltip('Next month'));
     await tester.pumpAndSettle();
     expect(find.text('April 2026'), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const ValueKey('appointment-agenda-one')));
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('appointment-agenda-one')),
+    );
     await tester.tap(find.byKey(const ValueKey('appointment-agenda-one')));
     await tester.pumpAndSettle();
     expect(find.text('Appointment details'), findsOneWidget);
   });
-
 }
 
 Widget _app(AppointmentProvider appointments, Widget home) {
@@ -293,7 +303,13 @@ Widget _app(AppointmentProvider appointments, Widget home) {
         create: (_) => AssessmentProvider(AssessmentRepository()),
       ),
     ],
-    child: MaterialApp(builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),home: home),
+    child: MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
+      ),
+      home: home,
+    ),
   );
 }
 

@@ -31,22 +31,25 @@ void main() {
   });
 
   group('streakFlamePalette', () {
-    test('returns distinct 3-layer palettes per tier and interpolates smoothly', () {
-      final day1 = streakFlamePalette(1);
-      final day7 = streakFlamePalette(7);
-      final day4 = streakFlamePalette(4);
-      final day30 = streakFlamePalette(30);
+    test(
+      'returns distinct 3-layer palettes per tier and interpolates smoothly',
+      () {
+        final day1 = streakFlamePalette(1);
+        final day7 = streakFlamePalette(7);
+        final day4 = streakFlamePalette(4);
+        final day30 = streakFlamePalette(30);
 
-      expect(day1.outer, const Color(0xFFC62828));
-      expect(day1.mid, const Color(0xFFFA6B1F));
-      expect(day1.core, const Color(0xFFFFF0B8));
+        expect(day1.outer, const Color(0xFFC62828));
+        expect(day1.mid, const Color(0xFFFA6B1F));
+        expect(day1.core, const Color(0xFFFFF0B8));
 
-      expect(day4, StreakFlamePalette.lerp(day1, day7, 3 / 6));
-      expect(day30.outer, const Color(0xFF4169E1));
-      expect(day30.mid, const Color(0xFF3DB8FA));
-      expect(day30.core, const Color(0xFFE0FAFF));
-      expect(streakFlamePalette(90), day30);
-    });
+        expect(day4, StreakFlamePalette.lerp(day1, day7, 3 / 6));
+        expect(day30.outer, const Color(0xFF4169E1));
+        expect(day30.mid, const Color(0xFF3DB8FA));
+        expect(day30.core, const Color(0xFFE0FAFF));
+        expect(streakFlamePalette(90), day30);
+      },
+    );
   });
 
   group('StreakFlame', () {
@@ -70,26 +73,27 @@ void main() {
       ),
     );
 
-    testWidgets('animates continuously for a lit streak inside RepaintBoundary', (
-      tester,
-    ) async {
-      await tester.pumpWidget(host(5));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(find.byKey(const Key('streak-flame')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('streak-flame')),
-          matching: find.byType(RepaintBoundary),
-        ),
-        findsOneWidget,
-      );
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
+    testWidgets(
+      'animates continuously for a lit streak inside RepaintBoundary',
+      (tester) async {
+        await tester.pumpWidget(host(5));
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(find.byKey(const Key('streak-flame')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('streak-flame')),
+            matching: find.byType(RepaintBoundary),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.binding.transientCallbackCount, greaterThan(0));
 
-      // Remains smoothly animating well past a short entrance loop.
-      await tester.pump(const Duration(seconds: 10));
-      expect(tester.binding.transientCallbackCount, greaterThan(0));
-      expect(tester.takeException(), isNull);
-    });
+        // Remains smoothly animating well past a short entrance loop.
+        await tester.pump(const Duration(seconds: 10));
+        expect(tester.binding.transientCallbackCount, greaterThan(0));
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('transitions smoothly across streak states and sizes', (
       tester,

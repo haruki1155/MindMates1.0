@@ -213,9 +213,9 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Welcome, Leonardo!'), findsOneWidget);
+    expect(find.textContaining('Leonardo!'), findsOneWidget);
     expect(find.byKey(const Key('home-profile-photo')), findsOneWidget);
-    expect(find.text('How are you feeling today?'), findsOneWidget);
+    expect(find.byKey(const Key('home-thought-question')), findsOneWidget);
     expect(find.textContaining('Today’s mood:'), findsNothing);
     expect(find.byKey(const Key('home-view-todays-mood')), findsNothing);
     expect(find.text('Verify pilot session'), findsNothing);
@@ -440,12 +440,12 @@ void main() {
     tester,
   ) async {
     await pumpHomeWithMoods(tester, const []);
-    expect(find.text('How are you feeling today?'), findsOneWidget);
+    expect(find.byKey(const Key('home-thought-question')), findsOneWidget);
     expect(find.textContaining('Today’s mood:'), findsNothing);
     expect(find.byKey(viewTodaysMood), findsNothing);
 
     await pumpHomeWithMoods(tester, [moodAt(DateTime.now())]);
-    expect(find.text('How are you feeling today?'), findsOneWidget);
+    expect(find.byKey(const Key('home-thought-question')), findsOneWidget);
     expect(find.textContaining('Today’s mood:'), findsNothing);
     expect(find.byKey(viewTodaysMood), findsNothing);
   });
@@ -458,8 +458,11 @@ void main() {
     await pumpHomeWithMoods(tester, [
       moodAt(DateTime.now()),
     ], size: const Size(360, 1400));
-    expect(find.text('How are you feeling today?'), findsOneWidget);
+    expect(find.byKey(const Key('home-thought-question')), findsOneWidget);
     expect(find.byKey(viewTodaysMood), findsNothing);
+    await tester.tap(find.byType(ChoiceChip).first);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('home-thought-response')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

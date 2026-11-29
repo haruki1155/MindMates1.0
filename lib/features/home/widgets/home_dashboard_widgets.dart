@@ -5,6 +5,7 @@ import '../data/daily_affirmation_quotes.dart';
 import '../domain/home_streak_source.dart';
 import '../../mood/config/mood_v2_feature_flag.dart';
 import '../models/home_dashboard_data.dart';
+import 'home_greeting.dart';
 import 'streak_flame.dart';
 
 class HomePalette {
@@ -346,9 +347,11 @@ class HomeWelcomeCard extends StatelessWidget {
     this.unreadNotificationCount = 0,
     required this.onCalendarTap,
     required this.onProfileTap,
+    required this.now,
   });
 
   final HomeUserData user;
+  final DateTime now;
   final VoidCallback onNotificationTap;
   final int unreadNotificationCount;
   final VoidCallback onCalendarTap;
@@ -357,9 +360,6 @@ class HomeWelcomeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final displayName = user.displayName.trim();
-    final welcomeText = displayName.isEmpty
-        ? 'Welcome!'
-        : 'Welcome, $displayName!';
 
     return Container(
       padding: const EdgeInsets.all(HomeMetrics.cardPadding),
@@ -382,18 +382,7 @@ class HomeWelcomeCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      welcomeText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: HomePalette.orange,
-                        fontSize: 21,
-                        letterSpacing: -.35,
-                        height: 1.15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
+                    HomeGreeting(now: now, displayName: displayName),
                     const SizedBox(height: 4),
                     Text(
                       user.role,
@@ -421,14 +410,7 @@ class HomeWelcomeCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 18),
-          Text(
-            'How are you feeling today?',
-            style: const TextStyle(
-              color: HomePalette.mutedGold,
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
+          HomeThoughtCard(now: now),
         ],
       ),
     );
@@ -817,10 +799,7 @@ class HomeStreakCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              StreakFlame(
-                days: streak?.days ?? 0,
-                state: streak?.state,
-              ),
+              StreakFlame(days: streak?.days ?? 0, state: streak?.state),
             ],
           ),
         ),
