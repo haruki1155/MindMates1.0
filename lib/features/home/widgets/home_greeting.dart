@@ -109,13 +109,13 @@ class _HomeGreetingState extends State<HomeGreeting>
             Flexible(
               child: Text(
                 greeting,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: HomePalette.orange,
-                  fontSize: 21,
-                  letterSpacing: -.35,
-                  height: 1.15,
+                  fontSize: 22,
+                  letterSpacing: -.4,
+                  height: 1.2,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -160,74 +160,119 @@ class _HomeThoughtCardState extends State<HomeThoughtCard> {
     }
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          prompt.question,
-          key: const Key('home-thought-question'),
-          style: const TextStyle(
-            color: HomePalette.mutedGold,
-            fontSize: 14,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            for (final (answer, _) in prompt.answers)
-              ChoiceChip(
-                label: Text(answer),
-                selected: answer == _selected,
-                onSelected: (_) => setState(() => _selected = answer),
-                showCheckmark: false,
-                selectedColor: HomePalette.softGold,
-                backgroundColor: HomePalette.surfaceWarm,
-                side: const BorderSide(color: HomePalette.outlineStrong),
-                labelStyle: const TextStyle(
-                  color: HomePalette.text,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-                visualDensity: VisualDensity.compact,
-              ),
-          ],
-        ),
-        AnimatedSwitcher(
-          duration: reduceMotion
-              ? Duration.zero
-              : const Duration(milliseconds: 250),
-          child: response == null
-              ? const SizedBox.shrink()
-              : Padding(
-                  key: ValueKey(response),
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    response,
-                    key: const Key('home-thought-response'),
-                    style: HomeTextStyles.caption,
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 4, 12),
+      decoration: BoxDecoration(
+        color: HomePalette.surfaceWarm,
+        borderRadius: BorderRadius.circular(HomeMetrics.radius),
+        border: Border.all(color: HomePalette.outline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  prompt.question,
+                  key: const Key('home-thought-question'),
+                  style: const TextStyle(
+                    color: HomePalette.text,
+                    fontSize: 14,
+                    height: 1.3,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            key: const Key('home-thought-next'),
-            onPressed: () => setState(() {
-              _offset++;
-              _selected = null;
-            }),
-            style: TextButton.styleFrom(
-              foregroundColor: HomePalette.mutedGold,
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-            ),
-            child: const Text('Ask me another'),
+              ),
+              IconButton(
+                key: const Key('home-thought-next'),
+                tooltip: 'Ask me another',
+                onPressed: () => setState(() {
+                  _offset++;
+                  _selected = null;
+                }),
+                icon: const Icon(Icons.refresh_rounded, size: 20),
+                color: HomePalette.mutedGold,
+              ),
+            ],
           ),
-        ),
-      ],
+          AnimatedSwitcher(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.topLeft,
+              children: [...previous, ?current],
+            ),
+            // Answering swaps the chips for the reply, so the card never grows.
+            child: response == null
+                ? Wrap(
+                    key: ValueKey('answers-$_offset'),
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final (answer, _) in prompt.answers)
+                        ChoiceChip(
+                          label: Text(answer),
+                          selected: false,
+                          onSelected: (_) => setState(() => _selected = answer),
+                          showCheckmark: false,
+                          backgroundColor: HomePalette.surface,
+                          side: const BorderSide(
+                            color: HomePalette.outlineStrong,
+                          ),
+                          shape: const StadiumBorder(),
+                          labelStyle: const TextStyle(
+                            color: HomePalette.text,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          labelPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                          ),
+                          visualDensity: const VisualDensity(
+                            horizontal: -2,
+                            vertical: -3,
+                          ),
+                        ),
+                    ],
+                  )
+                : Semantics(
+                    key: ValueKey(response),
+                    liveRegion: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: 1),
+                            child: Icon(
+                              Icons.favorite_rounded,
+                              size: 16,
+                              color: HomePalette.orange,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              response,
+                              key: const Key('home-thought-response'),
+                              style: const TextStyle(
+                                color: HomePalette.muted,
+                                fontSize: 13,
+                                height: 1.35,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }

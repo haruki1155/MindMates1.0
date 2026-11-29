@@ -923,6 +923,8 @@ void main() {
       ),
     );
 
+    await tester.ensureVisible(find.text('Mindful breathing'));
+    await tester.pump();
     await tester.tap(find.text('Mindful breathing'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));

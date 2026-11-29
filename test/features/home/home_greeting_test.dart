@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/home/widgets/home_greeting.dart';
 
@@ -81,5 +82,31 @@ void main() {
     await tester.pump();
     expect(tester.hasRunningAnimations, isFalse);
     expect(find.text('Good morning, MJ!'), findsOneWidget);
+  });
+
+  testWidgets('long greetings wrap to a second line instead of an ellipsis', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 360 - 2 * 18,
+              child: HomeGreeting(
+                now: DateTime.utc(2026, 11, 29, 0),
+                // The test font draws every glyph as a 22 px square, so this
+                // needs two lines here, like a long name does on a phone.
+                displayName: 'Ana',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.text('Good morning, Ana!'),
+    );
+    expect(paragraph.didExceedMaxLines, isFalse);
   });
 }

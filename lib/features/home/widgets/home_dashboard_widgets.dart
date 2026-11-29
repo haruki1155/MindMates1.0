@@ -379,18 +379,11 @@ class HomeWelcomeCard extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    HomeGreeting(now: now, displayName: displayName),
-                    const SizedBox(height: 4),
-                    Text(
-                      user.role,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: HomeTextStyles.caption,
-                    ),
-                  ],
+                child: Text(
+                  user.role,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: HomeTextStyles.caption,
                 ),
               ),
               const SizedBox(width: 12),
@@ -409,7 +402,10 @@ class HomeWelcomeCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
+          // Full width so long names get two lines instead of an ellipsis.
+          HomeGreeting(now: now, displayName: displayName),
+          const SizedBox(height: 12),
           HomeThoughtCard(now: now),
         ],
       ),
@@ -799,10 +795,7 @@ class HomeStreakCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              StreakFlame(
-                days: streak?.days ?? 0,
-                state: streak?.state,
-              ),
+              StreakFlame(days: streak?.days ?? 0, state: streak?.state),
             ],
           ),
         ),
