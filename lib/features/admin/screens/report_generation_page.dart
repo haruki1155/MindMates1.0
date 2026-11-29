@@ -357,7 +357,15 @@ class _ReportGenerationPageState extends State<ReportGenerationPage> {
                   const SizedBox(height: 22),
                   _ReportToggle(
                     value: _reportType,
-                    onChanged: (value) => setState(() => _reportType = value),
+                    onChanged: (value) {
+                      final enteringEmotional =
+                          value == AdminReportType.emotionalActivity &&
+                          _reportType != AdminReportType.emotionalActivity;
+                      setState(() => _reportType = value);
+                      if (enteringEmotional) {
+                        _reloadReport();
+                      }
+                    },
                   ),
                   const SizedBox(height: 18),
                   if (snapshot.connectionState == ConnectionState.waiting &&
@@ -507,6 +515,17 @@ class _ReportGenerationPageState extends State<ReportGenerationPage> {
                   report: report,
                   chartType: _chartType,
                   repository: widget.repository,
+                  userCategory: _userCategory,
+                  department: _appointmentDepartment,
+                  program: _program,
+                  emotionalSource: _emotionalSource.wireKey,
+                  periodLabel: _period == _ReportPeriod.wholeYear
+                      ? null
+                      : _periodLabel,
+                  dateRange: _period == _ReportPeriod.wholeYear
+                      ? null
+                      : _periodRange(),
+                  onRefresh: _refresh,
                 )
               : _AppointmentReport(
                   key: const ValueKey('appointments'),

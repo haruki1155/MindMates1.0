@@ -46,6 +46,112 @@ class _EmotionalReportFakeRepository extends AdminPortalRepository {
   String status;
   bool smallSample;
   final calls = <Map<String, Object?>>[];
+  final aiBriefCalls = <Map<String, Object?>>[];
+  final savedCampusTags = <Map<String, Object?>>[];
+
+  @override
+  Future<EmotionalActivityAiBrief> generateEmotionalActivityAiBrief({
+    String userCategory = 'all',
+    String appointmentDepartment = 'all',
+    String program = 'all',
+    String? schoolYear,
+    String? periodLabel,
+    DateTime? startDate,
+    DateTime? endDate,
+    String emotionalSource = 'all',
+    bool forceRefresh = false,
+  }) async {
+    aiBriefCalls.add({
+      'schoolYear': schoolYear,
+      'department': appointmentDepartment,
+      'forceRefresh': forceRefresh,
+    });
+    return EmotionalActivityAiBrief.fromJson({
+      'headline': 'Elevated stress logged during Nov 23-28 (Mon-Sat).',
+      'executiveSummary':
+          '1 student logged 4 negative days out of 6 active users in scope.',
+      'keyPatterns': ['Stressed is the top negative mood (35% of check-ins).'],
+      'memoryComparison':
+          'Campus Memory shows negative check-ins rose compared to Nov 16-21.',
+      'recommendedActions': [
+        'Prioritize a supportive check-in for the 1 Elevated student.',
+      ],
+      'confidenceNote': 'Small group of 6 active users.',
+      'disclaimer': 'Anonymized aggregate summary only (RA 10173).',
+      'provider': 'gemini',
+      'model': 'gemini-3.8-flash',
+      'generatedAt': '2026-11-29T14:00:00Z',
+      'cached': false,
+      'scopeKey': 'institution_all',
+      'scopeLabel': 'All colleges & departments',
+      'memorySnapshotsUsed': 1,
+      'memorySnapshots': [
+        {
+          'snapshotId': '2026_2027__institution_all__2026_11_23',
+          'schoolYear': '2026-2027',
+          'scopeKey': 'institution_all',
+          'scopeLabel': 'All colleges & departments',
+          'weekKey': '2026-11-23',
+          'weekLabel': 'Nov 23-28, 2026 (Mon-Sat)',
+          'totalRecords': 28,
+          'uniqueParticipants': 6,
+          'averageMoodLevel': 3.2,
+          'negativeShare': 42.0,
+          'dominantMoodLabel': 'Stressed',
+          'elevatedStudentCount': 1,
+          'watchStudentCount': 1,
+          'singleDayNegativeCount': 1,
+          'peakStrainDay': 'Mon',
+          'contextTags': savedCampusTags.isEmpty
+              ? const <String>[]
+              : savedCampusTags.last['contextTags'],
+          'contextNote': savedCampusTags.isEmpty
+              ? ''
+              : savedCampusTags.last['contextNote'],
+          'updatedAt': '2026-11-29T14:00:00Z',
+          'updatedByRole': 'admin',
+        },
+      ],
+    });
+  }
+
+  @override
+  Future<CampusEmotionalSnapshot> saveEmotionalCampusContext({
+    required String schoolYear,
+    required String weekKey,
+    required String weekLabel,
+    String appointmentDepartment = 'all',
+    String collegeLabel = 'All colleges & departments',
+    required List<String> contextTags,
+    String contextNote = '',
+  }) async {
+    savedCampusTags.add({
+      'weekKey': weekKey,
+      'contextTags': contextTags,
+      'contextNote': contextNote,
+    });
+    return CampusEmotionalSnapshot.fromJson({
+      'snapshotId': '2026_2027__institution_all__2026_11_23',
+      'schoolYear': schoolYear,
+      'scopeKey': 'institution_all',
+      'scopeLabel': collegeLabel,
+      'weekKey': weekKey,
+      'weekLabel': weekLabel,
+      'totalRecords': 28,
+      'uniqueParticipants': 6,
+      'averageMoodLevel': 3.2,
+      'negativeShare': 42.0,
+      'dominantMoodLabel': 'Stressed',
+      'elevatedStudentCount': 1,
+      'watchStudentCount': 1,
+      'singleDayNegativeCount': 1,
+      'peakStrainDay': 'Mon',
+      'contextTags': contextTags,
+      'contextNote': contextNote,
+      'updatedAt': '2026-11-29T14:05:00Z',
+      'updatedByRole': 'admin',
+    });
+  }
 
   @override
   AccessRole get currentAccessRole => role;
@@ -184,6 +290,8 @@ class _EmotionalReportFakeRepository extends AdminPortalRepository {
         'assessmentShare': isReady && emotionalSource == 'all' ? 20.0 : null,
         'dataSummary': isReady
             ? {
+                'payloadVersion': 2,
+                'lastRecordAt': '2026-11-29T06:30:00Z',
                 'uniqueParticipants': participantCount,
                 'scopedUsersCount': 40,
                 'configuredPopulation': 200,
@@ -1030,6 +1138,46 @@ void main() {
       await tester.tap(find.text('Mood check-ins'));
       await tester.pumpAndSettle();
       expect(repo.calls.last['emotionalSource'], 'mood');
+
+      // Refresh live data button triggers a fresh fetch & Latest log timestamp is shown.
+      expect(find.textContaining('Latest log:'), findsOneWidget);
+      final callsBeforeRefresh = repo.calls.length;
+      final refreshBtn = find.byKey(const Key('emotional_refresh_btn'));
+      await tester.ensureVisible(refreshBtn);
+      await tester.tap(refreshBtn);
+      await tester.pumpAndSettle();
+      expect(repo.calls.length, greaterThan(callsBeforeRefresh));
+
+      // Gemini AI Analytics Brief + Campus Snapshot Memory flow.
+      final aiBtn = find.byKey(const Key('emotional_ai_generate_btn'));
+      await tester.ensureVisible(aiBtn);
+      await tester.tap(aiBtn);
+      await tester.pumpAndSettle();
+      expect(repo.aiBriefCalls.length, 1);
+      expect(
+        find.text('Elevated stress logged during Nov 23-28 (Mon-Sat).'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('campus_snapshot_2026-11-23')),
+        findsOneWidget,
+      );
+
+      // Tag week context in Campus Memory dialog and verify regeneration.
+      final tagBtn = find.byKey(
+        const Key('campus_snapshot_tag_btn_2026-11-23'),
+      );
+      await tester.ensureVisible(tagBtn);
+      await tester.tap(tagBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Midterm Exams'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save to Campus Memory'));
+      await tester.pumpAndSettle();
+      expect(repo.savedCampusTags.length, 1);
+      expect(repo.savedCampusTags.last['contextTags'], ['Midterm Exams']);
+      expect(repo.aiBriefCalls.length, 2);
+      expect(repo.aiBriefCalls.last['forceRefresh'], isTrue);
     },
   );
 

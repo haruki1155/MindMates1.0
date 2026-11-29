@@ -10,6 +10,7 @@ export const MIN_EMOTIONAL_COHORT_SIZE = 10;
 export const SMALL_SAMPLE_THRESHOLD = MIN_EMOTIONAL_COHORT_SIZE;
 export const ELEVATED_NEGATIVE_DAYS_THRESHOLD = 3;
 export const WATCH_NEGATIVE_DAYS_THRESHOLD = 2;
+export const EMOTIONAL_ACTIVITY_PAYLOAD_VERSION = 2;
 
 export type EmotionalActivitySourceScope = "all" | "mood" | "assessment";
 export type EmotionalActivityStatus = "ready" | "suppressed" | "no_data";
@@ -35,6 +36,8 @@ export interface EmotionalActivityDataSourceInfo {
 }
 
 export interface EmotionalActivityDataSummary {
+  payloadVersion: number;
+  lastRecordAt: string | null;
   uniqueParticipants: number;
   scopedUsersCount: number;
   configuredPopulation: number | null;
@@ -413,7 +416,34 @@ function normalizedPopulationRole(user: RecordData): string {
 
 function dateValue(value: unknown): Date | undefined {
   if (value instanceof Timestamp) return value.toDate();
-  if (value instanceof Date) return value;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value;
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+  }
+  if (value && typeof value === "object") {
+    const obj = value as {toDate?: unknown; _seconds?: unknown; seconds?: unknown};
+    if (typeof obj.toDate === "function") {
+      try {
+        const converted = (obj.toDate as () => Date)();
+        if (converted instanceof Date && !Number.isNaN(converted.getTime())) {
+          return converted;
+        }
+      } catch {
+        // Fall through to other representations.
+      }
+    }
+    const secs =
+      typeof obj._seconds === "number"
+        ? obj._seconds
+        : typeof obj.seconds === "number"
+        ? obj.seconds
+        : undefined;
+    if (secs !== undefined && Number.isFinite(secs)) {
+      const parsed = new Date(secs * 1000);
+      return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+    }
+  }
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed) return undefined;
@@ -425,6 +455,15 @@ function dateValue(value: unknown): Date | undefined {
     return Number.isNaN(parsed.getTime()) ? undefined : parsed;
   }
   return undefined;
+}
+
+function resolveMoodUserId(entry: RecordData): string {
+  const direct = text(entry.userId) || text(entry.uid);
+  if (direct) return direct;
+  const docId = text(entry.entryId || entry.id);
+  const dailyMatch = /^daily_(.+)_\d{8}$/.exec(docId);
+  if (dailyMatch?.[1]) return dailyMatch[1].trim();
+  return "";
 }
 
 function pad2(value: number): string {
@@ -550,6 +589,36 @@ function resolveUserProgramKeys(
   return {primaryLabel, keys};
 }
 
+const MOOD_LABEL_ALIASES: Record<string, keyof typeof CANONICAL_MOODS> = {
+  happy: "great",
+  joyful: "great",
+  amazing: "great",
+  awesome: "great",
+  calm: "okay",
+  fine: "okay",
+  good: "okay",
+  neutral: "okay",
+  steady: "okay",
+  sleepy: "tired",
+  exhausted: "tired",
+  drained: "tired",
+  fatigued: "tired",
+  anxious: "stressed",
+  overwhelmed: "stressed",
+  worried: "stressed",
+  tense: "stressed",
+  pressured: "stressed",
+  down: "sad",
+  lonely: "sad",
+  depressed: "sad",
+  upset: "sad",
+  hurt: "sad",
+  frustrated: "angry",
+  mad: "angry",
+  irritated: "angry",
+  annoyed: "angry",
+};
+
 function canonicalMood(record: RecordData): {
   key: string;
   label: string;
@@ -558,7 +627,8 @@ function canonicalMood(record: RecordData): {
 } | null {
   if (record.archivedAt != null || record.deletedAt != null) return null;
   const rawLabel = text(record.label).toLocaleLowerCase("en-US");
-  const matchedLabel = CANONICAL_MOODS[rawLabel];
+  const aliasKey = MOOD_LABEL_ALIASES[rawLabel];
+  const matchedLabel = CANONICAL_MOODS[rawLabel] ?? (aliasKey ? CANONICAL_MOODS[aliasKey] : undefined);
   const numericLevel = typeof record.level === "number" ? record.level : Number(record.level);
   const hasValidLevel = Number.isFinite(numericLevel) && numericLevel >= 1 && numericLevel <= 5;
   if (matchedLabel) {
@@ -1323,8 +1393,12 @@ export function buildEmotionalActivityReport(input: {
     if (["admin", "superadmin", "counselor", "portalstaff"].includes(legacyRole)) {
       return false;
     }
-    const accessRole = text(data.accessRole) || "appUser";
-    return accessRole === "appUser" && data.staffAccountStatus == null;
+    const normalizedAccess = text(data.accessRole).toLowerCase().replace(/[\s_-]+/g, "");
+    if (["admin", "superadmin", "counselor", "portalstaff"].includes(normalizedAccess)) {
+      return false;
+    }
+    const isAppAccess = normalizedAccess === "" || normalizedAccess === "appuser" || normalizedAccess === "student";
+    return isAppAccess && !text(data.staffAccountStatus);
   });
 
   const scopedUsers = new Map<string, ScopedUserMeta>();
@@ -1371,6 +1445,7 @@ export function buildEmotionalActivityReport(input: {
   let assessmentEventCount = 0;
   let sundayExcludedCount = 0;
   let missingDemographicsCount = 0;
+  let lastRecordMs = 0;
 
   // 4-week lookback window before range.start so weekly baselines work even on short ranges.
   const rangeStartWeek = manilaSchoolWeek(input.range.start);
@@ -1502,7 +1577,7 @@ export function buildEmotionalActivityReport(input: {
   if (source === "all" || source === "mood") {
     const seenMoodKeys = new Set<string>();
     for (const entry of [...input.moodEntries, ...input.moods]) {
-      const uid = text(entry.userId);
+      const uid = resolveMoodUserId(entry);
       if (!uid || !scopedUsers.has(uid)) continue;
 
       const reqId = text(entry.clientRequestId);
@@ -1520,11 +1595,16 @@ export function buildEmotionalActivityReport(input: {
       const instant =
         dateValue(entry.occurredAt) ||
         dateValue(entry.createdAt) ||
+        dateValue(entry.timestamp) ||
+        dateValue(entry.loggedAt) ||
         dateValue(entry.dateKey);
       const mood = canonicalMood(entry);
       if (!mood) continue;
 
       if (inRange(entry, instant)) {
+        if (instant && instant.getTime() > lastRecordMs) {
+          lastRecordMs = instant.getTime();
+        }
         trackParticipant(uid, instant ? manilaMonth(instant) : undefined);
         moodUsers.add(uid);
         moodEventCount += 1;
@@ -1585,6 +1665,9 @@ export function buildEmotionalActivityReport(input: {
       if (!band) continue;
 
       if (inRange(assessment, instant)) {
+        if (instant && instant.getTime() > lastRecordMs) {
+          lastRecordMs = instant.getTime();
+        }
         trackParticipant(uid, instant ? manilaMonth(instant) : undefined);
         assessmentUsers.add(uid);
         assessmentEventCount += 1;
@@ -1662,6 +1745,8 @@ export function buildEmotionalActivityReport(input: {
     input.configuredPopulation > 0;
 
   const dataSummary: EmotionalActivityDataSummary = {
+    payloadVersion: EMOTIONAL_ACTIVITY_PAYLOAD_VERSION,
+    lastRecordAt: lastRecordMs > 0 ? new Date(lastRecordMs).toISOString() : null,
     uniqueParticipants: participants.size,
     scopedUsersCount: scopedUsers.size,
     configuredPopulation: populationApplies ? input.configuredPopulation! : null,

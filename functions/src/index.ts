@@ -126,6 +126,10 @@ export {
   resolveMindAidEmergencyAlert,
 } from "./mind_aid_emergency";
 export {getReportAnalytics} from "./report_generation";
+export {
+  generateEmotionalActivityAiBrief,
+  saveEmotionalCampusContext,
+} from "./emotional_activity_ai";
 export {getAssessmentParticipantDirectory} from "./assessment_participant_directory";
 export {
   importWalkInAppointments,

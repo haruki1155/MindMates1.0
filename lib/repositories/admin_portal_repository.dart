@@ -1715,6 +1715,72 @@ class AdminPortalRepository {
     return AdminReportAnalytics.fromJson(Map<String, dynamic>.from(raw));
   }
 
+  /// Requests an on-demand anonymized Gemini AI Analytics Brief + Campus
+  /// Snapshot Memory for the active Emotional Activity filters. Zero student
+  /// names, numbers, or journal notes leave Firebase.
+  Future<EmotionalActivityAiBrief> generateEmotionalActivityAiBrief({
+    String userCategory = 'all',
+    String appointmentDepartment = 'all',
+    String program = 'all',
+    String? schoolYear,
+    String? periodLabel,
+    DateTime? startDate,
+    DateTime? endDate,
+    String emotionalSource = 'all',
+    bool forceRefresh = false,
+  }) async {
+    if (!currentAccessRole.canAccessClinicalData) {
+      throw StateError('Counselor or administrator access is required.');
+    }
+    final data = await _callCallable('generateEmotionalActivityAiBrief', {
+      'userCategory': userCategory,
+      'appointmentDepartment': appointmentDepartment,
+      'program': program,
+      'schoolYear': ?schoolYear,
+      'periodLabel': ?periodLabel,
+      'startDate': ?startDate?.toUtc().toIso8601String(),
+      'endDate': ?endDate?.toUtc().toIso8601String(),
+      'emotionalSource': emotionalSource,
+      'forceRefresh': forceRefresh,
+    });
+    final raw = data is Map ? data['brief'] : null;
+    if (raw is! Map) {
+      throw StateError('The AI analytics service returned an invalid brief.');
+    }
+    return EmotionalActivityAiBrief.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// Saves anonymized institutional campus context tags (e.g. Midterm Exams,
+  /// Clinical Duty) on a Mon–Sat week snapshot so future Gemini AI briefs learn
+  /// recurring campus patterns.
+  Future<CampusEmotionalSnapshot> saveEmotionalCampusContext({
+    required String schoolYear,
+    required String weekKey,
+    required String weekLabel,
+    String appointmentDepartment = 'all',
+    String collegeLabel = 'All colleges & departments',
+    required List<String> contextTags,
+    String contextNote = '',
+  }) async {
+    if (!currentAccessRole.canAccessClinicalData) {
+      throw StateError('Counselor or administrator access is required.');
+    }
+    final data = await _callCallable('saveEmotionalCampusContext', {
+      'schoolYear': schoolYear,
+      'weekKey': weekKey,
+      'weekLabel': weekLabel,
+      'appointmentDepartment': appointmentDepartment,
+      'collegeLabel': collegeLabel,
+      'contextTags': contextTags,
+      'contextNote': contextNote,
+    });
+    final raw = data is Map ? data['snapshot'] : null;
+    if (raw is! Map) {
+      throw StateError('Could not save campus context snapshot.');
+    }
+    return CampusEmotionalSnapshot.fromJson(Map<String, dynamic>.from(raw));
+  }
+
   Future<CounselingPopulationConfig> fetchCounselingPopulation(
     String schoolYear,
   ) async {
