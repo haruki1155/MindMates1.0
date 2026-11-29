@@ -460,9 +460,6 @@ void main() {
     ], size: const Size(360, 1400));
     expect(find.byKey(const Key('home-thought-question')), findsOneWidget);
     expect(find.byKey(viewTodaysMood), findsNothing);
-    await tester.tap(find.byType(ChoiceChip).first);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(const Key('home-thought-response')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

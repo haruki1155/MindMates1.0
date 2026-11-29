@@ -25,43 +25,47 @@ void main() {
     expect(homeGreeting(DateTime.utc(2026, 11, 29, 0), '  '), 'Good morning!');
   });
 
-  test('thought prompt is stable per day and rotates with offset and day', () {
-    final d = DateTime.utc(2026, 11, 29, 2);
+  test('question is stable within a time slot and changes at the next', () {
+    // 08:00 and 10:00 PHT share a slot; 13:00 and 19:00 PHT start new ones.
+    final morning = homeThoughtQuestionFor(DateTime.utc(2026, 11, 29, 0));
+    expect(homeThoughtQuestionFor(DateTime.utc(2026, 11, 29, 2)), morning);
+    final afternoon = homeThoughtQuestionFor(DateTime.utc(2026, 11, 29, 5));
+    expect(afternoon, isNot(morning));
     expect(
-      homeThoughtPromptFor(d, 0),
-      same(homeThoughtPromptFor(d.add(const Duration(hours: 3)), 0)),
-    );
-    expect(
-      homeThoughtPromptFor(d, 1).question,
-      isNot(homeThoughtPromptFor(d, 0).question),
-    );
-    expect(
-      homeThoughtPromptFor(d.add(const Duration(days: 1)), 0),
-      same(homeThoughtPromptFor(d, 1)),
+      homeThoughtQuestionFor(DateTime.utc(2026, 11, 29, 11)),
+      isNot(afternoon),
     );
   });
 
-  testWidgets('answering shows a response and Ask me another changes it', (
-    tester,
-  ) async {
+  test('next change is the next 05:00, 12:00, 18:00 or midnight PHT', () {
+    expect(
+      nextHomeGreetingChange(DateTime.utc(2026, 11, 29, 0)),
+      DateTime.utc(2026, 11, 29, 4),
+    );
+    expect(
+      nextHomeGreetingChange(DateTime.utc(2026, 11, 29, 4)),
+      DateTime.utc(2026, 11, 29, 10),
+    );
+    expect(
+      nextHomeGreetingChange(DateTime.utc(2026, 11, 29, 11)),
+      DateTime.utc(2026, 11, 29, 16),
+    );
+    expect(
+      nextHomeGreetingChange(DateTime.utc(2026, 11, 29, 20)),
+      DateTime.utc(2026, 11, 29, 21),
+    );
+  });
+
+  testWidgets('thought card shows only the question', (tester) async {
     final now = DateTime.utc(2026, 11, 29, 2);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(body: HomeThoughtCard(now: now)),
       ),
     );
-    final prompt = homeThoughtPromptFor(now, 0);
-    expect(find.text(prompt.question), findsOneWidget);
-    expect(find.byKey(const Key('home-thought-response')), findsNothing);
-
-    await tester.tap(find.text(prompt.answers.first.$1));
-    await tester.pumpAndSettle();
-    expect(find.text(prompt.answers.first.$2), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('home-thought-next')));
-    await tester.pumpAndSettle();
-    expect(find.text(homeThoughtPromptFor(now, 1).question), findsOneWidget);
-    expect(find.byKey(const Key('home-thought-response')), findsNothing);
+    expect(find.text(homeThoughtQuestionFor(now)), findsOneWidget);
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.byKey(const Key('home-thought-next')), findsNothing);
   });
 
   testWidgets('greeting wave respects reduced motion', (tester) async {
