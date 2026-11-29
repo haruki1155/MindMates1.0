@@ -436,7 +436,7 @@ void main() {
   );
 
   test(
-    'Emotional Activity PDF includes summary metrics matching preview',
+    'Emotional Activity PDF includes plain-English summary metrics and omits student identities (RA 10173)',
     () async {
       final emotionalReport = AdminReportAnalytics.fromJson({
         'generatedAt': '2026-11-16T04:00:00Z',
@@ -453,19 +453,84 @@ void main() {
           'suppressed': false,
           'suppressionThreshold': 10,
           'sourceScopeKey': 'all',
-          'sourceScopeLabel': 'All approved sources',
+          'sourceScopeLabel': 'Mood check-ins & assessments',
           'schoolYear': '2026-2027',
           'dateRangeLabel': 'Academic year 2026-2027',
           'participationRate': 25.0,
-          'dominantValenceLabel': 'Positive (Levels 4-5)',
+          'dominantValenceLabel': 'Positive (Great, Excited, Okay)',
+          'dominantMoodLabel': 'Great',
+          'dominantMoodShare': 70.0,
           'moodCheckInShare': 62.5,
           'assessmentShare': 37.5,
+          'dataSummary': {
+            'uniqueParticipants': 25,
+            'scopedUsersCount': 60,
+            'configuredPopulation': 100,
+            'totalRecords': 40,
+            'moodCheckInCount': 25,
+            'moodParticipantCount': 20,
+            'assessmentCount': 15,
+            'assessmentParticipantCount': 15,
+            'sundayExcludedCount': 2,
+            'isSmallSample': false,
+            'smallSampleThreshold': 10,
+            'dataSources': [],
+          },
+          'elevatedUsersSummary': {
+            'activeWeekKey': '2026-11-09',
+            'activeWeekLabel': 'Nov 9-14, 2026 (Mon-Sat)',
+            'elevatedStudentCount': 2,
+            'watchStudentCount': 1,
+            'singleDayNegativeCount': 3,
+            'totalNegativeLogStudents': 6,
+            'periodUniqueElevatedStudents': 2,
+            'periodUniqueNegativeStudents': 6,
+          },
+          'weeklyStudentLogs': [
+            {
+              'weekKey': '2026-11-09',
+              'weekLabel': 'Nov 9-14, 2026 (Mon-Sat)',
+              'elevatedCount': 2,
+              'watchCount': 1,
+              'loggedCount': 3,
+              'totalStudents': 6,
+              'students': [
+                {
+                  'userId': 'u-secret',
+                  'displayName': 'Confidential Student Name',
+                  'studentNumber': '20269999',
+                  'college': 'CAS',
+                  'program': 'BS Psych',
+                  'yearLevel': '2nd Year',
+                  'populationRole': 'student',
+                  'weekKey': '2026-11-09',
+                  'weekLabel': 'Nov 9-14, 2026 (Mon-Sat)',
+                  'elevationTier': 'elevated',
+                  'negativeDaysCount': 4,
+                  'loggedDaysCount': 5,
+                  'negativeCheckInCount': 4,
+                  'totalCheckInCount': 5,
+                  'negativeShare': 80.0,
+                  'dominantNegativeMoodKey': 'stressed',
+                  'dominantNegativeMoodLabel': 'Stressed',
+                  'negativeMoodCounts': {'stressed': 4, 'sad': 0, 'angry': 0},
+                  'averageMoodLevel': 2.2,
+                  'hasStrainedAssessment': false,
+                  'latestAssessmentBandLabel': null,
+                  'lastNegativeAt': '2026-11-14T00:00:00Z',
+                  'dailyStrip': [],
+                },
+              ],
+            },
+          ],
           'valenceBreakdown': [
             {
               'key': 'positive',
-              'label': 'Positive (Levels 4-5)',
+              'label': 'Positive (Great, Excited, Okay)',
               'percentage': 70.0,
               'suppressed': false,
+              'eventCount': 28,
+              'userCount': 20,
             },
           ],
         },
@@ -477,10 +542,13 @@ void main() {
           chartType: ReportChartType.bar,
         ),
       );
-      expect(text, contains('Population participation'));
-      expect(text, contains('25%'));
-      expect(text, contains('Primary emotional pattern'));
-      expect(text, contains('Positive (Levels 4-5)'));
+      expect(text, contains('Active participants'));
+      expect(text, contains('25 users (25%)'));
+      expect(text, contains('Most common mood / group'));
+      expect(text, contains('Great (70%)'));
+      expect(text, contains('Weekly negative mood summary'));
+      expect(text, isNot(contains('Confidential Student Name')));
+      expect(text, isNot(contains('20269999')));
     },
   );
 

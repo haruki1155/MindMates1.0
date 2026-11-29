@@ -22,6 +22,15 @@ type Callable = {
         suppressed: boolean;
         suppressionThreshold: number;
         participationRate: number | null;
+        dataSummary: {
+          uniqueParticipants: number;
+          isSmallSample: boolean;
+        };
+        weeklyStudentLogs: Array<{
+          weekKey: string;
+          totalStudents: number;
+          students: Array<{userId: string; displayName: string; college: string}>;
+        }>;
         valenceBreakdown: Array<{key: string; percentage: number | null; suppressed: boolean}>;
       };
       appointments: {
@@ -186,7 +195,7 @@ test(
       "permission-denied",
     );
 
-    // Counselor A querying "all" only sees College A cohort (10 Positive, zero College B Strained).
+    // Counselor A querying "all" only sees College A cohort (10 Positive, zero College B Strained or students).
     const counselorARes = await fetchReport.run({
       auth: {uid: uid("counselor-a")},
       data: {schoolYear: "2035-2036", emotionalSource: "mood"},
@@ -196,6 +205,7 @@ test(
       counselorARes.report.emotionalActivity.valenceBreakdown.map((b) => [b.key, b.percentage]),
       [["positive", 100]],
     );
+    assert.deepEqual(counselorARes.report.emotionalActivity.weeklyStudentLogs, []);
     assert.ok(!JSON.stringify(counselorARes.report).includes("PRIVATE_NOTE"));
 
     // College A has 0 appointments in fixture; filtering by College A must preserve collegeAName.
@@ -209,7 +219,7 @@ test(
     });
     assert.equal(zeroApptCollegeRes.report.appointments.departmentScopeLabel, collegeAName);
 
-    // Super-admin querying small College B (<10 participants) gets suppressed result.
+    // Super-admin querying small College B (4 participants) gets live counts + small-sample flag + College B student log.
     const adminBRes = await fetchReport.run({
       auth: {uid: uid("super-admin")},
       data: {
@@ -218,8 +228,12 @@ test(
         emotionalSource: "mood",
       },
     });
-    assert.equal(adminBRes.report.emotionalActivity.status, "suppressed");
-    assert.equal(adminBRes.report.emotionalActivity.suppressed, true);
-    assert.deepEqual(adminBRes.report.emotionalActivity.valenceBreakdown, []);
+    assert.equal(adminBRes.report.emotionalActivity.status, "ready");
+    assert.equal(adminBRes.report.emotionalActivity.suppressed, false);
+    assert.equal(adminBRes.report.emotionalActivity.dataSummary.isSmallSample, true);
+    assert.equal(adminBRes.report.emotionalActivity.dataSummary.uniqueParticipants, 4);
+    assert.equal(adminBRes.report.emotionalActivity.weeklyStudentLogs.length, 1);
+    assert.equal(adminBRes.report.emotionalActivity.weeklyStudentLogs[0].totalStudents, 4);
+    assert.ok(!JSON.stringify(adminBRes.report).includes("PRIVATE_NOTE"));
   },
 );

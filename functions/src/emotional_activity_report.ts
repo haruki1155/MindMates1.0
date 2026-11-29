@@ -1,16 +1,111 @@
 import {Timestamp} from "firebase-admin/firestore";
 
+/**
+ * Legacy constant retained for backward compatibility. Within the authenticated
+ * PACC clinical portal (`requireClinical`), cohorts with fewer than 10 users
+ * are no longer hidden behind `Suppressed (n < 10)`; instead, exact counts and
+ * percentages are shown alongside a plain-English small-sample notice.
+ */
 export const MIN_EMOTIONAL_COHORT_SIZE = 10;
+export const SMALL_SAMPLE_THRESHOLD = MIN_EMOTIONAL_COHORT_SIZE;
+export const ELEVATED_NEGATIVE_DAYS_THRESHOLD = 3;
+export const WATCH_NEGATIVE_DAYS_THRESHOLD = 2;
 
 export type EmotionalActivitySourceScope = "all" | "mood" | "assessment";
 export type EmotionalActivityStatus = "ready" | "suppressed" | "no_data";
 export type ElevationSeverity = "elevated" | "watch" | "improving" | "stable";
+export type StudentElevationTier = "elevated" | "watch" | "logged";
+export type SchoolDayKey = "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
 
 export interface EmotionalActivityBucket {
   key: string;
   label: string;
   percentage: number | null;
   suppressed: boolean;
+  eventCount: number;
+  userCount: number;
+}
+
+export interface EmotionalActivityDataSourceInfo {
+  key: "mood" | "assessment";
+  label: string;
+  description: string;
+  recordCount: number;
+  userCount: number;
+}
+
+export interface EmotionalActivityDataSummary {
+  uniqueParticipants: number;
+  scopedUsersCount: number;
+  configuredPopulation: number | null;
+  totalRecords: number;
+  moodCheckInCount: number;
+  moodParticipantCount: number;
+  assessmentCount: number;
+  assessmentParticipantCount: number;
+  sundayExcludedCount: number;
+  isSmallSample: boolean;
+  smallSampleThreshold: number;
+  dataSources: EmotionalActivityDataSourceInfo[];
+}
+
+export interface EmotionalActivityDayCell {
+  dayKey: SchoolDayKey;
+  dayLabel: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat";
+  dateKey: string;
+  hasLog: boolean;
+  hasNegative: boolean;
+  dominantMoodKey: string | null;
+  dominantMoodLabel: string | null;
+  checkInCount: number;
+  negativeCount: number;
+}
+
+export interface EmotionalActivityStudentWeeklyLog {
+  userId: string;
+  displayName: string;
+  studentNumber: string | null;
+  college: string;
+  program: string;
+  yearLevel: string;
+  populationRole: string;
+  weekKey: string;
+  weekLabel: string;
+  elevationTier: StudentElevationTier;
+  negativeDaysCount: number;
+  loggedDaysCount: number;
+  negativeCheckInCount: number;
+  totalCheckInCount: number;
+  negativeShare: number;
+  dominantNegativeMoodKey: "stressed" | "sad" | "angry";
+  dominantNegativeMoodLabel: string;
+  negativeMoodCounts: {stressed: number; sad: number; angry: number};
+  averageMoodLevel: number;
+  hasStrainedAssessment: boolean;
+  latestAssessmentBandLabel: string | null;
+  lastNegativeAt: string;
+  dailyStrip: EmotionalActivityDayCell[];
+}
+
+export interface EmotionalActivityWeeklyStudentGroup {
+  weekKey: string;
+  weekLabel: string;
+  elevatedCount: number;
+  watchCount: number;
+  loggedCount: number;
+  totalStudents: number;
+  students: EmotionalActivityStudentWeeklyLog[];
+}
+
+export interface EmotionalActivityElevatedSummary {
+  activeWeekKey: string | null;
+  activeWeekLabel: string | null;
+  elevatedStudentCount: number;
+  watchStudentCount: number;
+  singleDayNegativeCount: number;
+  totalNegativeLogStudents: number;
+  periodUniqueElevatedStudents: number;
+  periodUniqueNegativeStudents: number;
 }
 
 export interface EmotionalActivityWeeklyTrend {
@@ -22,6 +117,8 @@ export interface EmotionalActivityWeeklyTrend {
   dominantMoodKey: string | null;
   dominantMoodLabel: string | null;
   strainedShare: number | null;
+  eventCount: number;
+  userCount: number;
   valenceBreakdown: EmotionalActivityBucket[];
   moodBreakdown: EmotionalActivityBucket[];
 }
@@ -46,6 +143,8 @@ export interface EmotionalActivityWeekdayBucket {
   strainedShare: number | null;
   dominantMoodLabel: string | null;
   suppressed: boolean;
+  eventCount: number;
+  userCount: number;
 }
 
 export interface EmotionalActivityMoodEngagement {
@@ -67,9 +166,15 @@ export interface EmotionalActivityReport {
   participationRate: number | null;
   appUserCohortShare: number | null;
   dominantValenceLabel: string | null;
+  dominantMoodLabel: string | null;
+  dominantMoodShare: number | null;
   hasMixedCategories: boolean;
   moodCheckInShare: number | null;
   assessmentShare: number | null;
+  dataSummary: EmotionalActivityDataSummary;
+  elevatedUsersSummary: EmotionalActivityElevatedSummary;
+  weeklyStudentLogs: EmotionalActivityWeeklyStudentGroup[];
+  defaultStudentLogWeekKey: string | null;
   valenceBreakdown: EmotionalActivityBucket[];
   moodBreakdown: EmotionalActivityBucket[];
   assessmentBreakdown: EmotionalActivityBucket[];
@@ -113,16 +218,59 @@ type WeekdayAccumulator = {
   moodMap: Map<string, BucketAccumulator>;
 };
 
+type ScopedUserMeta = {
+  userId: string;
+  displayName: string;
+  studentNumber: string | null;
+  roleKey: string;
+  primaryDept: string;
+  primaryProgram: string;
+  yearLevel: string;
+};
+
+type StudentDayAccumulator = {
+  dayKey: SchoolDayKey;
+  dayLabel: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat";
+  dateKey: string;
+  checkInCount: number;
+  negativeCount: number;
+  moodCounts: Map<string, {
+    key: string;
+    label: string;
+    level: number;
+    isNegative: boolean;
+    count: number;
+    latestMs: number;
+  }>;
+};
+
+type StudentWeekAccumulator = {
+  userId: string;
+  weekKey: string;
+  weekLabel: string;
+  weekDayDateKeys: ReadonlyArray<{
+    dayKey: SchoolDayKey;
+    dayLabel: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat";
+    dateKey: string;
+  }>;
+  days: Map<SchoolDayKey, StudentDayAccumulator>;
+  totalCheckIns: number;
+  negativeCheckIns: number;
+  moodLevelSum: number;
+  negativeMoodCounts: {stressed: number; sad: number; angry: number};
+  lastNegativeMs: number;
+};
+
 const SOURCE_LABELS: Record<EmotionalActivitySourceScope, string> = {
-  all: "All approved sources (mood check-ins & assessments)",
+  all: "Mood check-ins & assessments",
   mood: "Mood check-ins only",
   assessment: "Well-being assessments only",
 };
 
 const VALENCE_LABELS: Record<"positive" | "neutral" | "strained", string> = {
-  positive: "Positive (Levels 4-5)",
-  neutral: "Steady / Tired (Level 3)",
-  strained: "Strained / Distressed (Levels 1-2)",
+  positive: "Positive (Great, Excited, Okay)",
+  neutral: "Low Energy (Tired)",
+  strained: "Negative / Strained (Stressed, Sad, Angry)",
 };
 
 // Aligned 1-to-1 with LogMoodScreen (_moodChoices in log_mood_screen.dart).
@@ -138,6 +286,12 @@ const CANONICAL_MOODS: Record<
   sad: {key: "sad", label: "Sad", level: 1, valence: "strained"},
   angry: {key: "angry", label: "Angry", level: 1, valence: "strained"},
 };
+
+const NEGATIVE_MOOD_KEYS = new Set<"stressed" | "sad" | "angry">([
+  "stressed",
+  "sad",
+  "angry",
+]);
 
 const STRAINED_OR_DRAINED_KEYS = new Set([
   "strained_combined",
@@ -156,14 +310,24 @@ const ASSESSMENT_BANDS = {
   support_may_help: {key: "support_may_help", label: "Support May Help"},
 } as const;
 
-const WEEKDAY_META: ReadonlyArray<{key: string; label: string}> = [
-  {key: "1_mon", label: "Mon"},
-  {key: "2_tue", label: "Tue"},
-  {key: "3_wed", label: "Wed"},
-  {key: "4_thu", label: "Thu"},
-  {key: "5_fri", label: "Fri"},
-  {key: "6_sat", label: "Sat"},
-  {key: "7_sun", label: "Sun"},
+// Monday-Saturday (6 school days). Sunday is intentionally excluded.
+const SCHOOL_WEEKDAYS: ReadonlyArray<{
+  bucketKey: string;
+  dayKey: SchoolDayKey;
+  label: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat";
+}> = [
+  {bucketKey: "1_mon", dayKey: "mon", label: "Mon"},
+  {bucketKey: "2_tue", dayKey: "tue", label: "Tue"},
+  {bucketKey: "3_wed", dayKey: "wed", label: "Wed"},
+  {bucketKey: "4_thu", dayKey: "thu", label: "Thu"},
+  {bucketKey: "5_fri", dayKey: "fri", label: "Fri"},
+  {bucketKey: "6_sat", dayKey: "sat", label: "Sat"},
+];
+
+const SYNTHETIC_EMAIL_SUFFIXES = [
+  "@students.mindmate.local",
+  "@student.mindmate.local",
+  "@mindmate.local",
 ];
 
 const SHORT_MONTHS = [
@@ -198,6 +362,43 @@ function percent(part: number, total: number): number {
   return round1((part / total) * 100);
 }
 
+function isSyntheticStudentEmail(email: string): boolean {
+  const lower = email.trim().toLowerCase();
+  return SYNTHETIC_EMAIL_SUFFIXES.some((suffix) => lower.endsWith(suffix));
+}
+
+function extractStudentNumberFromSyntheticEmail(email: string): string {
+  const trimmed = email.trim();
+  if (!isSyntheticStudentEmail(trimmed)) return "";
+  const atIndex = trimmed.indexOf("@");
+  return atIndex > 0 ? trimmed.slice(0, atIndex).trim() : "";
+}
+
+function resolveUserDisplayName(user: RecordData): string {
+  const candidates = [
+    text(user.fullName),
+    text(user.name),
+    text(user.displayName),
+    `${text(user.firstName)} ${text(user.lastName)}`.trim(),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && !isSyntheticStudentEmail(candidate)) {
+      return candidate;
+    }
+  }
+  return "Student";
+}
+
+function resolveStudentNumber(user: RecordData): string | null {
+  const explicit =
+    text(user.schoolId) ||
+    text(user.studentNumber) ||
+    text(user.studentId);
+  if (explicit) return explicit;
+  const fromEmail = extractStudentNumberFromSyntheticEmail(text(user.email));
+  return fromEmail || null;
+}
+
 function normalizedPopulationRole(user: RecordData): string {
   const raw = text(user.populationRole || user.declaredRole || user.role)
     .toLowerCase()
@@ -230,11 +431,15 @@ function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
+function formatUtcDateKey(date: Date): string {
+  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
 function manilaCalendarParts(instant: Date): {
   year: number;
   month: number;
   day: number;
-  isoWeekday: number; // 1 = Mon .. 7 = Sun
+  isoWeekday: number; // 1 = Mon .. 6 = Sat, 7 = Sun
   dateKey: string;
 } {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -265,30 +470,50 @@ function manilaMonth(instant: Date): {key: string; label: string} {
   };
 }
 
-function manilaWeek(instant: Date): {
+/**
+ * Computes the Monday-Saturday (6-day, Sunday-excluded) school week for a
+ * Manila-local instant. Callers should skip Sunday (`isoWeekday === 7`) before
+ * attributing records to a school week.
+ */
+function manilaSchoolWeek(instant: Date): {
   weekKey: string;
   label: string;
   startUtcMs: number;
+  dayDateKeys: ReadonlyArray<{
+    dayKey: SchoolDayKey;
+    dayLabel: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat";
+    dateKey: string;
+  }>;
 } {
   const parts = manilaCalendarParts(instant);
   const monday = new Date(Date.UTC(parts.year, parts.month - 1, parts.day - (parts.isoWeekday - 1)));
-  const sunday = new Date(monday.getTime() + 6 * 86400000);
+  const saturday = new Date(monday.getTime() + 5 * 86400000);
   const mYear = monday.getUTCFullYear();
   const mMonth = monday.getUTCMonth();
   const mDay = monday.getUTCDate();
-  const sYear = sunday.getUTCFullYear();
-  const sMonth = sunday.getUTCMonth();
-  const sDay = sunday.getUTCDate();
+  const sYear = saturday.getUTCFullYear();
+  const sMonth = saturday.getUTCMonth();
+  const sDay = saturday.getUTCDate();
   const weekKey = `${mYear}-${pad2(mMonth + 1)}-${pad2(mDay)}`;
-  let label: string;
+  let rangeText: string;
   if (mYear === sYear && mMonth === sMonth) {
-    label = `${SHORT_MONTHS[mMonth]} ${mDay}-${sDay}, ${mYear}`;
+    rangeText = `${SHORT_MONTHS[mMonth]} ${mDay}-${sDay}, ${mYear}`;
   } else if (mYear === sYear) {
-    label = `${SHORT_MONTHS[mMonth]} ${mDay}-${SHORT_MONTHS[sMonth]} ${sDay}, ${mYear}`;
+    rangeText = `${SHORT_MONTHS[mMonth]} ${mDay}-${SHORT_MONTHS[sMonth]} ${sDay}, ${mYear}`;
   } else {
-    label = `${SHORT_MONTHS[mMonth]} ${mDay}, ${mYear}-${SHORT_MONTHS[sMonth]} ${sDay}, ${sYear}`;
+    rangeText = `${SHORT_MONTHS[mMonth]} ${mDay}, ${mYear}-${SHORT_MONTHS[sMonth]} ${sDay}, ${sYear}`;
   }
-  return {weekKey, label, startUtcMs: monday.getTime()};
+  const dayDateKeys = SCHOOL_WEEKDAYS.map((wd, index) => ({
+    dayKey: wd.dayKey,
+    dayLabel: wd.label,
+    dateKey: formatUtcDateKey(new Date(monday.getTime() + index * 86400000)),
+  }));
+  return {
+    weekKey,
+    label: `${rangeText} (Mon-Sat)`,
+    startUtcMs: monday.getTime(),
+    dayDateKeys,
+  };
 }
 
 function resolveUserDepartmentKeys(
@@ -353,12 +578,16 @@ function canonicalMood(record: RecordData): {
   return {key: "sad", label: "Sad", level: 1, valenceKey: "strained"};
 }
 
+function isNegativeMoodKey(key: string): key is "stressed" | "sad" | "angry" {
+  return NEGATIVE_MOOD_KEYS.has(key as "stressed" | "sad" | "angry");
+}
+
 function resolveEntryMethod(record: RecordData): {key: string; label: string} {
   const method = text(record.entryMethod).toLowerCase();
   if (method === "expression_assisted" || record.expressionAssistUsed === true) {
-    return {key: "expression_assisted", label: "Expression-assisted"};
+    return {key: "expression_assisted", label: "Camera expression assist"};
   }
-  return {key: "manual", label: "Manual check-in"};
+  return {key: "manual", label: "Manual mood selection"};
 }
 
 function mapStatusString(raw: string): keyof typeof ASSESSMENT_BANDS | null {
@@ -449,44 +678,28 @@ function addToBucket(
 function finalizeBuckets(
   map: Map<string, BucketAccumulator>,
   order: "percentage" | "chronological",
-  threshold = MIN_EMOTIONAL_COHORT_SIZE,
 ): EmotionalActivityBucket[] {
   const nonEmpty = [...map.values()].filter((b) => b.events > 0 && b.users.size > 0);
   if (nonEmpty.length === 0) return [];
 
   const totalEvents = nonEmpty.reduce((sum, b) => sum + b.events, 0);
-  const suppressedKeys = new Set<string>();
-  for (const bucket of nonEmpty) {
-    if (bucket.users.size < threshold) {
-      suppressedKeys.add(bucket.key);
-    }
-  }
-  // Prevent subtraction inference (100% - sum(visible)) when only one cell is < 10.
-  if (suppressedKeys.size === 1 && nonEmpty.length >= 2) {
-    const unsuppressed = nonEmpty
-      .filter((b) => !suppressedKeys.has(b.key))
-      .sort((a, b) => a.users.size - b.users.size || a.events - b.events);
-    if (unsuppressed.length > 0) {
-      suppressedKeys.add(unsuppressed[0].key);
-    }
-  }
-
-  const mapped = nonEmpty.map((bucket): EmotionalActivityBucket => {
-    const isSuppressed = suppressedKeys.has(bucket.key);
-    return {
-      key: bucket.key,
-      label: bucket.label,
-      percentage: isSuppressed ? null : percent(bucket.events, totalEvents),
-      suppressed: isSuppressed,
-    };
-  });
+  const mapped = nonEmpty.map((bucket): EmotionalActivityBucket => ({
+    key: bucket.key,
+    label: bucket.label,
+    percentage: percent(bucket.events, totalEvents),
+    suppressed: false,
+    eventCount: bucket.events,
+    userCount: bucket.users.size,
+  }));
 
   if (order === "chronological") {
     return mapped.sort((a, b) => a.key.localeCompare(b.key));
   }
   return mapped.sort(
     (a, b) =>
-      (b.percentage ?? -1) - (a.percentage ?? -1) || a.label.localeCompare(b.label),
+      b.eventCount - a.eventCount ||
+      (b.percentage ?? -1) - (a.percentage ?? -1) ||
+      a.label.localeCompare(b.label),
   );
 }
 
@@ -539,41 +752,20 @@ function recordWeekAssessment(
 function finalizeSingleWeek(
   week: WeekAccumulator,
   activityShare: number | null,
-  forceSuppressed: boolean,
 ): EmotionalActivityWeeklyTrend {
-  if (forceSuppressed || week.users.size < MIN_EMOTIONAL_COHORT_SIZE) {
-    return {
-      weekKey: week.weekKey,
-      label: week.label,
-      suppressed: true,
-      activityShare: null,
-      averageMoodLevel: null,
-      dominantMoodKey: null,
-      dominantMoodLabel: null,
-      strainedShare: null,
-      valenceBreakdown: [],
-      moodBreakdown: [],
-    };
-  }
   const valenceBreakdown = finalizeBuckets(week.valenceMap, "percentage");
   const moodBreakdown =
-    week.moodUsers.size >= MIN_EMOTIONAL_COHORT_SIZE
-      ? finalizeBuckets(week.moodMap, "percentage")
-      : [];
-  const topMood = moodBreakdown.find((b) => !b.suppressed && b.percentage != null);
+    week.moodEvents > 0 ? finalizeBuckets(week.moodMap, "percentage") : [];
+  const topMood = moodBreakdown[0];
   const strainedBucket = valenceBreakdown.find((b) => b.key === "strained");
   const strainedShare =
-    strainedBucket == null
-      ? valenceBreakdown.some((b) => !b.suppressed && b.percentage != null)
-        ? 0
-        : null
-      : strainedBucket.suppressed
-      ? null
-      : strainedBucket.percentage;
-  const averageMoodLevel =
-    week.moodUsers.size >= MIN_EMOTIONAL_COHORT_SIZE && week.moodEvents > 0
-      ? round2(week.moodLevelSum / week.moodEvents)
+    strainedBucket != null
+      ? strainedBucket.percentage
+      : valenceBreakdown.length > 0
+      ? 0
       : null;
+  const averageMoodLevel =
+    week.moodEvents > 0 ? round2(week.moodLevelSum / week.moodEvents) : null;
 
   return {
     weekKey: week.weekKey,
@@ -584,6 +776,8 @@ function finalizeSingleWeek(
     dominantMoodKey: topMood?.key ?? null,
     dominantMoodLabel: topMood?.label ?? null,
     strainedShare,
+    eventCount: week.totalEvents,
+    userCount: week.users.size,
     valenceBreakdown,
     moodBreakdown,
   };
@@ -608,12 +802,7 @@ function finalizeWeeklyTrends(
     .sort((a, b) => a.weekKey.localeCompare(b.weekKey))
     .map((week) => {
       const shareBucket = shareByKey.get(week.weekKey);
-      const isWeekBelowThreshold = week.users.size < MIN_EMOTIONAL_COHORT_SIZE;
-      return finalizeSingleWeek(
-        week,
-        shareBucket && !shareBucket.suppressed ? shareBucket.percentage : null,
-        isWeekBelowThreshold,
-      );
+      return finalizeSingleWeek(week, shareBucket?.percentage ?? null);
     });
 }
 
@@ -641,21 +830,21 @@ function classifyElevation(
   return "stable";
 }
 
-function formatSignedDelta(delta: number): string {
+function formatSignedPoints(delta: number): string {
   const prefix = delta > 0 ? "+" : "";
-  return `${prefix}${delta.toFixed(1)} pp`;
+  return `${prefix}${delta.toFixed(1)} pts`;
 }
 
 function buildElevationSignals(
   inRangeWeeks: EmotionalActivityWeeklyTrend[],
   lookbackWeeks: EmotionalActivityWeeklyTrend[],
 ): EmotionalActivityElevationSignal[] {
-  const reportableInRange = inRangeWeeks.filter((w) => !w.suppressed);
+  const reportableInRange = inRangeWeeks.filter((w) => !w.suppressed && w.eventCount > 0);
   if (reportableInRange.length === 0) return [];
 
   const latest = reportableInRange[reportableInRange.length - 1];
   const priorPool = [
-    ...lookbackWeeks.filter((w) => !w.suppressed && w.weekKey < latest.weekKey),
+    ...lookbackWeeks.filter((w) => !w.suppressed && w.eventCount > 0 && w.weekKey < latest.weekKey),
     ...reportableInRange.slice(0, -1),
   ].sort((a, b) => a.weekKey.localeCompare(b.weekKey));
 
@@ -666,7 +855,7 @@ function buildElevationSignals(
   const baselineLabel =
     baselineWeeks.length === 1
       ? `Prior week (${priorWeek.label})`
-      : `Prior ${baselineWeeks.length}-week baseline`;
+      : `Prior ${baselineWeeks.length}-week average`;
 
   const signals: EmotionalActivityElevationSignal[] = [];
 
@@ -687,13 +876,13 @@ function buildElevationSignals(
 
     let summary: string;
     if (severity === "elevated") {
-      summary = `${label} is elevated at ${currentPct.toFixed(1)}% in ${latest.label} (${formatSignedDelta(deltaPoints)} vs. ${baselineLabel.toLowerCase()} of ${baselinePct.toFixed(1)}%).`;
+      summary = `${label} rose to ${currentPct.toFixed(1)}% in ${latest.label} (${formatSignedPoints(deltaPoints)} compared with ${baselineLabel.toLowerCase()} of ${baselinePct.toFixed(1)}%).`;
     } else if (severity === "watch") {
-      summary = `${label} shifted to ${currentPct.toFixed(1)}% in ${latest.label} (${formatSignedDelta(deltaPoints)} vs. ${baselineLabel.toLowerCase()} of ${baselinePct.toFixed(1)}%).`;
+      summary = `${label} shifted to ${currentPct.toFixed(1)}% in ${latest.label} (${formatSignedPoints(deltaPoints)} compared with ${baselineLabel.toLowerCase()} of ${baselinePct.toFixed(1)}%).`;
     } else if (severity === "improving") {
-      summary = `${label} improved to ${currentPct.toFixed(1)}% in ${latest.label} (${formatSignedDelta(deltaPoints)} vs. ${baselineLabel.toLowerCase()} of ${baselinePct.toFixed(1)}%).`;
+      summary = `${label} improved to ${currentPct.toFixed(1)}% in ${latest.label} (${formatSignedPoints(deltaPoints)} compared with ${baselineLabel.toLowerCase()} of ${baselinePct.toFixed(1)}%).`;
     } else {
-      summary = `${label} remained steady at ${currentPct.toFixed(1)}% in ${latest.label} (${formatSignedDelta(deltaPoints)} vs. ${baselineLabel.toLowerCase()}).`;
+      summary = `${label} stayed steady at ${currentPct.toFixed(1)}% in ${latest.label} (${formatSignedPoints(deltaPoints)} compared with ${baselineLabel.toLowerCase()}).`;
     }
 
     signals.push({
@@ -710,36 +899,31 @@ function buildElevationSignals(
     });
   };
 
-  // 1. Combined Strained (Stressed + Sad + Angry) signal.
   if (latest.strainedShare != null) {
     const baselineStrained = baselineWeeks
       .map((w) => w.strainedShare)
       .filter((v): v is number => v != null);
     pushSignal(
       "strained_combined",
-      "Combined Strained (Stressed/Sad/Angry)",
+      "Negative Moods (Stressed, Sad, Angry)",
       latest.strainedShare,
       baselineStrained,
       priorWeek.strainedShare,
     );
   }
 
-  // 2. Per-mood elevation signals aligned to the 7 Log-your-Mood states.
   const moodValue = (week: EmotionalActivityWeeklyTrend, moodKey: string): number | null => {
     if (week.moodBreakdown.length === 0) return null;
     const found = week.moodBreakdown.find((b) => b.key === moodKey);
     if (!found) {
-      // Only treat absent mood as 0% when other moods are visible in that week.
-      return week.moodBreakdown.some((b) => !b.suppressed && b.percentage != null) ? 0 : null;
+      return week.moodBreakdown.some((b) => b.percentage != null) ? 0 : null;
     }
-    return found.suppressed ? null : found.percentage;
+    return found.percentage;
   };
 
   for (const mood of Object.values(CANONICAL_MOODS)) {
     const currentBucket = latest.moodBreakdown.find((b) => b.key === mood.key);
-    if (!currentBucket || currentBucket.suppressed || currentBucket.percentage == null) {
-      continue;
-    }
+    if (!currentBucket || currentBucket.percentage == null) continue;
     const baselineVals = baselineWeeks
       .map((w) => moodValue(w, mood.key))
       .filter((v): v is number => v != null);
@@ -786,93 +970,284 @@ function finalizeWeekdays(
   const finalizedActivity = finalizeBuckets(activityMap, "chronological");
   const shareByKey = new Map(finalizedActivity.map((b) => [b.key, b]));
 
-  return WEEKDAY_META.filter((meta) => weekdayMap.has(meta.key)).map((meta) => {
-    const acc = weekdayMap.get(meta.key)!;
-    const shareBucket = shareByKey.get(meta.key);
-    const isSuppressed = acc.users.size < MIN_EMOTIONAL_COHORT_SIZE;
-    if (isSuppressed) {
+  return SCHOOL_WEEKDAYS.map((meta) => {
+    const acc = weekdayMap.get(meta.bucketKey);
+    if (!acc || acc.totalEvents === 0) {
       return {
-        key: meta.key,
+        key: meta.bucketKey,
         label: meta.label,
-        activityShare: null,
-        strainedShare: null,
+        activityShare: 0,
+        strainedShare: 0,
         dominantMoodLabel: null,
-        suppressed: true,
+        suppressed: false,
+        eventCount: 0,
+        userCount: 0,
       };
     }
 
+    const shareBucket = shareByKey.get(meta.bucketKey);
     const valence = finalizeBuckets(acc.valenceMap, "percentage");
     const strainedBucket = valence.find((b) => b.key === "strained");
-    const strainedShare =
-      strainedBucket == null
-        ? valence.some((b) => !b.suppressed && b.percentage != null)
-          ? 0
-          : null
-        : strainedBucket.suppressed
-        ? null
-        : strainedBucket.percentage;
-
-    const moodBuckets =
-      acc.moodUsers.size >= MIN_EMOTIONAL_COHORT_SIZE
-        ? finalizeBuckets(acc.moodMap, "percentage")
-        : [];
-    const topMood = moodBuckets.find((b) => !b.suppressed && b.percentage != null);
+    const strainedShare = strainedBucket?.percentage ?? 0;
+    const moodBuckets = acc.moodUsers.size > 0 ? finalizeBuckets(acc.moodMap, "percentage") : [];
+    const topMood = moodBuckets[0];
 
     return {
-      key: meta.key,
+      key: meta.bucketKey,
       label: meta.label,
-      activityShare:
-        shareBucket && !shareBucket.suppressed ? shareBucket.percentage : null,
+      activityShare: shareBucket?.percentage ?? 0,
       strainedShare,
       dominantMoodLabel: topMood?.label ?? null,
       suppressed: false,
+      eventCount: acc.totalEvents,
+      userCount: acc.users.size,
     };
   });
 }
 
+function pickDayDominantMood(day: StudentDayAccumulator): {
+  key: string | null;
+  label: string | null;
+} {
+  if (day.moodCounts.size === 0) return {key: null, label: null};
+  const ranked = [...day.moodCounts.values()].sort((a, b) => {
+    // Prioritize negative moods first so distress is never masked by an earlier positive check-in.
+    if (a.isNegative !== b.isNegative) return a.isNegative ? -1 : 1;
+    // Lower mood level (1 = Sad/Angry < 2 = Stressed < 3 = Tired < 4-5 Positive) first.
+    if (a.level !== b.level) return a.level - b.level;
+    if (b.count !== a.count) return b.count - a.count;
+    return b.latestMs - a.latestMs;
+  });
+  return {key: ranked[0].key, label: ranked[0].label};
+}
+
+function finalizeWeeklyStudentLogs(
+  studentWeekMap: Map<string, Map<string, StudentWeekAccumulator>>,
+  scopedUsers: ReadonlyMap<string, ScopedUserMeta>,
+  latestAssessmentByUser: ReadonlyMap<string, {
+    key: string;
+    label: string;
+    isStrained: boolean;
+    instantMs: number;
+  }>,
+): {
+  groups: EmotionalActivityWeeklyStudentGroup[];
+  defaultWeekKey: string | null;
+  summary: EmotionalActivityElevatedSummary;
+} {
+  const tierRank: Record<StudentElevationTier, number> = {
+    elevated: 0,
+    watch: 1,
+    logged: 2,
+  };
+
+  const groups: EmotionalActivityWeeklyStudentGroup[] = [];
+  const periodElevatedUsers = new Set<string>();
+  const periodNegativeUsers = new Set<string>();
+
+  const sortedWeekKeys = [...studentWeekMap.keys()].sort((a, b) => b.localeCompare(a));
+
+  for (const weekKey of sortedWeekKeys) {
+    const userMap = studentWeekMap.get(weekKey);
+    if (!userMap || userMap.size === 0) continue;
+
+    let weekLabel = weekKey;
+    const students: EmotionalActivityStudentWeeklyLog[] = [];
+
+    for (const acc of userMap.values()) {
+      weekLabel = acc.weekLabel;
+      const dailyStrip: EmotionalActivityDayCell[] = acc.weekDayDateKeys.map((slot) => {
+        const dayAcc = acc.days.get(slot.dayKey);
+        if (!dayAcc || dayAcc.checkInCount === 0) {
+          return {
+            dayKey: slot.dayKey,
+            dayLabel: slot.dayLabel,
+            dateKey: slot.dateKey,
+            hasLog: false,
+            hasNegative: false,
+            dominantMoodKey: null,
+            dominantMoodLabel: null,
+            checkInCount: 0,
+            negativeCount: 0,
+          };
+        }
+        const dom = pickDayDominantMood(dayAcc);
+        return {
+          dayKey: slot.dayKey,
+          dayLabel: slot.dayLabel,
+          dateKey: slot.dateKey,
+          hasLog: true,
+          hasNegative: dayAcc.negativeCount > 0,
+          dominantMoodKey: dom.key,
+          dominantMoodLabel: dom.label,
+          checkInCount: dayAcc.checkInCount,
+          negativeCount: dayAcc.negativeCount,
+        };
+      });
+
+      const negativeDaysCount = dailyStrip.filter((d) => d.hasNegative).length;
+      if (negativeDaysCount <= 0 || acc.negativeCheckIns <= 0) continue;
+
+      const loggedDaysCount = dailyStrip.filter((d) => d.hasLog).length;
+      const elevationTier: StudentElevationTier =
+        negativeDaysCount >= ELEVATED_NEGATIVE_DAYS_THRESHOLD
+          ? "elevated"
+          : negativeDaysCount >= WATCH_NEGATIVE_DAYS_THRESHOLD
+          ? "watch"
+          : "logged";
+
+      periodNegativeUsers.add(acc.userId);
+      if (elevationTier === "elevated") {
+        periodElevatedUsers.add(acc.userId);
+      }
+
+      const negPairs: Array<["stressed" | "sad" | "angry", number]> = [
+        ["stressed", acc.negativeMoodCounts.stressed],
+        ["sad", acc.negativeMoodCounts.sad],
+        ["angry", acc.negativeMoodCounts.angry],
+      ];
+      negPairs.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const domNegKey = negPairs[0][0];
+      const domNegLabel = CANONICAL_MOODS[domNegKey].label;
+
+      const userMeta = scopedUsers.get(acc.userId);
+      const assessmentMeta = latestAssessmentByUser.get(acc.userId);
+
+      students.push({
+        userId: acc.userId,
+        displayName: userMeta?.displayName ?? "Student",
+        studentNumber: userMeta?.studentNumber ?? null,
+        college: userMeta?.primaryDept ?? "Not specified",
+        program: userMeta?.primaryProgram ?? "Not specified",
+        yearLevel: userMeta?.yearLevel ?? "Not specified",
+        populationRole: userMeta?.roleKey ?? "unspecified",
+        weekKey: acc.weekKey,
+        weekLabel: acc.weekLabel,
+        elevationTier,
+        negativeDaysCount,
+        loggedDaysCount,
+        negativeCheckInCount: acc.negativeCheckIns,
+        totalCheckInCount: acc.totalCheckIns,
+        negativeShare: percent(acc.negativeCheckIns, acc.totalCheckIns),
+        dominantNegativeMoodKey: domNegKey,
+        dominantNegativeMoodLabel: domNegLabel,
+        negativeMoodCounts: {...acc.negativeMoodCounts},
+        averageMoodLevel: round2(acc.moodLevelSum / acc.totalCheckIns),
+        hasStrainedAssessment: assessmentMeta?.isStrained ?? false,
+        latestAssessmentBandLabel: assessmentMeta?.label ?? null,
+        lastNegativeAt: new Date(acc.lastNegativeMs).toISOString(),
+        dailyStrip,
+      });
+    }
+
+    if (students.length === 0) continue;
+
+    students.sort(
+      (a, b) =>
+        tierRank[a.elevationTier] - tierRank[b.elevationTier] ||
+        b.negativeDaysCount - a.negativeDaysCount ||
+        b.negativeCheckInCount - a.negativeCheckInCount ||
+        a.averageMoodLevel - b.averageMoodLevel ||
+        a.displayName.localeCompare(b.displayName),
+    );
+
+    const elevatedCount = students.filter((s) => s.elevationTier === "elevated").length;
+    const watchCount = students.filter((s) => s.elevationTier === "watch").length;
+    const loggedCount = students.filter((s) => s.elevationTier === "logged").length;
+
+    groups.push({
+      weekKey,
+      weekLabel,
+      elevatedCount,
+      watchCount,
+      loggedCount,
+      totalStudents: students.length,
+      students,
+    });
+  }
+
+  const latestGroup = groups[0] ?? null;
+
+  return {
+    groups,
+    defaultWeekKey: latestGroup?.weekKey ?? null,
+    summary: {
+      activeWeekKey: latestGroup?.weekKey ?? null,
+      activeWeekLabel: latestGroup?.weekLabel ?? null,
+      elevatedStudentCount: latestGroup?.elevatedCount ?? 0,
+      watchStudentCount: latestGroup?.watchCount ?? 0,
+      singleDayNegativeCount: latestGroup?.loggedCount ?? 0,
+      totalNegativeLogStudents: latestGroup?.totalStudents ?? 0,
+      periodUniqueElevatedStudents: periodElevatedUsers.size,
+      periodUniqueNegativeStudents: periodNegativeUsers.size,
+    },
+  };
+}
+
 function buildActionableInsights(input: {
+  elevatedUsersSummary: EmotionalActivityElevatedSummary;
   elevatedSignals: EmotionalActivityElevationSignal[];
   weeklyTrends: EmotionalActivityWeeklyTrend[];
   weekdayBreakdown: EmotionalActivityWeekdayBucket[];
   moodEngagement: EmotionalActivityMoodEngagement | null;
   moodBreakdown: EmotionalActivityBucket[];
   assessmentBreakdown: EmotionalActivityBucket[];
+  dataSummary: EmotionalActivityDataSummary;
 }): string[] {
   const insights: string[] = [];
+  const {elevatedUsersSummary, dataSummary} = input;
+
+  if (elevatedUsersSummary.activeWeekLabel) {
+    if (elevatedUsersSummary.elevatedStudentCount > 0) {
+      const watchText =
+        elevatedUsersSummary.watchStudentCount > 0
+          ? ` and ${elevatedUsersSummary.watchStudentCount} on Watch (2 days)`
+          : "";
+      const noun = elevatedUsersSummary.elevatedStudentCount === 1 ? "user" : "users";
+      insights.push(
+        `In ${elevatedUsersSummary.activeWeekLabel}, ${elevatedUsersSummary.elevatedStudentCount} ${noun} logged negative moods (Stressed, Sad, or Angry) on 3 or more days${watchText}. Review the Weekly Negative Mood Log to prioritize supportive outreach.`,
+      );
+    } else if (elevatedUsersSummary.watchStudentCount > 0) {
+      const noun = elevatedUsersSummary.watchStudentCount === 1 ? "user" : "users";
+      insights.push(
+        `In ${elevatedUsersSummary.activeWeekLabel}, ${elevatedUsersSummary.watchStudentCount} ${noun} logged negative moods on 2 days (Watch). Monitor next week's check-ins for continued strain.`,
+      );
+    } else if (elevatedUsersSummary.singleDayNegativeCount > 0) {
+      const noun = elevatedUsersSummary.singleDayNegativeCount === 1 ? "user" : "users";
+      insights.push(
+        `In ${elevatedUsersSummary.activeWeekLabel}, ${elevatedUsersSummary.singleDayNegativeCount} ${noun} logged a single-day negative mood and none reached the 3-day Elevated threshold.`,
+      );
+    }
+  } else if (dataSummary.moodCheckInCount > 0) {
+    insights.push(
+      "No users logged negative moods (Stressed, Sad, or Angry) during Monday-Saturday school weeks in the selected period.",
+    );
+  }
 
   const elevated = input.elevatedSignals.filter((s) => s.severity === "elevated");
   const watching = input.elevatedSignals.filter((s) => s.severity === "watch");
   const improving = input.elevatedSignals.filter((s) => s.severity === "improving");
 
   if (elevated.length > 0) {
-    const primary = elevated[0];
     insights.push(
-      `${primary.summary} Consider highlighting relevant coping guides in Insights Content or scheduling a targeted PACC wellness reminder.`,
+      `${elevated[0].summary} Consider publishing coping guides in Insights Content or sharing PACC wellness reminders.`,
     );
   } else if (watching.length > 0) {
-    insights.push(
-      `Early shift to monitor: ${watching[0].summary}`,
-    );
+    insights.push(`Early shift to monitor: ${watching[0].summary}`);
   } else if (improving.length > 0) {
-    insights.push(
-      `Positive weekly momentum: ${improving[0].summary}`,
-    );
-  } else if (input.weeklyTrends.filter((w) => !w.suppressed).length >= 2) {
-    insights.push(
-      "Weekly mood shares stayed within normal baseline variation with no strained mood elevated above the +5.0 pp alert threshold.",
-    );
+    insights.push(`Positive weekly trend: ${improving[0].summary}`);
   }
 
-  const reportableWeekdays = input.weekdayBreakdown.filter(
-    (d) => !d.suppressed && d.strainedShare != null,
+  const activeWeekdays = input.weekdayBreakdown.filter(
+    (d) => d.eventCount > 0 && d.strainedShare != null,
   );
-  if (reportableWeekdays.length > 0) {
-    const peakDay = [...reportableWeekdays].sort(
-      (a, b) => (b.strainedShare ?? -1) - (a.strainedShare ?? -1),
+  if (activeWeekdays.length > 0) {
+    const peakDay = [...activeWeekdays].sort(
+      (a, b) => (b.strainedShare ?? -1) - (a.strainedShare ?? -1) || b.eventCount - a.eventCount,
     )[0];
     if ((peakDay.strainedShare ?? 0) >= 25) {
       insights.push(
-        `Strained check-ins peak on ${peakDay.label} (${peakDay.strainedShare!.toFixed(1)}% strained share). Timing wellness prompts or counselor availability notices around ${peakDay.label} may improve support reach.`,
+        `Negative mood check-ins peak on ${peakDay.label} (${peakDay.strainedShare!.toFixed(1)}% across ${peakDay.eventCount} check-ins). Sharing check-in prompts or counselor schedules around ${peakDay.label} may help.`,
       );
     }
   }
@@ -883,40 +1258,38 @@ function buildActionableInsights(input: {
   ) {
     const repeatText =
       input.moodEngagement.repeatParticipantRate != null
-        ? ` with ${input.moodEngagement.repeatParticipantRate.toFixed(1)}% checking in across multiple days`
+        ? `, with ${input.moodEngagement.repeatParticipantRate.toFixed(1)}% checking in across multiple days`
         : "";
     const avgScoreText =
       input.moodEngagement.averageMoodLevel != null
         ? ` (average mood score ${input.moodEngagement.averageMoodLevel.toFixed(2)} / 5.00)`
         : "";
     insights.push(
-      `Active mood loggers averaged ${input.moodEngagement.avgCheckInsPerParticipant.toFixed(1)} check-ins per participant${repeatText}${avgScoreText}.`,
+      `${dataSummary.moodParticipantCount} mood ${dataSummary.moodParticipantCount === 1 ? "participant" : "participants"} averaged ${input.moodEngagement.avgCheckInsPerParticipant.toFixed(1)} check-ins each${repeatText}${avgScoreText}.`,
     );
   }
 
   const topStrainedAssessment = input.assessmentBreakdown.find(
     (b) =>
       (b.key === "needs_attention" || b.key === "support_may_help") &&
-      !b.suppressed &&
       b.percentage != null &&
       b.percentage >= 25,
   );
   const topStrainedMood = input.moodBreakdown.find(
     (b) =>
-      (b.key === "stressed" || b.key === "sad" || b.key === "angry") &&
-      !b.suppressed &&
+      isNegativeMoodKey(b.key) &&
       b.percentage != null &&
       b.percentage >= 20,
   );
   if (topStrainedAssessment && topStrainedMood) {
     insights.push(
-      `Cross-source alignment: elevated ${topStrainedMood.label} check-ins (${topStrainedMood.percentage!.toFixed(1)}%) coincide with ${topStrainedAssessment.label} assessment patterns (${topStrainedAssessment.percentage!.toFixed(1)}%).`,
+      `Both sources align: ${topStrainedMood.label} check-ins (${topStrainedMood.percentage!.toFixed(1)}%, ${topStrainedMood.eventCount} logs) coincide with ${topStrainedAssessment.label} assessments (${topStrainedAssessment.percentage!.toFixed(1)}%).`,
     );
   }
 
   if (insights.length > 0) {
     insights.push(
-      "Aggregate wellness indicators reflect self-reported patterns (n >= 10) and are intended for preventive campus planning, not clinical diagnosis.",
+      "Emotional Activity reflects self-reported app check-ins and verified assessments (Monday-Saturday weekly tracking, Sunday excluded) to support proactive counselor outreach, not clinical diagnosis.",
     );
   }
 
@@ -954,7 +1327,7 @@ export function buildEmotionalActivityReport(input: {
     return accessRole === "appUser" && data.staffAccountStatus == null;
   });
 
-  const scopedUsers = new Map<string, {roleKey: string; primaryDept: string}>();
+  const scopedUsers = new Map<string, ScopedUserMeta>();
   for (const {id, data} of appUsers) {
     const roleKey = normalizedPopulationRole(data);
     if (requestedCategory !== "all" && roleKey !== requestedCategory) continue;
@@ -962,7 +1335,15 @@ export function buildEmotionalActivityReport(input: {
     if (requestedDept !== "all" && !dept.keys.has(requestedDept)) continue;
     const prog = resolveUserProgramKeys(data, courseNameById);
     if (requestedProgram !== "all" && !prog.keys.has(requestedProgram)) continue;
-    scopedUsers.set(id, {roleKey, primaryDept: dept.primaryLabel});
+    scopedUsers.set(id, {
+      userId: id,
+      displayName: resolveUserDisplayName(data),
+      studentNumber: resolveStudentNumber(data),
+      roleKey,
+      primaryDept: dept.primaryLabel,
+      primaryProgram: prog.primaryLabel,
+      yearLevel: text(data.yearLevel) || "Not specified",
+    });
   }
 
   const participants = new Set<string>();
@@ -975,17 +1356,24 @@ export function buildEmotionalActivityReport(input: {
   const lookbackWeekMap = new Map<string, WeekAccumulator>();
   const weekdayMap = new Map<string, WeekdayAccumulator>();
   const entryMethodMap = new Map<string, BucketAccumulator>();
+  const studentWeekMap = new Map<string, Map<string, StudentWeekAccumulator>>();
+  const latestAssessmentByUser = new Map<string, {
+    key: string;
+    label: string;
+    isStrained: boolean;
+    instantMs: number;
+  }>();
   const moodUsers = new Set<string>();
   const moodDaysByUser = new Map<string, Set<string>>();
   const assessmentUsers = new Set<string>();
   let moodEventCount = 0;
   let moodLevelSum = 0;
   let assessmentEventCount = 0;
+  let sundayExcludedCount = 0;
   let missingDemographicsCount = 0;
 
-  // 4-week lookback window before range.start so weekly elevation baselines work
-  // even when viewing a short custom range (e.g. a single week).
-  const rangeStartWeek = manilaWeek(input.range.start);
+  // 4-week lookback window before range.start so weekly baselines work even on short ranges.
+  const rangeStartWeek = manilaSchoolWeek(input.range.start);
   const lookbackStartMs = rangeStartWeek.startUtcMs - 4 * 7 * 86400000;
 
   const matchesAcademicYear = (record: RecordData): boolean => {
@@ -1008,13 +1396,13 @@ export function buildEmotionalActivityReport(input: {
     return instant.getTime() >= lookbackStartMs && instant < input.range.start;
   };
 
-  const getOrCreateWeekday = (instant: Date): WeekdayAccumulator => {
-    const parts = manilaCalendarParts(instant);
-    const meta = WEEKDAY_META[parts.isoWeekday - 1];
-    const existing = weekdayMap.get(meta.key);
+  const getOrCreateWeekday = (isoWeekday: number): WeekdayAccumulator | null => {
+    if (isoWeekday < 1 || isoWeekday > 6) return null;
+    const meta = SCHOOL_WEEKDAYS[isoWeekday - 1];
+    const existing = weekdayMap.get(meta.bucketKey);
     if (existing) return existing;
     const created: WeekdayAccumulator = {
-      key: meta.key,
+      key: meta.bucketKey,
       label: meta.label,
       users: new Set<string>(),
       totalEvents: 0,
@@ -1022,8 +1410,80 @@ export function buildEmotionalActivityReport(input: {
       valenceMap: new Map<string, BucketAccumulator>(),
       moodMap: new Map<string, BucketAccumulator>(),
     };
-    weekdayMap.set(meta.key, created);
+    weekdayMap.set(meta.bucketKey, created);
     return created;
+  };
+
+  const recordStudentSchoolDayMood = (
+    uid: string,
+    instant: Date,
+    cal: {isoWeekday: number; dateKey: string},
+    mood: {key: string; label: string; level: number; valenceKey: "positive" | "neutral" | "strained"},
+  ) => {
+    if (cal.isoWeekday < 1 || cal.isoWeekday > 6) return;
+    const wk = manilaSchoolWeek(instant);
+    const dayMeta = SCHOOL_WEEKDAYS[cal.isoWeekday - 1];
+    let weekUsers = studentWeekMap.get(wk.weekKey);
+    if (!weekUsers) {
+      weekUsers = new Map<string, StudentWeekAccumulator>();
+      studentWeekMap.set(wk.weekKey, weekUsers);
+    }
+    let acc = weekUsers.get(uid);
+    if (!acc) {
+      acc = {
+        userId: uid,
+        weekKey: wk.weekKey,
+        weekLabel: wk.label,
+        weekDayDateKeys: wk.dayDateKeys,
+        days: new Map<SchoolDayKey, StudentDayAccumulator>(),
+        totalCheckIns: 0,
+        negativeCheckIns: 0,
+        moodLevelSum: 0,
+        negativeMoodCounts: {stressed: 0, sad: 0, angry: 0},
+        lastNegativeMs: 0,
+      };
+      weekUsers.set(uid, acc);
+    }
+
+    acc.totalCheckIns += 1;
+    acc.moodLevelSum += mood.level;
+    const negative = isNegativeMoodKey(mood.key);
+    if (isNegativeMoodKey(mood.key)) {
+      acc.negativeCheckIns += 1;
+      acc.negativeMoodCounts[mood.key] += 1;
+      if (instant.getTime() > acc.lastNegativeMs) {
+        acc.lastNegativeMs = instant.getTime();
+      }
+    }
+
+    let dayAcc = acc.days.get(dayMeta.dayKey);
+    if (!dayAcc) {
+      dayAcc = {
+        dayKey: dayMeta.dayKey,
+        dayLabel: dayMeta.label,
+        dateKey: cal.dateKey,
+        checkInCount: 0,
+        negativeCount: 0,
+        moodCounts: new Map(),
+      };
+      acc.days.set(dayMeta.dayKey, dayAcc);
+    }
+    dayAcc.checkInCount += 1;
+    if (negative) dayAcc.negativeCount += 1;
+    const existingMood = dayAcc.moodCounts.get(mood.key);
+    if (existingMood) {
+      existingMood.count += 1;
+      existingMood.latestMs = Math.max(existingMood.latestMs, instant.getTime());
+    } else {
+      dayAcc.moodCounts.set(mood.key, {
+        key: mood.key,
+        label: mood.label,
+        level: mood.level,
+        isNegative: negative,
+        count: 1,
+        latestMs: instant.getTime(),
+      });
+    }
   };
 
   const trackParticipant = (uid: string, monthInfo?: {key: string; label: string}) => {
@@ -1084,19 +1544,31 @@ export function buildEmotionalActivityReport(input: {
           }
           userDays.add(cal.dateKey);
 
-          const wk = manilaWeek(instant);
-          recordWeekMood(getOrCreateWeek(weekMap, wk.weekKey, wk.label), uid, mood);
+          // Sunday (isoWeekday === 7) is explicitly excluded from Mon-Sat weekly tracking.
+          if (cal.isoWeekday === 7) {
+            sundayExcludedCount += 1;
+          } else {
+            const wk = manilaSchoolWeek(instant);
+            recordWeekMood(getOrCreateWeek(weekMap, wk.weekKey, wk.label), uid, mood);
 
-          const wd = getOrCreateWeekday(instant);
-          wd.users.add(uid);
-          wd.totalEvents += 1;
-          wd.moodUsers.add(uid);
-          addToBucket(wd.moodMap, mood.key, mood.label, uid);
-          addToBucket(wd.valenceMap, mood.valenceKey, VALENCE_LABELS[mood.valenceKey], uid);
+            const wd = getOrCreateWeekday(cal.isoWeekday);
+            if (wd) {
+              wd.users.add(uid);
+              wd.totalEvents += 1;
+              wd.moodUsers.add(uid);
+              addToBucket(wd.moodMap, mood.key, mood.label, uid);
+              addToBucket(wd.valenceMap, mood.valenceKey, VALENCE_LABELS[mood.valenceKey], uid);
+            }
+
+            recordStudentSchoolDayMood(uid, instant, cal, mood);
+          }
         }
       } else if (inLookback(entry, instant) && instant) {
-        const wk = manilaWeek(instant);
-        recordWeekMood(getOrCreateWeek(lookbackWeekMap, wk.weekKey, wk.label), uid, mood);
+        const cal = manilaCalendarParts(instant);
+        if (cal.isoWeekday !== 7) {
+          const wk = manilaSchoolWeek(instant);
+          recordWeekMood(getOrCreateWeek(lookbackWeekMap, wk.weekKey, wk.label), uid, mood);
+        }
       }
     }
   }
@@ -1119,36 +1591,96 @@ export function buildEmotionalActivityReport(input: {
         addToBucket(assessmentMap, band.key, band.label, uid);
         addToBucket(valenceMap, band.valenceKey, VALENCE_LABELS[band.valenceKey], uid);
 
-        if (instant) {
-          const wk = manilaWeek(instant);
-          recordWeekAssessment(getOrCreateWeek(weekMap, wk.weekKey, wk.label), uid, band);
+        const instantMs = instant?.getTime() ?? 0;
+        const prev = latestAssessmentByUser.get(uid);
+        if (!prev || instantMs >= prev.instantMs) {
+          latestAssessmentByUser.set(uid, {
+            key: band.key,
+            label: band.label,
+            isStrained: band.key === "needs_attention" || band.key === "support_may_help",
+            instantMs,
+          });
+        }
 
-          const wd = getOrCreateWeekday(instant);
-          wd.users.add(uid);
-          wd.totalEvents += 1;
-          addToBucket(wd.valenceMap, band.valenceKey, VALENCE_LABELS[band.valenceKey], uid);
+        if (instant) {
+          const cal = manilaCalendarParts(instant);
+          if (cal.isoWeekday !== 7) {
+            const wk = manilaSchoolWeek(instant);
+            recordWeekAssessment(getOrCreateWeek(weekMap, wk.weekKey, wk.label), uid, band);
+
+            const wd = getOrCreateWeekday(cal.isoWeekday);
+            if (wd) {
+              wd.users.add(uid);
+              wd.totalEvents += 1;
+              addToBucket(wd.valenceMap, band.valenceKey, VALENCE_LABELS[band.valenceKey], uid);
+            }
+          }
         }
       } else if (inLookback(assessment, instant) && instant) {
-        const wk = manilaWeek(instant);
-        recordWeekAssessment(getOrCreateWeek(lookbackWeekMap, wk.weekKey, wk.label), uid, band);
+        const cal = manilaCalendarParts(instant);
+        if (cal.isoWeekday !== 7) {
+          const wk = manilaSchoolWeek(instant);
+          recordWeekAssessment(getOrCreateWeek(lookbackWeekMap, wk.weekKey, wk.label), uid, band);
+        }
       }
     }
   }
 
   const departmentCoverageNote =
-    missingDemographicsCount > 0 && participants.size >= MIN_EMOTIONAL_COHORT_SIZE
+    missingDemographicsCount > 0 && participants.size > 0
       ? "Some participants have unspecified role or college metadata and appear under Category not specified / Not specified when viewing all."
       : requestedProgram !== "all"
       ? "Filtered strictly to the selected college and program within your access scope."
       : requestedDept === "all"
-      ? "Includes all app-user colleges/departments within your access scope."
-      : "Filtered to the selected college/department only.";
+      ? "Includes all app-user colleges and departments within your access scope."
+      : "Filtered to the selected college or department only.";
+
+  const dataSources: EmotionalActivityDataSourceInfo[] = [
+    ...(source === "all" || source === "mood"
+      ? [{
+          key: "mood" as const,
+          label: "Mobile App Mood Check-ins",
+          description: "Daily Log your Mood entries (Great, Excited, Okay, Tired, Stressed, Sad, Angry). Journal notes and photos are never fetched.",
+          recordCount: moodEventCount,
+          userCount: moodUsers.size,
+        }]
+      : []),
+    ...(source === "all" || source === "assessment"
+      ? [{
+          key: "assessment" as const,
+          label: "Well-being Assessments",
+          description: "Verified self-assessment well-being status bands submitted through the MindMate app.",
+          recordCount: assessmentEventCount,
+          userCount: assessmentUsers.size,
+        }]
+      : []),
+  ];
+
+  const populationApplies =
+    (requestedCategory === "all" || requestedCategory === "student") &&
+    input.configuredPopulation != null &&
+    input.configuredPopulation > 0;
+
+  const dataSummary: EmotionalActivityDataSummary = {
+    uniqueParticipants: participants.size,
+    scopedUsersCount: scopedUsers.size,
+    configuredPopulation: populationApplies ? input.configuredPopulation! : null,
+    totalRecords: moodEventCount + assessmentEventCount,
+    moodCheckInCount: moodEventCount,
+    moodParticipantCount: moodUsers.size,
+    assessmentCount: assessmentEventCount,
+    assessmentParticipantCount: assessmentUsers.size,
+    sundayExcludedCount,
+    isSmallSample: participants.size > 0 && participants.size < SMALL_SAMPLE_THRESHOLD,
+    smallSampleThreshold: SMALL_SAMPLE_THRESHOLD,
+    dataSources,
+  };
 
   if (participants.size === 0) {
     return {
       status: "no_data",
       suppressed: false,
-      suppressionThreshold: MIN_EMOTIONAL_COHORT_SIZE,
+      suppressionThreshold: SMALL_SAMPLE_THRESHOLD,
       suppressionReason: null,
       sourceScopeKey: source,
       sourceScopeLabel: SOURCE_LABELS[source],
@@ -1157,39 +1689,24 @@ export function buildEmotionalActivityReport(input: {
       participationRate: null,
       appUserCohortShare: null,
       dominantValenceLabel: null,
+      dominantMoodLabel: null,
+      dominantMoodShare: null,
       hasMixedCategories: false,
       moodCheckInShare: null,
       assessmentShare: null,
-      valenceBreakdown: [],
-      moodBreakdown: [],
-      assessmentBreakdown: [],
-      periodTrends: [],
-      weeklyTrends: [],
-      elevatedMoodSignals: [],
-      weekdayBreakdown: [],
-      moodEngagement: null,
-      actionableInsights: [],
-      departmentCoverageNote,
-    };
-  }
-
-  if (participants.size < MIN_EMOTIONAL_COHORT_SIZE) {
-    return {
-      status: "suppressed",
-      suppressed: true,
-      suppressionThreshold: MIN_EMOTIONAL_COHORT_SIZE,
-      suppressionReason:
-        "Suppressed to protect privacy: fewer than 10 unique participants matched the active filters.",
-      sourceScopeKey: source,
-      sourceScopeLabel: SOURCE_LABELS[source],
-      schoolYear: input.schoolYear,
-      dateRangeLabel: input.range.label,
-      participationRate: null,
-      appUserCohortShare: null,
-      dominantValenceLabel: null,
-      hasMixedCategories: false,
-      moodCheckInShare: null,
-      assessmentShare: null,
+      dataSummary,
+      elevatedUsersSummary: {
+        activeWeekKey: null,
+        activeWeekLabel: null,
+        elevatedStudentCount: 0,
+        watchStudentCount: 0,
+        singleDayNegativeCount: 0,
+        totalNegativeLogStudents: 0,
+        periodUniqueElevatedStudents: 0,
+        periodUniqueNegativeStudents: 0,
+      },
+      weeklyStudentLogs: [],
+      defaultStudentLogWeekKey: null,
       valenceBreakdown: [],
       moodBreakdown: [],
       assessmentBreakdown: [],
@@ -1205,75 +1722,56 @@ export function buildEmotionalActivityReport(input: {
 
   const valenceBreakdown = finalizeBuckets(valenceMap, "percentage");
   const moodBreakdown =
-    moodUsers.size >= MIN_EMOTIONAL_COHORT_SIZE
-      ? finalizeBuckets(moodMap, "percentage")
-      : [];
+    moodEventCount > 0 ? finalizeBuckets(moodMap, "percentage") : [];
   const assessmentBreakdown =
-    assessmentUsers.size >= MIN_EMOTIONAL_COHORT_SIZE
-      ? finalizeBuckets(assessmentMap, "percentage")
-      : [];
+    assessmentEventCount > 0 ? finalizeBuckets(assessmentMap, "percentage") : [];
   const periodTrends = finalizeBuckets(periodMap, "chronological");
   const weeklyTrends = finalizeWeeklyTrends(weekMap);
   const lookbackTrends = finalizeWeeklyTrends(lookbackWeekMap);
   const elevatedMoodSignals = buildElevationSignals(weeklyTrends, lookbackTrends);
-  const weekdayBreakdown = finalizeWeekdays(weekdayMap);
+  const weekdayBreakdown = weekdayMap.size > 0 ? finalizeWeekdays(weekdayMap) : [];
+  const studentLogsResult = finalizeWeeklyStudentLogs(
+    studentWeekMap,
+    scopedUsers,
+    latestAssessmentByUser,
+  );
 
   let moodEngagement: EmotionalActivityMoodEngagement | null = null;
-  if (moodUsers.size >= MIN_EMOTIONAL_COHORT_SIZE && moodEventCount > 0) {
-    const repeatBuckets = new Map<string, BucketAccumulator>();
+  if (moodUsers.size > 0 && moodEventCount > 0) {
+    let repeatCount = 0;
     for (const uid of moodUsers) {
-      const dayCount = moodDaysByUser.get(uid)?.size ?? 1;
-      if (dayCount >= 2) {
-        addToBucket(repeatBuckets, "repeat", "Multi-day participants", uid);
-      } else {
-        addToBucket(repeatBuckets, "single", "Single-day participants", uid);
+      if ((moodDaysByUser.get(uid)?.size ?? 1) >= 2) {
+        repeatCount += 1;
       }
     }
-    const finalizedRepeat = finalizeBuckets(repeatBuckets, "percentage");
-    const repeatBucket = finalizedRepeat.find((b) => b.key === "repeat");
-    const repeatParticipantRate =
-      repeatBucket == null
-        ? finalizedRepeat.some((b) => !b.suppressed && b.percentage != null)
-          ? 0
-          : null
-        : repeatBucket.suppressed
-        ? null
-        : repeatBucket.percentage;
-
     moodEngagement = {
       averageMoodLevel: round2(moodLevelSum / moodEventCount),
       avgCheckInsPerParticipant: round1(moodEventCount / moodUsers.size),
-      repeatParticipantRate,
+      repeatParticipantRate: percent(repeatCount, moodUsers.size),
       entryMethodBreakdown: finalizeBuckets(entryMethodMap, "percentage"),
     };
   }
 
   const actionableInsights = buildActionableInsights({
+    elevatedUsersSummary: studentLogsResult.summary,
     elevatedSignals: elevatedMoodSignals,
     weeklyTrends,
     weekdayBreakdown,
     moodEngagement,
     moodBreakdown,
     assessmentBreakdown,
+    dataSummary,
   });
 
-  const topValence = valenceBreakdown.find((b) => !b.suppressed && b.percentage != null);
+  const topValence = valenceBreakdown[0];
+  const topMood = moodBreakdown[0];
   const totalEvents = moodEventCount + assessmentEventCount;
-  const canSplitSources =
-    source === "all" &&
-    moodUsers.size >= MIN_EMOTIONAL_COHORT_SIZE &&
-    assessmentUsers.size >= MIN_EMOTIONAL_COHORT_SIZE &&
-    totalEvents > 0;
-
-  const populationApplies =
-    (requestedCategory === "all" || requestedCategory === "student") &&
-    input.configuredPopulation != null &&
-    input.configuredPopulation > 0;
+  const canSplitSources = source === "all" && totalEvents > 0;
 
   return {
     status: "ready",
     suppressed: false,
-    suppressionThreshold: MIN_EMOTIONAL_COHORT_SIZE,
+    suppressionThreshold: SMALL_SAMPLE_THRESHOLD,
     suppressionReason: null,
     sourceScopeKey: source,
     sourceScopeLabel: SOURCE_LABELS[source],
@@ -1283,13 +1781,17 @@ export function buildEmotionalActivityReport(input: {
       ? percent(participants.size, input.configuredPopulation!)
       : null,
     appUserCohortShare:
-      scopedUsers.size >= MIN_EMOTIONAL_COHORT_SIZE
-        ? percent(participants.size, scopedUsers.size)
-        : null,
+      scopedUsers.size > 0 ? percent(participants.size, scopedUsers.size) : null,
     dominantValenceLabel: topValence ? topValence.label : null,
+    dominantMoodLabel: topMood ? topMood.label : null,
+    dominantMoodShare: topMood?.percentage ?? null,
     hasMixedCategories: participantCategories.size > 1,
     moodCheckInShare: canSplitSources ? percent(moodEventCount, totalEvents) : null,
     assessmentShare: canSplitSources ? percent(assessmentEventCount, totalEvents) : null,
+    dataSummary,
+    elevatedUsersSummary: studentLogsResult.summary,
+    weeklyStudentLogs: studentLogsResult.groups,
+    defaultStudentLogWeekKey: studentLogsResult.defaultWeekKey,
     valenceBreakdown,
     moodBreakdown,
     assessmentBreakdown,

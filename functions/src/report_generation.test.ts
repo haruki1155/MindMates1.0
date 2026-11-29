@@ -211,9 +211,12 @@ test("isolates 2026-2027 vs 2028-2029 academic years, scopes whole-year activity
   // 2028-2029 includes only s4 -> 1 of 10 = 10%; 1 appointment (undated & 2026-2027 excluded).
   assert.equal(report2829.users.overallActivePercentage, 10);
   assert.equal(report2829.appointments.totalAppointments, 1);
-  // 2028-2029 has only 1 mood participant -> preserves n < 10 privacy suppression.
-  assert.equal(report2829.emotionalActivity.status, "suppressed");
-  assert.equal(report2829.emotionalActivity.suppressed, true);
+  // 2028-2029 has only 1 mood participant -> isolated from 2026-2027 with small-sample notice.
+  assert.equal(report2829.emotionalActivity.status, "ready");
+  assert.equal(report2829.emotionalActivity.suppressed, false);
+  assert.equal(report2829.emotionalActivity.dataSummary.isSmallSample, true);
+  assert.equal(report2829.emotionalActivity.dataSummary.uniqueParticipants, 1);
+  assert.equal(report2829.emotionalActivity.dataSummary.moodCheckInCount, 1);
   assert.notEqual(report2627.users.overallActivePercentage, report2829.users.overallActivePercentage);
   assert.notEqual(report2627.appointments.totalAppointments, report2829.appointments.totalAppointments);
 });

@@ -1037,9 +1037,18 @@ export const getReportAnalytics = onCall(async (request) => {
   }
 
   const populationWithYears = {...population, years};
-  const moodEntries = moodEntriesSnapshot.docs.map((document) => document.data() as RecordData);
-  const moods = moodsSnapshot.docs.map((document) => document.data() as RecordData);
-  const assessments = assessmentsSnapshot.docs.map((document) => document.data() as RecordData);
+  const moodEntries = moodEntriesSnapshot.docs.map((document) => ({
+    id: document.id,
+    ...(document.data() as RecordData),
+  }));
+  const moods = moodsSnapshot.docs.map((document) => ({
+    id: document.id,
+    ...(document.data() as RecordData),
+  }));
+  const assessments = assessmentsSnapshot.docs.map((document) => ({
+    id: document.id,
+    ...(document.data() as RecordData),
+  }));
 
   const hasReportableStatus =
     population.status === "current" || population.status === "closed";
