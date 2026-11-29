@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 
 import '../features/secret_chat/domain/secret_chat_safety_validator.dart';
@@ -311,7 +312,7 @@ class SecretChatProvider extends ChangeNotifier {
     _recentPostsError = null;
     notifyListeners();
     try {
-      _recentPosts = await repository.fetchRecentPosts();
+      _recentPosts = await repository.fetchRecentPosts(limit: 20);
     } catch (error) {
       _recentPostsError = _friendlyError(error);
     }
@@ -393,7 +394,7 @@ class SecretChatProvider extends ChangeNotifier {
     return repository.fetchComments(postId);
   }
 
-  Future<void> addComment({
+  Future<SecretChatComment?> addComment({
     required String postId,
     required String message,
   }) async {
@@ -408,8 +409,9 @@ class SecretChatProvider extends ChangeNotifier {
     if (original != null) {
       _replacePost(original.copyWith(commentCount: original.commentCount + 1));
     }
+    final SecretChatComment saved;
     try {
-      await repository.addComment(
+      saved = await repository.addComment(
         postId: postId,
         message: message,
         safetyLabels: validation.labels,
@@ -426,6 +428,59 @@ class SecretChatProvider extends ChangeNotifier {
 
     _errorMessage = null;
     notifyListeners();
+    return saved.copyWith(
+      authorAlias: _profile?.alias,
+      authorPhotoUrl: _profile?.photoUrl,
+    );
+  }
+
+  SecretChatModel? postById(String postId) => _findPost(postId);
+
+  Future<void> deleteComment(SecretChatComment comment) async {
+    try {
+      await repository.deleteComment(comment);
+    } catch (error) {
+      throw SecretChatActionException(
+        error is StateError ? error.message : _friendlyError(error),
+      );
+    }
+    final post = _findPost(comment.postId);
+    if (post != null && post.commentCount > 0) {
+      _replacePost(post.copyWith(commentCount: post.commentCount - 1));
+    }
+  }
+
+  /// Reports a post or reply and hides it for this user straight away.
+  Future<void> reportContent({
+    required SecretChatReportTarget target,
+    required String targetId,
+    required SecretChatReportReason reason,
+    String details = '',
+  }) async {
+    try {
+      await repository.reportContent(
+        target: target,
+        targetId: targetId,
+        reason: reason,
+        details: details,
+      );
+    } catch (error) {
+      throw SecretChatActionException(_reportError(error));
+    }
+    if (target == SecretChatReportTarget.post) {
+      _posts = _posts.where((post) => post.id != targetId).toList();
+      notifyListeners();
+    }
+  }
+
+  String _reportError(Object error) {
+    final code = error is FirebaseFunctionsException ? error.code : null;
+    if (code == 'not-found') return 'This content is no longer available.';
+    if (code == 'failed-precondition' || code == 'invalid-argument') {
+      return (error as FirebaseFunctionsException).message ??
+          'Unable to send this report.';
+    }
+    return 'Unable to send this report. Please try again.';
   }
 
   void clearError() {

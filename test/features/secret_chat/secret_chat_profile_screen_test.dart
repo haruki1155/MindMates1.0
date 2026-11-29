@@ -129,6 +129,8 @@ void main() {
     await tester.pumpWidget(_app(repository, provider: provider));
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('Edit profile'));
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Choose a pseudonym'),
       'Quiet Fox',
@@ -136,12 +138,48 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Save profile'));
     await tester.pumpAndSettle();
     expect(repository.profile?.alias, 'Quiet Fox');
+    // A successful save closes the sheet.
+    expect(find.byType(TextFormField), findsNothing);
 
     await provider.loadProfile();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit profile'));
     await tester.pumpAndSettle();
     final field = tester.widget<TextFormField>(find.byType(TextFormField));
     expect(field.controller?.text, 'Quiet Fox');
     expect(find.text('Quiet Fox'), findsWidgets);
+  });
+
+  testWidgets('the Saved tab lists posts saved from the feed', (tester) async {
+    final repository = _ProfileRepository(
+      profile: _profile('Calm Owl'),
+      recentPosts: [_recentPost()],
+      feed: [
+        SecretChatModel(
+          id: 'saved_1',
+          message: 'Breathing exercises help me before exams.',
+          createdAt: DateTime(2026, 7, 5),
+          category: 'Self-care',
+          likeCount: 3,
+          commentCount: 0,
+          isSaved: true,
+        ),
+      ],
+    );
+    final provider = SecretChatProvider(repository);
+    await provider.loadPosts();
+    await tester.pumpWidget(_app(repository, provider: provider));
+    await tester.pumpAndSettle();
+
+    expect(find.text('I feel supported after sharing today.'), findsOneWidget);
+    await tester.tap(find.text('Saved (1)'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Breathing exercises help me before exams.'),
+      findsOneWidget,
+    );
+    expect(find.text('I feel supported after sharing today.'), findsNothing);
   });
 }
 
@@ -176,7 +214,13 @@ class _ProfileRepository extends SecretChatRepository {
     this.failRecentPosts = false,
     this.stats = SecretChatProfileStats.empty,
     List<SecretChatModel>? recentPosts,
+    this.feed = const [],
   }) : recentPosts = recentPosts ?? [];
+
+  final List<SecretChatModel> feed;
+
+  @override
+  Future<List<SecretChatModel>> fetchPosts() async => feed;
 
   SecretChatProfile? profile;
   bool failStats;

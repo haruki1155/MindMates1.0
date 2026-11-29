@@ -103,6 +103,7 @@ void main() {
       find.byType(TextField).last,
       'I feel this too. Support helps.',
     );
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.send_rounded));
     await tester.pump();
 
@@ -124,6 +125,7 @@ void main() {
       find.byType(TextField).last,
       'I feel this too. Support helps.',
     );
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.send_rounded));
     await tester.pump();
 
@@ -183,6 +185,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     const draft = 'I feel this too, kaya natin to.';
     await tester.enterText(find.byType(TextField).last, draft);
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.send_rounded));
     await tester.pump();
     await tester.pump();
@@ -301,6 +304,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     const draft = 'Sending this while offline.';
     await tester.enterText(find.byType(TextField).last, draft);
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.send_rounded));
     await tester.pump();
     await tester.pump();
@@ -509,7 +513,7 @@ Widget _app({
         ),
       ],
       onAddComment:
-          onAddComment ?? ({required postId, required message}) async {},
+          onAddComment ?? ({required postId, required message}) async => null,
       onRetry: () {},
       onProfile: onProfile,
       onDeletePost: onDeletePost,

@@ -42,6 +42,8 @@ class FirestoreCollections {
   static const secretChatAliases = 'secret_chat_aliases';
   static const secretChatProfileStats = 'secret_chat_profile_stats';
   static const secretChatEvents = '_secret_chat_events';
+  static const secretChatReports = 'secret_chat_reports';
+  static const secretChatReportSummaries = 'secret_chat_report_summaries';
   static const mindAidMessages = 'mind_aid_messages';
   static const mindAidPreferences = 'mind_aid_preferences';
   static const mindAidDialogueState = 'mind_aid_dialogue_state';
