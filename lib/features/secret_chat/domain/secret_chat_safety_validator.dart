@@ -103,7 +103,7 @@ class SecretChatSafetyValidator {
       return const SecretChatValidationResult(
         code: SecretChatValidationCode.offTopic,
         message:
-            'Secret Chat is only for mental health, wellbeing, school stress, coping, gratitude, and support.',
+            'Forum is only for mental health, wellbeing, school stress, coping, gratitude, and support.',
       );
     }
 

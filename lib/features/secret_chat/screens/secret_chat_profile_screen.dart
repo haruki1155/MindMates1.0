@@ -53,7 +53,7 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
     return Scaffold(
       backgroundColor: SecretChatPalette.background,
       appBar: AppBar(
-        title: const Text('Secret Chat Profile'),
+        title: const Text('Forum Profile'),
         backgroundColor: SecretChatPalette.sun,
         foregroundColor: SecretChatPalette.text,
         elevation: 0,
@@ -75,8 +75,15 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
                     stats: provider.isProfileStatsLoading
                         ? null
                         : provider.profileStats,
+                    isSavingPhoto: provider.isProfileSaving,
                     onPhoto: _choosePhoto,
                     onEdit: _openEditSheet,
+                  ),
+                  const SizedBox(height: 14),
+                  _ForumNotificationCard(
+                    enabled: provider.forumNotificationsEnabled,
+                    isUpdating: provider.isUpdatingNotificationPref,
+                    onChanged: _toggleForumNotifications,
                   ),
                   if (provider.profileError != null) ...[
                     const SizedBox(height: 14),
@@ -157,7 +164,7 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
                         icon: Icons.forum_outlined,
                         title: 'No recent posts yet',
                         message:
-                            'Your active Secret Chat posts will appear here after you share one.',
+                            'Your active Forum posts will appear here after you share one.',
                       )
                     else
                       for (final post in provider.recentPosts)
@@ -260,7 +267,7 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
         }
         onSaved?.call();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Secret Chat profile updated.')),
+          const SnackBar(content: Text('Forum Profile updated.')),
         );
       }
     } catch (error) {
@@ -271,12 +278,33 @@ class _SecretChatProfileScreenState extends State<SecretChatProfileScreen> {
     }
   }
 
+  Future<void> _toggleForumNotifications(bool enabled) async {
+    try {
+      await context.read<SecretChatProvider>().setForumNotificationsEnabled(
+        enabled,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                enabled
+                    ? 'Forum notifications turned on.'
+                    : 'Forum notifications muted.',
+              ),
+            ),
+          );
+      }
+    } catch (error) {
+      if (mounted) {
+        _showError(error.toString());
+      }
+    }
+  }
+
   Future<void> _choosePhoto() async {
     final provider = context.read<SecretChatProvider>();
-    if (provider.profile == null) {
-      _showError('Save a public name before adding a profile photo.');
-      return;
-    }
     if (provider.profile?.photoUrl == null) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -376,12 +404,14 @@ class _ProfileHeader extends StatelessWidget {
   const _ProfileHeader({
     required this.profile,
     required this.stats,
+    required this.isSavingPhoto,
     required this.onPhoto,
     required this.onEdit,
   });
 
   final SecretChatProfile? profile;
   final SecretChatProfileStats? stats;
+  final bool isSavingPhoto;
   final VoidCallback onPhoto;
   final VoidCallback onEdit;
 
@@ -407,26 +437,45 @@ class _ProfileHeader extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Your public pseudonym in Secret Chat',
+                    'Your public pseudonym in Forum',
                     style: TextStyle(color: SecretChatPalette.muted),
                   ),
                 ],
               ),
             ),
             Stack(
+              alignment: Alignment.center,
               children: [
                 SecretChatAvatar(
                   alias: profile?.alias ?? 'Anonymous',
                   photoUrl: profile?.photoUrl,
                   radius: 36,
                 ),
+                if (isSavingPhoto)
+                  Container(
+                    width: 72,
+                    height: 72,
+                    decoration: const BoxDecoration(
+                      color: Color(0x88000000),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Center(
+                      child: SizedBox.square(
+                        dimension: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned(
                   right: -6,
                   bottom: -6,
                   child: IconButton.filled(
                     tooltip: 'Change profile photo',
                     iconSize: 16,
-                    onPressed: onPhoto,
+                    onPressed: isSavingPhoto ? null : onPhoto,
                     icon: const Icon(Icons.camera_alt_rounded),
                     style: IconButton.styleFrom(
                       backgroundColor: SecretChatPalette.sun,
@@ -613,6 +662,56 @@ class _ErrorMessage extends StatelessWidget {
   );
 }
 
+class _ForumNotificationCard extends StatelessWidget {
+  const _ForumNotificationCard({
+    required this.enabled,
+    required this.isUpdating,
+    required this.onChanged,
+  });
+
+  final bool enabled;
+  final bool isUpdating;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.white,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: const BorderSide(color: SecretChatPalette.divider),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: SwitchListTile(
+      key: const Key('forum_notifications_toggle'),
+      value: enabled,
+      onChanged: isUpdating ? null : onChanged,
+      activeThumbColor: SecretChatPalette.text,
+      activeTrackColor: SecretChatPalette.sun,
+      secondary: isUpdating
+          ? const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(
+              Icons.notifications_active_outlined,
+              color: SecretChatPalette.text,
+            ),
+      title: const Text(
+        'Forum notifications',
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w800,
+          color: SecretChatPalette.text,
+        ),
+      ),
+      subtitle: const Text(
+        'Notify me for reactions, replies, and new Forum posts',
+        style: TextStyle(fontSize: 12, color: SecretChatPalette.muted),
+      ),
+    ),
+  );
+}
+
 class _PrivacyNote extends StatelessWidget {
   const _PrivacyNote();
   @override
@@ -623,7 +722,7 @@ class _PrivacyNote extends StatelessWidget {
       SizedBox(width: 9),
       Expanded(
         child: Text(
-          'Your school ID, real name, email, and account identity are never shown on Secret Chat posts or replies.',
+          'Your school ID, real name, email, and account identity are never shown on Forum posts or replies.',
           style: TextStyle(fontSize: 12, height: 1.4),
         ),
       ),

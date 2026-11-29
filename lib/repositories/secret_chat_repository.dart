@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import '../core/utils/firestore_mapper.dart';
 import '../database/firestore_collections.dart';
 import '../features/secret_chat/domain/secret_chat_safety_validator.dart';
 import '../models/secret_chat_model.dart';
@@ -19,7 +20,7 @@ class SecretChatAuthException implements Exception {
   const SecretChatAuthException();
 
   @override
-  String toString() => 'Please sign in to use Secret Chat.';
+  String toString() => 'Please sign in to use Forum.';
 }
 
 class SecretChatThreadUnavailableException implements Exception {
@@ -110,20 +111,15 @@ class SecretChatRepository {
         FirestoreCollections.secretChats,
         whereEquals: {'moderationStatus': 'active'},
         orderBy: 'createdAt',
-        limit: 50,
+        limit: 100,
       ),
       _fetchInteractions(uid),
-      fetchMyReportedKeys(),
+      fetchMyActiveReports(),
     ]);
     final docs = results[0] as List<Map<String, dynamic>>;
     final interactions = results[1] as Map<String, Map<String, dynamic>>;
-    final reported = results[2] as Set<String>;
+    final activeReports = results[2] as Map<String, DateTime?>;
     final posts = docs
-        .where(
-          (doc) => !reported.contains(
-            reportKey(SecretChatReportTarget.post, doc['id']?.toString() ?? ''),
-          ),
-        )
         .map((doc) {
           final id = doc['id']?.toString() ?? '';
           final interaction = interactions[id];
@@ -135,14 +131,47 @@ class SecretChatRepository {
             isSaved: interaction?['saved'] == true,
           );
         })
+        .where(
+          (post) => !_isHiddenByUserReport(
+            activeReports: activeReports,
+            key: reportKey(SecretChatReportTarget.post, post.id),
+            restoredAt: post.restoredAt,
+          ),
+        )
         .toList(growable: false);
     return _resolvePostProfiles(posts);
+  }
+
+  Future<SecretChatModel?> fetchPostById(String postId) async {
+    final uid = _requireUserId();
+    final trimmed = postId.trim();
+    if (trimmed.isEmpty) return null;
+    final doc = await _firestoreService.getDocument(
+      FirestoreCollections.secretChats,
+      trimmed,
+    );
+    if (doc == null || doc['moderationStatus'] != 'active') return null;
+    final interactionDoc = await _firestoreService.getDocument(
+      FirestoreCollections.secretChatInteractions,
+      _interactionId(uid, trimmed),
+    );
+    final post = SecretChatModel.fromJson(
+      doc,
+      id: trimmed,
+      currentUserId: uid,
+      isLiked: interactionDoc?['liked'] == true,
+      isSaved: interactionDoc?['saved'] == true,
+    );
+    final resolved = await _resolvePostProfiles([post]);
+    return resolved.isEmpty ? null : resolved.first;
   }
 
   Future<SecretChatModel> createPost({
     required String message,
     required List<String> categories,
     String? postId,
+    String forumSpace = 'general',
+    String? openForumTopic,
     List<String> safetyLabels = const [],
   }) async {
     final uid = _requireUserId();
@@ -151,6 +180,9 @@ class SecretChatRepository {
       'postId': ?postId,
       'message': message.trim(),
       'categories': categories,
+      'forumSpace': forumSpace,
+      if (openForumTopic != null && openForumTopic.trim().isNotEmpty)
+        'openForumTopic': openForumTopic.trim(),
       'safetyLabels': safetyLabels,
     });
     final reference = _firestoreService.firestore
@@ -163,6 +195,8 @@ class SecretChatRepository {
       message: message.trim(),
       category: categories.first,
       categories: categories,
+      forumSpace: forumSpace,
+      openForumTopic: openForumTopic,
       createdAt: createdAt,
       likeCount: 0,
       commentCount: 0,
@@ -275,10 +309,10 @@ class SecretChatRepository {
         orderBy: 'createdAt',
         descending: false,
       ),
-      fetchMyReportedKeys(),
+      fetchMyActiveReports(),
     ]);
     final docs = results[0] as List<Map<String, dynamic>>;
-    final reported = results[1] as Set<String>;
+    final activeReports = results[1] as Map<String, DateTime?>;
     final comments = docs
         .map(
           (doc) => SecretChatComment.fromJson(
@@ -288,8 +322,10 @@ class SecretChatRepository {
           ),
         )
         .where(
-          (comment) => !reported.contains(
-            reportKey(SecretChatReportTarget.comment, comment.id),
+          (comment) => !_isHiddenByUserReport(
+            activeReports: activeReports,
+            key: reportKey(SecretChatReportTarget.comment, comment.id),
+            restoredAt: comment.restoredAt,
           ),
         )
         .toList(growable: false);
@@ -329,9 +365,10 @@ class SecretChatRepository {
   static String reportKey(SecretChatReportTarget target, String id) =>
       '${target.value}_$id';
 
-  /// Items this user reported stay hidden for them. The rules let a reporter
-  /// read only their own reports.
-  Future<Set<String>> fetchMyReportedKeys() async {
+  /// Active (non-restored) reports filed by this user, keyed by `type_id`
+  /// with each report's creation time. Items marked restored by staff reappear
+  /// immediately in the feed.
+  Future<Map<String, DateTime?>> fetchMyActiveReports() async {
     final uid = _requireUserId();
     try {
       final docs = await _firestoreService.getDocuments(
@@ -339,15 +376,36 @@ class SecretChatRepository {
         whereEquals: {'reporterId': uid},
         limit: 500,
       );
-      return {
-        for (final doc in docs)
-          '${doc['targetType'] ?? ''}_${doc['targetId'] ?? ''}',
-      };
+      final active = <String, DateTime?>{};
+      for (final doc in docs) {
+        final outcome = doc['moderationOutcome']?.toString().trim().toLowerCase();
+        if (outcome == 'restored' || doc['restoredAt'] != null) continue;
+        final key = '${doc['targetType'] ?? ''}_${doc['targetId'] ?? ''}';
+        active[key] = dateTimeFromFirestore(doc['createdAt']);
+      }
+      return active;
     } catch (error) {
       // The feed must still load before the reports rules are deployed.
-      debugPrint('Unable to load reported Secret Chat items: $error');
+      debugPrint('Unable to load reported Forum items: $error');
       return const {};
     }
+  }
+
+  /// Items this user reported stay hidden for them until staff restores them.
+  Future<Set<String>> fetchMyReportedKeys() async =>
+      (await fetchMyActiveReports()).keys.toSet();
+
+  static bool _isHiddenByUserReport({
+    required Map<String, DateTime?> activeReports,
+    required String key,
+    required DateTime? restoredAt,
+  }) {
+    if (!activeReports.containsKey(key)) return false;
+    if (restoredAt == null) return true;
+    final reportedAt = activeReports[key];
+    // If staff restored the item at or after this report was filed, unhide it.
+    if (reportedAt == null) return false;
+    return reportedAt.isAfter(restoredAt);
   }
 
   Future<SecretChatComment> addComment({
@@ -480,7 +538,7 @@ class SecretChatRepository {
             ? SecretChatProfileUploadError.authenticationRequired
             : SecretChatProfileUploadError.profileUpdateDenied,
         error.message ??
-            'The image uploaded, but your Secret Chat profile could not be updated. Your previous photo was kept.',
+            'The image uploaded, but your Forum Profile could not be updated. Your previous photo was kept.',
         error,
       );
     } catch (error) {
@@ -501,15 +559,33 @@ class SecretChatRepository {
     return _cacheCallableProfile(uid, result.data);
   }
 
+  Future<SecretChatProfile> updateForumNotificationPreference(
+    bool enabled,
+  ) async {
+    final uid = _requireUserId();
+    final result = await functions
+        .httpsCallable('updateForumNotificationPreference')
+        .call({'enabled': enabled});
+    return _cacheCallableProfile(uid, result.data);
+  }
+
+  void invalidateProfileCache([String? userId]) {
+    if (userId != null) {
+      _profileCache.remove(userId);
+    } else {
+      _profileCache.clear();
+    }
+  }
+
   SecretChatProfile _cacheCallableProfile(String uid, Object? resultData) {
     if (resultData is! Map || resultData['profile'] is! Map) {
-      throw StateError('Secret Chat returned an invalid profile response.');
+      throw StateError('Forum returned an invalid profile response.');
     }
     final profile = SecretChatProfile.fromJson(
       Map<String, dynamic>.from(resultData['profile'] as Map),
     );
     if (profile.userId != uid) {
-      throw StateError('Secret Chat returned a profile for another account.');
+      throw StateError('Forum returned a profile for another account.');
     }
     _profileCache[uid] = profile;
     return profile;
@@ -548,7 +624,7 @@ class SecretChatRepository {
       );
       if (data == null) {
         throw StateError(
-          'Secret Chat statistics were not available after rebuilding.',
+          'Forum statistics were not available after rebuilding.',
         );
       }
     }
@@ -567,7 +643,7 @@ class SecretChatRepository {
       orderBy: 'createdAt',
       limit: limit,
     );
-    return docs
+    final posts = docs
         .map(
           (doc) => SecretChatModel.fromJson(
             doc,
@@ -576,6 +652,7 @@ class SecretChatRepository {
           ),
         )
         .toList(growable: false);
+    return _resolvePostProfiles(posts);
   }
 
   Future<SecretChatModel> recordUniqueRead(SecretChatModel post) async {

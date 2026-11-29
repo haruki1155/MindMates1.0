@@ -66,7 +66,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   static const List<ProfileActionItem> _actions = [
     ProfileActionItem(
-      label: 'Secret Chats profile',
+      label: 'Forum Profile',
       icon: Icons.article_outlined,
     ),
     ProfileActionItem(
@@ -248,7 +248,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                                   );
                                   return;
                                 }
-                                if (action.label == 'Secret Chats profile') {
+                                if (action.label == 'Forum Profile') {
                                   Navigator.of(
                                     context,
                                   ).pushNamed(RouteNames.secretChatProfile);

@@ -5,6 +5,7 @@ class SecretChatProfile {
     required this.userId,
     required this.alias,
     required this.aliasKey,
+    this.notificationsEnabled = true,
     this.photoUrl,
     this.photoPath,
     this.updatedAt,
@@ -13,9 +14,31 @@ class SecretChatProfile {
   final String userId;
   final String alias;
   final String aliasKey;
+  final bool notificationsEnabled;
   final String? photoUrl;
   final String? photoPath;
   final DateTime? updatedAt;
+
+  SecretChatProfile copyWith({
+    String? alias,
+    String? aliasKey,
+    bool? notificationsEnabled,
+    String? photoUrl,
+    bool clearPhotoUrl = false,
+    String? photoPath,
+    bool clearPhotoPath = false,
+    DateTime? updatedAt,
+  }) {
+    return SecretChatProfile(
+      userId: userId,
+      alias: alias ?? this.alias,
+      aliasKey: aliasKey ?? this.aliasKey,
+      notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
+      photoUrl: clearPhotoUrl ? null : (photoUrl ?? this.photoUrl),
+      photoPath: clearPhotoPath ? null : (photoPath ?? this.photoPath),
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
 
   static String normalizeAlias(String value) {
     return value.trim().replaceAll(RegExp(r'\s+'), ' ');
@@ -40,6 +63,7 @@ class SecretChatProfile {
       userId: (json['userId'] ?? json['id'] ?? '').toString(),
       alias: (json['alias'] ?? 'Anonymous').toString(),
       aliasKey: (json['aliasKey'] ?? '').toString(),
+      notificationsEnabled: json['notificationsEnabled'] != false,
       photoUrl: _optionalString(json['photoUrl']),
       photoPath: _optionalString(json['photoPath']),
       updatedAt: dateTimeFromFirestore(json['updatedAt']),
@@ -74,5 +98,5 @@ class SecretChatAliasTakenException implements Exception {
   const SecretChatAliasTakenException();
 
   @override
-  String toString() => 'That Secret Chat name is already taken.';
+  String toString() => 'That Forum name is already taken.';
 }

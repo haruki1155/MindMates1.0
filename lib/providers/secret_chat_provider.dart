@@ -31,6 +31,8 @@ class SecretChatProvider extends ChangeNotifier {
 
   List<SecretChatModel> _posts = [];
   SecretChatFilter _selectedFilter = SecretChatFilter.popular;
+  ForumSpace _selectedSpace = ForumSpace.general;
+  OpenForumTopic? _selectedOpenForumTopic;
   String _searchQuery = '';
   bool _isLoading = false;
   String? _errorMessage;
@@ -40,6 +42,7 @@ class SecretChatProvider extends ChangeNotifier {
   bool _isProfileStatsLoading = false;
   bool _isRecentPostsLoading = false;
   bool _isProfileSaving = false;
+  bool _isUpdatingNotificationPref = false;
   String? _profileError;
   String? _profileStatsError;
   String? _recentPostsError;
@@ -51,12 +54,17 @@ class SecretChatProvider extends ChangeNotifier {
 
   List<SecretChatModel> get posts => List.unmodifiable(_posts);
   SecretChatFilter get selectedFilter => _selectedFilter;
+  ForumSpace get selectedSpace => _selectedSpace;
+  OpenForumTopic? get selectedOpenForumTopic => _selectedOpenForumTopic;
+  bool get isOpenForum => _selectedSpace == ForumSpace.openForum;
   String get searchQuery => _searchQuery;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   bool get canCreate => repository.hasSignedInUser;
   int get savedCount => _posts.where((post) => post.isSaved).length;
   SecretChatProfile? get profile => _profile;
+  bool get forumNotificationsEnabled => _profile?.notificationsEnabled ?? true;
+  bool get isUpdatingNotificationPref => _isUpdatingNotificationPref;
   SecretChatProfileStats get profileStats => _profileStats;
   bool get isProfileLoading => _isProfileLoading;
   bool get isProfileStatsLoading => _isProfileStatsLoading;
@@ -71,22 +79,41 @@ class SecretChatProvider extends ChangeNotifier {
   String? get profileSaveError => _profileSaveError;
   List<SecretChatModel> get recentPosts => List.unmodifiable(_recentPosts);
 
+  int openForumPostCount(OpenForumTopic topic) => _posts
+      .where(
+        (post) => post.isOpenForum && post.openForumTopicEnum == topic,
+      )
+      .length;
+
   List<SecretChatModel> get visiblePosts {
     Iterable<SecretChatModel> result = _posts;
-    switch (_selectedFilter) {
-      case SecretChatFilter.popular:
-        result = result.toList()
-          ..sort((a, b) => b.likeCount.compareTo(a.likeCount));
-      case SecretChatFilter.mine:
-        result = result.where((post) => post.isMine);
-      case SecretChatFilter.saved:
-        result = result.where((post) => post.isSaved);
+    if (_selectedSpace == ForumSpace.openForum) {
+      result = result.where(
+        (post) =>
+            post.isOpenForum &&
+            (_selectedOpenForumTopic == null ||
+                post.openForumTopicEnum == _selectedOpenForumTopic),
+      );
+      result = result.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    } else {
+      switch (_selectedFilter) {
+        case SecretChatFilter.popular:
+          result = result.where((post) => !post.isOpenForum).toList()
+            ..sort((a, b) => b.likeCount.compareTo(a.likeCount));
+        case SecretChatFilter.mine:
+          result = result.where((post) => post.isMine);
+        case SecretChatFilter.saved:
+          result = result.where((post) => post.isSaved);
+      }
     }
 
     final query = _searchQuery.trim().toLowerCase();
     if (query.isNotEmpty) {
       result = result.where((post) {
+        final topicLabel = post.openForumTopicEnum?.label.toLowerCase() ?? '';
         return post.message.toLowerCase().contains(query) ||
+            topicLabel.contains(query) ||
             post.categoryList.any(
               (category) => category.toLowerCase().contains(query),
             );
@@ -96,25 +123,65 @@ class SecretChatProvider extends ChangeNotifier {
     return result.toList();
   }
 
-  Future<void> loadPosts() async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+  Future<void> loadPosts({bool silent = false}) async {
+    if (!silent) {
+      _isLoading = true;
+      _errorMessage = null;
+      notifyListeners();
+    } else {
+      repository.invalidateProfileCache();
+    }
 
     try {
       _posts = await repository.fetchPosts();
+      _errorMessage = null;
     } catch (error) {
-      _posts = [];
-      _errorMessage = _friendlyError(error);
+      if (!silent) {
+        _posts = [];
+        _errorMessage = _friendlyError(error);
+      }
     }
 
     _isLoading = false;
     notifyListeners();
   }
 
+  Future<SecretChatModel?> fetchPostById(String postId) async {
+    final existing = _findPost(postId);
+    if (existing != null) return existing;
+    try {
+      final fetched = await repository.fetchPostById(postId);
+      if (fetched != null) {
+        _posts = [fetched, ..._posts];
+        notifyListeners();
+      }
+      return fetched;
+    } catch (_) {
+      return null;
+    }
+  }
+
   void setFilter(SecretChatFilter filter) {
-    if (_selectedFilter == filter) return;
+    if (_selectedFilter == filter && _selectedSpace == ForumSpace.general) {
+      return;
+    }
+    _selectedSpace = ForumSpace.general;
     _selectedFilter = filter;
+    notifyListeners();
+  }
+
+  void setSpace(ForumSpace space) {
+    if (_selectedSpace == space) return;
+    _selectedSpace = space;
+    if (space == ForumSpace.general) {
+      _selectedOpenForumTopic = null;
+    }
+    notifyListeners();
+  }
+
+  void selectOpenForumTopic(OpenForumTopic? topic) {
+    _selectedSpace = ForumSpace.openForum;
+    _selectedOpenForumTopic = topic;
     notifyListeners();
   }
 
@@ -126,6 +193,8 @@ class SecretChatProvider extends ChangeNotifier {
   Future<void> createPost({
     required String message,
     required List<String> categories,
+    ForumSpace forumSpace = ForumSpace.general,
+    OpenForumTopic? openForumTopic,
   }) async {
     final validation = validator.validatePost(message);
     if (!validation.isAllowed) {
@@ -134,9 +203,19 @@ class SecretChatProvider extends ChangeNotifier {
       throw SecretChatValidationException(validation);
     }
 
-    if (categories.isEmpty ||
-        categories.length > 3 ||
-        categories.toSet().length != categories.length) {
+    if (forumSpace == ForumSpace.openForum && openForumTopic == null) {
+      throw ArgumentError('Choose one of the 3 Open Forum topics.');
+    }
+
+    final effectiveCategories = categories.isNotEmpty
+        ? categories
+        : (openForumTopic != null
+              ? <String>[openForumTopic.defaultCategory]
+              : categories);
+
+    if (effectiveCategories.isEmpty ||
+        effectiveCategories.length > 3 ||
+        effectiveCategories.toSet().length != effectiveCategories.length) {
       throw ArgumentError('Choose between 1 and 3 unique categories.');
     }
     // Posting the same text again after a lost response retries the failed
@@ -154,11 +233,13 @@ class SecretChatProvider extends ChangeNotifier {
       id: id,
       message: message.trim(),
       createdAt: DateTime.now(),
-      category: categories.first,
-      categories: categories,
+      category: effectiveCategories.first,
+      categories: effectiveCategories,
+      forumSpace: forumSpace.value,
+      openForumTopic: openForumTopic?.value,
       likeCount: 0,
       commentCount: 0,
-      authorId: _profile?.userId,
+      authorId: _profile?.userId ?? repository.currentUserId,
       authorAlias: _profile?.alias ?? 'Anonymous',
       authorPhotoUrl: _profile?.photoUrl,
       safetyLabels: validation.labels,
@@ -166,14 +247,22 @@ class SecretChatProvider extends ChangeNotifier {
       isPending: true,
     );
     _posts = [optimistic, ..._posts];
-    _selectedFilter = SecretChatFilter.mine;
+    if (forumSpace == ForumSpace.openForum && openForumTopic != null) {
+      _selectedSpace = ForumSpace.openForum;
+      _selectedOpenForumTopic = openForumTopic;
+    } else {
+      _selectedSpace = ForumSpace.general;
+      _selectedFilter = SecretChatFilter.mine;
+    }
     _errorMessage = null;
     notifyListeners();
     try {
       await repository.createPost(
         message: message,
-        categories: categories,
+        categories: effectiveCategories,
         postId: id,
+        forumSpace: forumSpace.value,
+        openForumTopic: openForumTopic?.value,
         safetyLabels: validation.labels,
       );
       _replacePost(optimistic.copyWith(isPending: false, hasFailed: false));
@@ -222,6 +311,8 @@ class SecretChatProvider extends ChangeNotifier {
         message: post.message,
         categories: post.categoryList,
         postId: post.id,
+        forumSpace: post.forumSpace,
+        openForumTopic: post.openForumTopic,
         safetyLabels: post.safetyLabels,
       );
       _replacePost(post.copyWith(isPending: false, hasFailed: false));
@@ -272,19 +363,22 @@ class SecretChatProvider extends ChangeNotifier {
     _replacePost(updated);
   }
 
-  Future<void> loadProfile() async {
+  Future<void> loadProfile({bool includeActivity = true}) async {
     _resetProfileForChangedUser();
     _isProfileLoading = true;
     _profileError = null;
     notifyListeners();
     try {
       _profile = await repository.fetchCurrentProfile(forceServer: true);
+      _syncCurrentUserProfileOnPosts();
     } catch (error) {
       _profileError = _friendlyError(error);
     }
     _isProfileLoading = false;
     notifyListeners();
-    await loadProfileActivity();
+    if (includeActivity) {
+      await loadProfileActivity();
+    }
   }
 
   Future<void> loadProfileActivity() async {
@@ -334,6 +428,28 @@ class SecretChatProvider extends ChangeNotifier {
     await _runProfileSave(repository.removeProfilePhoto);
   }
 
+  Future<void> setForumNotificationsEnabled(bool enabled) async {
+    if (_isUpdatingNotificationPref) return;
+    _resetProfileForChangedUser();
+    final previous = _profile;
+    _isUpdatingNotificationPref = true;
+    _profileSaveError = null;
+    if (_profile != null) {
+      _profile = _profile!.copyWith(notificationsEnabled: enabled);
+    }
+    notifyListeners();
+    try {
+      _profile = await repository.updateForumNotificationPreference(enabled);
+    } catch (error) {
+      _profile = previous;
+      _profileSaveError = _friendlyError(error);
+      rethrow;
+    } finally {
+      _isUpdatingNotificationPref = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> _runProfileSave(
     Future<SecretChatProfile?> Function() action,
   ) async {
@@ -343,6 +459,7 @@ class SecretChatProvider extends ChangeNotifier {
     notifyListeners();
     try {
       _profile = await action();
+      _syncCurrentUserProfileOnPosts();
       final cleanupWarning = repository.takePhotoCleanupWarning();
       if (cleanupWarning != null) _profileSaveError = cleanupWarning;
     } catch (error) {
@@ -355,6 +472,33 @@ class SecretChatProvider extends ChangeNotifier {
       _isProfileSaving = false;
       notifyListeners();
     }
+  }
+
+  void _syncCurrentUserProfileOnPosts() {
+    final profile = _profile;
+    if (profile == null) return;
+    final alias = profile.alias;
+    final photoUrl = profile.photoUrl;
+    _posts = [
+      for (final post in _posts)
+        post.isMine
+            ? post.copyWith(
+                authorAlias: alias,
+                authorPhotoUrl: photoUrl,
+                clearAuthorPhotoUrl: photoUrl == null,
+              )
+            : post,
+    ];
+    _recentPosts = [
+      for (final post in _recentPosts)
+        post.isMine
+            ? post.copyWith(
+                authorAlias: alias,
+                authorPhotoUrl: photoUrl,
+                clearAuthorPhotoUrl: photoUrl == null,
+              )
+            : post,
+    ];
   }
 
   void _resetProfileForChangedUser() {
@@ -418,7 +562,7 @@ class SecretChatProvider extends ChangeNotifier {
       );
     } catch (error, stackTrace) {
       if (original != null) _replacePost(original);
-      debugPrint('Unable to send Secret Chat reply: $error');
+      debugPrint('Unable to send Forum reply: $error');
       debugPrintStack(stackTrace: stackTrace);
       final message = _friendlyError(error);
       _errorMessage = message;
@@ -504,7 +648,7 @@ class SecretChatProvider extends ChangeNotifier {
 
   String _friendlyError(Object error) {
     if (error is SecretChatAuthException) {
-      return 'Please sign in to use Secret Chat.';
+      return 'Please sign in to use Forum.';
     }
     if (error is SecretChatValidationException) {
       return error.result.message;
@@ -513,7 +657,7 @@ class SecretChatProvider extends ChangeNotifier {
       return 'This thread is no longer available for replies.';
     }
     if (error is SecretChatAliasTakenException) return error.toString();
-    return 'Secret Chat is unavailable right now. Please try again.';
+    return 'Forum is unavailable right now. Please try again.';
   }
 }
 

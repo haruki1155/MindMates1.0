@@ -17,6 +17,49 @@ const CRISIS_REDIRECT =
 const CATEGORIES = new Set([
   "Mental Health", "Anxiety", "Stress", "Gratitude", "Self-care", "School Pressure", "Support",
 ]);
+
+/** Curated topic categories for Open Forum (strictly capped at 3). */
+export const OPEN_FORUM_TOPICS = [
+  "academic_stress",
+  "mental_wellness",
+  "peer_support",
+] as const;
+export type OpenForumTopic = typeof OPEN_FORUM_TOPICS[number];
+export type ForumSpace = "general" | "open_forum";
+
+export const OPEN_FORUM_TOPIC_LABELS: Record<OpenForumTopic, string> = {
+  academic_stress: "Academic & Stress",
+  mental_wellness: "Mental Wellness & Coping",
+  peer_support: "Peer Support & Positivity",
+};
+
+const OPEN_FORUM_TOPIC_SET = new Set<string>(OPEN_FORUM_TOPICS);
+
+export function parseForumSpaceInput(data: Record<string, unknown>): {
+  forumSpace: ForumSpace;
+  openForumTopic: OpenForumTopic | null;
+} {
+  const rawSpace = typeof data.forumSpace === "string" ? data.forumSpace.trim() : "";
+  const rawTopic = typeof data.openForumTopic === "string" ? data.openForumTopic.trim() : "";
+  const forumSpace: ForumSpace = rawSpace === "open_forum"
+    ? "open_forum"
+    : rawSpace === "" || rawSpace === "general"
+    ? "general"
+    : (() => {
+        throw new HttpsError("invalid-argument", "Choose General Forum or Open Forum.");
+      })();
+
+  if (forumSpace === "open_forum") {
+    if (!OPEN_FORUM_TOPIC_SET.has(rawTopic)) {
+      throw new HttpsError("invalid-argument", "Choose one of the 3 Open Forum topics.");
+    }
+    return {forumSpace, openForumTopic: rawTopic as OpenForumTopic};
+  }
+  if (rawTopic) {
+    throw new HttpsError("invalid-argument", "Open Forum topics are only valid inside Open Forum.");
+  }
+  return {forumSpace: "general", openForumTopic: null};
+}
 const LABEL_PATTERN = /^[a-z_]{1,32}$/;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
@@ -156,6 +199,7 @@ export async function createSecretChatPostHandler(
   const data = request.data ?? {};
   const message = text(data.message, 8, 500);
   const chosen = categories(data.categories);
+  const {forumSpace, openForumTopic} = parseForumSpaceInput(data as Record<string, unknown>);
   const safetyLabels = labels(data.safetyLabels);
   const requestedId = optionalId(data.postId);
   await assertForumTextAllowed(message, {userId, kind: "post"}, deps);
@@ -183,6 +227,8 @@ export async function createSecretChatPostHandler(
       message,
       category: chosen[0],
       categories: chosen,
+      forumSpace,
+      ...(openForumTopic ? {openForumTopic} : {}),
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
       likeCount: 0,

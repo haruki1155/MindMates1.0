@@ -114,7 +114,7 @@ class _ForumReportsPageState extends State<ForumReportsPage> {
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            restore ? 'Restored to Secret Chat.' : 'Removed from Secret Chat.',
+            restore ? 'Restored to Forum.' : 'Removed from Forum.',
           ),
         ),
       );
@@ -136,7 +136,7 @@ class _ForumReportsPageState extends State<ForumReportsPage> {
         builder: (dialogContext) => AlertDialog(
           title: Text('Remove this ${_noun(item)}?'),
           content: const Text(
-            'It is taken down from Secret Chat for everyone. This cannot be undone from this page.',
+            'It is taken down from Forum for everyone. This cannot be undone from this page.',
           ),
           actions: [
             TextButton(
@@ -206,7 +206,7 @@ class _ForumReportsPageState extends State<ForumReportsPage> {
                     const _StatePanel(
                       icon: Icons.verified_outlined,
                       title: 'No open reports',
-                      message: 'Secret Chat is all clear.',
+                      message: 'Forum is all clear.',
                     )
                   else
                     for (final item in items) ...[
@@ -258,7 +258,7 @@ class _Header extends StatelessWidget {
       children: [
         Expanded(
           child: Text(
-            'Posts and replies students reported in Secret Chat. Items reported by 3 different students are hidden until you decide.',
+            'Posts and replies students reported in Forum. Items reported by 3 different students are hidden until you decide.',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
         ),
