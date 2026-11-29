@@ -120,6 +120,8 @@ const ALLOWED_PERIOD_LABELS = new Set([
   "Whole academic year",
   "1st semester",
   "2nd semester",
+  "Last 4 weeks",
+  "Last 8 weeks",
   "Custom date range",
 ]);
 
@@ -286,8 +288,12 @@ export function isReportableAppUser(data: RecordData): boolean {
   if (["admin", "superadmin", "counselor", "portalstaff"].includes(legacyRole)) {
     return false;
   }
-  const accessRole = text(data.accessRole) || "appUser";
-  return accessRole === "appUser" && data.staffAccountStatus == null;
+  const normalizedAccess = text(data.accessRole).toLowerCase().replace(/[\s_-]+/g, "");
+  if (["admin", "superadmin", "counselor", "portalstaff"].includes(normalizedAccess)) {
+    return false;
+  }
+  const isAppAccess = normalizedAccess === "" || normalizedAccess === "appuser" || normalizedAccess === "student";
+  return isAppAccess && !text(data.staffAccountStatus);
 }
 
 export function buildReportAnalytics(
@@ -721,7 +727,23 @@ export function buildReportAnalytics(
   };
 }
 
-export const getReportAnalytics = onCall(async (request) => {
+export interface AuthorizedReportContext {
+  uid: string;
+  actor: FirebaseFirestore.DocumentData;
+  restrictByCollege: boolean;
+  allowedCollegeKeys: ReadonlySet<string>;
+  schoolYear: string;
+  userCategory: string;
+  appointmentDepartment: string;
+  program: string;
+  emotionalSource: EmotionalActivitySourceScope;
+  report: ReportAnalytics;
+}
+
+export async function computeAuthorizedReportAnalytics(request: {
+  auth?: {uid?: string; token?: unknown} | null;
+  data?: Record<string, unknown>;
+}): Promise<AuthorizedReportContext> {
   assertNotFirstLogin(request);
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Sign in is required.");
@@ -1118,23 +1140,39 @@ export const getReportAnalytics = onCall(async (request) => {
       completedAppointments: yearReport.appointments.statusCounts.completed ?? 0,
     };
   }))).sort((a, b) => a.schoolYear.localeCompare(b.schoolYear));
-  if (!restrictByCollege) {
+  return {
+    uid,
+    actor,
+    restrictByCollege,
+    allowedCollegeKeys,
+    schoolYear,
+    userCategory,
+    appointmentDepartment,
+    program,
+    emotionalSource,
+    report: result,
+  };
+}
+
+export const getReportAnalytics = onCall(async (request) => {
+  const ctx = await computeAuthorizedReportAnalytics(request);
+  if (!ctx.restrictByCollege) {
     const auditBatch = db.batch();
     writeAuditBatch(auditBatch, db, {
-      actorId: uid,
-      actorNameSnapshot: actorName(actor),
-      actorRoleSnapshot: String(actor.accessRole ?? "admin"),
+      actorId: ctx.uid,
+      actorNameSnapshot: actorName(ctx.actor),
+      actorRoleSnapshot: String(ctx.actor.accessRole ?? "admin"),
       action: "REPORT_ANALYTICS_VIEWED",
       category: AUDIT_CATEGORIES.security,
       targetType: "report",
-      targetId: schoolYear,
+      targetId: ctx.schoolYear,
       metadata: {
-        userCategory,
-        appointmentDepartment,
-        program,
+        userCategory: ctx.userCategory,
+        appointmentDepartment: ctx.appointmentDepartment,
+        program: ctx.program,
       },
     });
     await auditBatch.commit();
   }
-  return {report: result};
+  return {report: ctx.report};
 });

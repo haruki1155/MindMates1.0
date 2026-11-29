@@ -610,3 +610,76 @@ test("computes weekly Manila Mon-Sat trends, flags elevated Stressed mood vs rol
   assert.ok(report.actionableInsights.length >= 2);
   assert.ok(!JSON.stringify(report).includes("Private sensitive journal note"));
 });
+
+test("accurately ingests legacy moods with missing userId, duck-typed timestamps, mood aliases, empty staffAccountStatus, and tracks lastRecordAt", () => {
+  const users = [
+    {
+      id: "legacy-u-1",
+      data: {
+        accessRole: "student",
+        populationRole: "student",
+        staffAccountStatus: "",
+        fullName: "Legacy Student One",
+        department: "College of Nursing",
+      },
+    },
+    {
+      id: "legacy-u-2",
+      data: {
+        accessRole: "appUser",
+        populationRole: "student",
+        fullName: "Legacy Student Two",
+        department: "College of Nursing",
+      },
+    },
+  ];
+  const legacyMoods: Rec[] = [
+    {
+      // Missing userId -> extracted from daily_{uid}_{YYYYMMDD}; alias "Anxious" -> "Stressed"; duck-typed Timestamp.
+      id: "daily_legacy-u-1_20261125",
+      label: "Anxious",
+      level: 2,
+      createdAt: {toDate: () => new Date("2026-11-25T10:30:00+08:00")},
+    },
+    {
+      // Uses uid + serialized {_seconds} + alias "Happy" -> "Great".
+      id: "daily_legacy-u-2_20261129",
+      uid: "legacy-u-2",
+      label: "Happy",
+      level: 5,
+      timestamp: {_seconds: Math.floor(new Date("2026-11-29T14:00:00+08:00").getTime() / 1000)},
+    },
+  ];
+
+  const report = buildEmotionalActivityReport({
+    users,
+    moodEntries: [],
+    moods: legacyMoods,
+    assessments: [],
+    range: {
+      start: new Date("2026-06-01T00:00:00+08:00"),
+      end: new Date("2027-06-01T00:00:00+08:00"),
+      label: "Academic year 2026-2027",
+    },
+    schoolYear: "2026-2027",
+    source: "mood",
+  });
+
+  assert.equal(report.status, "ready");
+  assert.equal(report.dataSummary.payloadVersion, 2);
+  assert.equal(report.dataSummary.uniqueParticipants, 2);
+  assert.equal(report.dataSummary.moodCheckInCount, 2);
+  // Sunday Nov 29 is counted in overall moodBreakdown and sundayExcludedCount=1.
+  assert.equal(report.dataSummary.sundayExcludedCount, 1);
+  assert.equal(report.dataSummary.lastRecordAt, new Date("2026-11-29T14:00:00+08:00").toISOString());
+  assert.deepEqual(
+    report.moodBreakdown.map((b) => [b.key, b.eventCount]),
+    [
+      ["great", 1],
+      ["stressed", 1],
+    ],
+  );
+  // Only Mon-Sat negative entry (Wed Nov 25) enters weeklyStudentLogs.
+  assert.equal(report.weeklyStudentLogs.length, 1);
+  assert.equal(report.weeklyStudentLogs[0].students[0].displayName, "Legacy Student One");
+});

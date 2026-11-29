@@ -9,6 +9,39 @@ import '../domain/admin_status_presentation.dart';
 import '../domain/report_generation_models.dart';
 import '../screens/student_case_history_page.dart';
 import '../theme/admin_theme.dart';
+import 'emotional_activity_ai_brief_panel.dart';
+
+const List<(String key, String label)> _allCanonicalMoods = <(String, String)>[
+  ('great', 'Great'),
+  ('excited', 'Excited'),
+  ('okay', 'Okay'),
+  ('tired', 'Tired'),
+  ('stressed', 'Stressed'),
+  ('sad', 'Sad'),
+  ('angry', 'Angry'),
+];
+
+String _formatManilaTimestamp(DateTime instant) {
+  final manila = instant.toUtc().add(const Duration(hours: 8));
+  const months = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final hour12 = manila.hour % 12 == 0 ? 12 : manila.hour % 12;
+  final amPm = manila.hour >= 12 ? 'PM' : 'AM';
+  final minute = manila.minute.toString().padLeft(2, '0');
+  return '${months[manila.month - 1]} ${manila.day}, ${manila.year} $hour12:$minute $amPm';
+}
 
 // Aligned 1-to-1 with LogMoodScreen (_moodChoices in log_mood_screen.dart).
 const Map<String, Color> _moodColors = <String, Color>{
@@ -88,11 +121,25 @@ class EmotionalActivityReportView extends StatefulWidget {
     required this.report,
     required this.chartType,
     required this.repository,
+    this.userCategory = 'all',
+    this.department = 'all',
+    this.program = 'all',
+    this.emotionalSource = 'all',
+    this.periodLabel,
+    this.dateRange,
+    this.onRefresh,
   });
 
   final AdminReportAnalytics report;
   final ReportChartType chartType;
   final AdminPortalRepository repository;
+  final String userCategory;
+  final String department;
+  final String program;
+  final String emotionalSource;
+  final String? periodLabel;
+  final DateTimeRange? dateRange;
+  final VoidCallback? onRefresh;
 
   @override
   State<EmotionalActivityReportView> createState() =>
@@ -152,6 +199,7 @@ class _EmotionalActivityReportViewState
       summary: summary,
       showHowItWorks: _showHowItWorks,
       onToggleGuide: () => setState(() => _showHowItWorks = !_showHowItWorks),
+      onRefresh: widget.onRefresh,
     );
 
     if (emotional.suppressed) {
@@ -284,11 +332,58 @@ class _EmotionalActivityReportViewState
             ? emotional.weeklyStudentLogs.first
             : null);
 
+    final hasLegacySuppression =
+        summary.isLegacyBackendPayload &&
+        summary.totalRecords == 0 &&
+        (emotional.valenceBreakdown.any((b) => b.suppressed) ||
+            emotional.moodBreakdown.any((b) => b.suppressed));
+
+    final loggedMoodKeys = emotional.moodBreakdown.map((b) => b.key).toSet();
+    final unloggedMoodLabels = _allCanonicalMoods
+        .where((m) => !loggedMoodKeys.contains(m.$1))
+        .map((m) => m.$2)
+        .toList(growable: false);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         header,
         const SizedBox(height: 14),
+        if (hasLegacySuppression) ...[
+          Container(
+            key: const Key('emotional_legacy_backend_notice'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: AdminColors.amberBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AdminColors.amberBorder),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.cloud_sync_outlined,
+                  size: 18,
+                  color: AdminColors.amberFg,
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Cloud Function update pending: this portal is receiving a legacy suppressed payload from Firebase Functions. Deploy the updated getReportAnalytics function to enable live unsuppressed counts, full mood breakdown, and the Mon–Sat student negative mood log.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AdminColors.amberFg,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         if (_showHowItWorks) ...[
           _HowEmotionalActivityWorksCard(
             summary: summary,
@@ -332,6 +427,17 @@ class _EmotionalActivityReportViewState
           }),
           onToggleShowAll: () =>
               setState(() => _showAllStudents = !_showAllStudents),
+        ),
+        const SizedBox(height: 18),
+        EmotionalActivityAiBriefPanel(
+          repository: widget.repository,
+          report: report,
+          userCategory: widget.userCategory,
+          department: widget.department,
+          program: widget.program,
+          emotionalSource: widget.emotionalSource,
+          periodLabel: widget.periodLabel,
+          dateRange: widget.dateRange,
         ),
         const SizedBox(height: 18),
         if (activeChartBuckets.isNotEmpty) ...[
@@ -378,9 +484,13 @@ class _EmotionalActivityReportViewState
                   cardKey: const Key('emotional_mood_breakdown'),
                   title: 'Mood Check-in Breakdown',
                   subtitle:
-                      'Exact check-in counts, unique users, and share for each mood logged in the app',
+                      'Exact check-in counts, unique users, and share across all 7 MindMate moods'
+                      '${summary.sundayExcludedCount > 0 ? ' (overall totals include ${summary.sundayExcludedCount} Sunday check-in${summary.sundayExcludedCount == 1 ? '' : 's'})' : ''}',
                   buckets: emotional.moodBreakdown,
                   unitSingular: 'check-in',
+                  footerNote: unloggedMoodLabels.isNotEmpty
+                      ? '0 check-ins in this period: ${unloggedMoodLabels.join(', ')}'
+                      : null,
                 )
               : null,
           right: _MoodGroupsAndSourcesCard(
@@ -438,6 +548,7 @@ class _ReportHeader extends StatelessWidget {
     required this.summary,
     required this.showHowItWorks,
     required this.onToggleGuide,
+    this.onRefresh,
   });
 
   final String schoolYear;
@@ -448,6 +559,7 @@ class _ReportHeader extends StatelessWidget {
   final EmotionalActivityDataSummary summary;
   final bool showHowItWorks;
   final VoidCallback onToggleGuide;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -464,25 +576,47 @@ class _ReportHeader extends StatelessWidget {
               'Emotional Activity Report · $schoolYear',
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            OutlinedButton.icon(
-              key: const Key('emotional_how_it_works_toggle'),
-              onPressed: onToggleGuide,
-              icon: Icon(
-                showHowItWorks
-                    ? Icons.visibility_off_outlined
-                    : Icons.help_outline_rounded,
-                size: 16,
-              ),
-              label: Text(
-                showHowItWorks ? 'Hide guide' : 'How Emotional Activity works',
-              ),
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (onRefresh != null)
+                  OutlinedButton.icon(
+                    key: const Key('emotional_refresh_btn'),
+                    onPressed: onRefresh,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Refresh live data'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                    ),
+                  ),
+                OutlinedButton.icon(
+                  key: const Key('emotional_how_it_works_toggle'),
+                  onPressed: onToggleGuide,
+                  icon: Icon(
+                    showHowItWorks
+                        ? Icons.visibility_off_outlined
+                        : Icons.help_outline_rounded,
+                    size: 16,
+                  ),
+                  label: Text(
+                    showHowItWorks
+                        ? 'Hide guide'
+                        : 'How Emotional Activity works',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ],
         ),
@@ -506,6 +640,12 @@ class _ReportHeader extends StatelessWidget {
                 icon: Icons.people_outline_rounded,
                 label: '${_plural(summary.uniqueParticipants, 'active user')} in scope',
               ),
+              if (summary.lastRecordAt != null)
+                _ProvenancePill(
+                  icon: Icons.schedule_outlined,
+                  label:
+                      'Latest log: ${_formatManilaTimestamp(summary.lastRecordAt!)}',
+                ),
               const _ProvenancePill(
                 icon: Icons.calendar_view_week_outlined,
                 label: 'Weekly log: Mon–Sat (Sunday excluded)',
@@ -2217,6 +2357,7 @@ class _ProportionBreakdownCard extends StatelessWidget {
     required this.buckets,
     required this.unitSingular,
     this.useNeutralBar = false,
+    this.footerNote,
   });
 
   final Key? cardKey;
@@ -2225,6 +2366,7 @@ class _ProportionBreakdownCard extends StatelessWidget {
   final List<EmotionalActivityBucket> buckets;
   final String unitSingular;
   final bool useNeutralBar;
+  final String? footerNote;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -2254,6 +2396,17 @@ class _ProportionBreakdownCard extends StatelessWidget {
           unitSingular: unitSingular,
           useNeutralBar: useNeutralBar,
         ),
+        if (footerNote != null && footerNote!.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            footerNote!,
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: AdminColors.muted,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ],
       ],
     ),
   );

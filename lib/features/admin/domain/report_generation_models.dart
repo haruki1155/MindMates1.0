@@ -415,10 +415,14 @@ class EmotionalActivityDataSummary {
     required this.isSmallSample,
     required this.smallSampleThreshold,
     required this.dataSources,
+    this.payloadVersion = 1,
+    this.lastRecordAt,
   });
 
   const EmotionalActivityDataSummary.empty()
-    : uniqueParticipants = 0,
+    : payloadVersion = 1,
+      lastRecordAt = null,
+      uniqueParticipants = 0,
       scopedUsersCount = 0,
       configuredPopulation = null,
       totalRecords = 0,
@@ -431,6 +435,8 @@ class EmotionalActivityDataSummary {
       smallSampleThreshold = 10,
       dataSources = const [];
 
+  final int payloadVersion;
+  final DateTime? lastRecordAt;
   final int uniqueParticipants;
   final int scopedUsersCount;
   final int? configuredPopulation;
@@ -444,12 +450,16 @@ class EmotionalActivityDataSummary {
   final int smallSampleThreshold;
   final List<EmotionalActivityDataSourceInfo> dataSources;
 
+  bool get isLegacyBackendPayload => payloadVersion < 2;
+
   factory EmotionalActivityDataSummary.fromJson(Map<String, dynamic> json) {
     final rawPop = json['configuredPopulation'];
     final configuredPop = rawPop is num
         ? rawPop.toInt()
         : int.tryParse(rawPop?.toString() ?? '');
     return EmotionalActivityDataSummary(
+      payloadVersion: _integer(json['payloadVersion'], 1),
+      lastRecordAt: DateTime.tryParse(json['lastRecordAt']?.toString() ?? ''),
       uniqueParticipants: _integer(json['uniqueParticipants'], 0),
       scopedUsersCount: _integer(json['scopedUsersCount'], 0),
       configuredPopulation: configuredPop,
@@ -469,6 +479,152 @@ class EmotionalActivityDataSummary {
       ).map(EmotionalActivityDataSourceInfo.fromJson).toList(growable: false),
     );
   }
+}
+
+const List<String> kCampusContextTags = <String>[
+  'Midterm Exams',
+  'Final Exams',
+  'Enrollment / Start of Term',
+  'Clinical / OJT Duty',
+  'Thesis / Capstone Deadlines',
+  'School Event / Foundation',
+  'Weather / Class Suspension',
+  'Holiday Break',
+];
+
+class CampusEmotionalSnapshot {
+  const CampusEmotionalSnapshot({
+    required this.snapshotId,
+    required this.schoolYear,
+    required this.scopeKey,
+    required this.scopeLabel,
+    required this.weekKey,
+    required this.weekLabel,
+    required this.totalRecords,
+    required this.uniqueParticipants,
+    required this.averageMoodLevel,
+    required this.negativeShare,
+    required this.dominantMoodLabel,
+    required this.elevatedStudentCount,
+    required this.watchStudentCount,
+    required this.singleDayNegativeCount,
+    required this.peakStrainDay,
+    required this.contextTags,
+    required this.contextNote,
+    required this.updatedAt,
+    required this.updatedByRole,
+  });
+
+  final String snapshotId;
+  final String schoolYear;
+  final String scopeKey;
+  final String scopeLabel;
+  final String weekKey;
+  final String weekLabel;
+  final int totalRecords;
+  final int uniqueParticipants;
+  final double? averageMoodLevel;
+  final double? negativeShare;
+  final String? dominantMoodLabel;
+  final int elevatedStudentCount;
+  final int watchStudentCount;
+  final int singleDayNegativeCount;
+  final String? peakStrainDay;
+  final List<String> contextTags;
+  final String contextNote;
+  final DateTime? updatedAt;
+  final String updatedByRole;
+
+  factory CampusEmotionalSnapshot.fromJson(Map<String, dynamic> json) =>
+      CampusEmotionalSnapshot(
+        snapshotId: json['snapshotId']?.toString() ?? '',
+        schoolYear: json['schoolYear']?.toString() ?? '',
+        scopeKey: json['scopeKey']?.toString() ?? '',
+        scopeLabel: json['scopeLabel']?.toString() ?? 'Selected scope',
+        weekKey: json['weekKey']?.toString() ?? '',
+        weekLabel: json['weekLabel']?.toString() ?? '',
+        totalRecords: _integer(json['totalRecords'], 0),
+        uniqueParticipants: _integer(json['uniqueParticipants'], 0),
+        averageMoodLevel: _nullableNumber(json['averageMoodLevel']),
+        negativeShare: _nullableNumber(json['negativeShare']),
+        dominantMoodLabel: json['dominantMoodLabel']?.toString(),
+        elevatedStudentCount: _integer(json['elevatedStudentCount'], 0),
+        watchStudentCount: _integer(json['watchStudentCount'], 0),
+        singleDayNegativeCount: _integer(json['singleDayNegativeCount'], 0),
+        peakStrainDay: json['peakStrainDay']?.toString(),
+        contextTags: (json['contextTags'] as List<dynamic>? ?? [])
+            .map((item) => item?.toString().trim() ?? '')
+            .where((item) => item.isNotEmpty)
+            .toList(growable: false),
+        contextNote: json['contextNote']?.toString() ?? '',
+        updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
+        updatedByRole: json['updatedByRole']?.toString() ?? 'system',
+      );
+}
+
+class EmotionalActivityAiBrief {
+  const EmotionalActivityAiBrief({
+    required this.headline,
+    required this.executiveSummary,
+    required this.keyPatterns,
+    required this.memoryComparison,
+    required this.recommendedActions,
+    required this.confidenceNote,
+    required this.disclaimer,
+    required this.provider,
+    required this.model,
+    required this.generatedAt,
+    required this.cached,
+    required this.scopeKey,
+    required this.scopeLabel,
+    required this.memorySnapshotsUsed,
+    required this.memorySnapshots,
+  });
+
+  final String headline;
+  final String executiveSummary;
+  final List<String> keyPatterns;
+  final String memoryComparison;
+  final List<String> recommendedActions;
+  final String confidenceNote;
+  final String disclaimer;
+  final String provider;
+  final String model;
+  final DateTime? generatedAt;
+  final bool cached;
+  final String scopeKey;
+  final String scopeLabel;
+  final int memorySnapshotsUsed;
+  final List<CampusEmotionalSnapshot> memorySnapshots;
+
+  bool get isGemini => provider == 'gemini';
+
+  factory EmotionalActivityAiBrief.fromJson(Map<String, dynamic> json) =>
+      EmotionalActivityAiBrief(
+        headline: json['headline']?.toString() ?? '',
+        executiveSummary: json['executiveSummary']?.toString() ?? '',
+        keyPatterns: (json['keyPatterns'] as List<dynamic>? ?? [])
+            .map((item) => item?.toString().trim() ?? '')
+            .where((item) => item.isNotEmpty)
+            .toList(growable: false),
+        memoryComparison: json['memoryComparison']?.toString() ?? '',
+        recommendedActions: (json['recommendedActions'] as List<dynamic>? ?? [])
+            .map((item) => item?.toString().trim() ?? '')
+            .where((item) => item.isNotEmpty)
+            .toList(growable: false),
+        confidenceNote: json['confidenceNote']?.toString() ?? '',
+        disclaimer: json['disclaimer']?.toString() ?? '',
+        provider: json['provider']?.toString() ?? 'fallback',
+        model: json['model']?.toString() ?? '',
+        generatedAt: DateTime.tryParse(json['generatedAt']?.toString() ?? ''),
+        cached: json['cached'] == true,
+        scopeKey: json['scopeKey']?.toString() ?? '',
+        scopeLabel: json['scopeLabel']?.toString() ?? '',
+        memorySnapshotsUsed: _integer(json['memorySnapshotsUsed'], 0),
+        memorySnapshots: _list(
+          json['memorySnapshots'],
+        ).map(CampusEmotionalSnapshot.fromJson).toList(growable: false),
+      );
 }
 
 class EmotionalActivityDayCell {
