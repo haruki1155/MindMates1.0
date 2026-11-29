@@ -21,6 +21,27 @@ const List<(String key, String label)> _allCanonicalMoods = <(String, String)>[
   ('angry', 'Angry'),
 ];
 
+/// Censors a student's name for privacy on Emotional Activity logs by keeping
+/// only the first character of each word followed by `***`.
+///
+/// Mirrors server-side `censorStudentName` and is idempotent so already-masked
+/// names remain unchanged.
+String censorEmotionalStudentName(String raw) {
+  final trimmed = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (trimmed.isEmpty || trimmed.toLowerCase() == 'student') return 'Student';
+  final withoutEmailDomain = trimmed.contains('@')
+      ? trimmed.split('@').first.trim()
+      : trimmed;
+  if (withoutEmailDomain.isEmpty ||
+      !RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(withoutEmailDomain)) {
+    return 'Student';
+  }
+  return withoutEmailDomain.replaceAllMapped(
+    RegExp(r"([\p{L}\p{N}])[\p{L}\p{N}'*.]*", unicode: true),
+    (match) => '${match.group(1)}***',
+  );
+}
+
 String _formatManilaTimestamp(DateTime instant) {
   final manila = instant.toUtc().add(const Duration(hours: 8));
   const months = <String>[
@@ -771,7 +792,7 @@ class _HowEmotionalActivityWorksCard extends StatelessWidget {
                   tone: AdminSemanticTone.green,
                   title: '3. Privacy & Ethical Use (RA 10173 / RA 11036)',
                   body:
-                      '• Private journal notes and photos are never fetched or shown.\n'
+                      '• Student names are censored for privacy, and private journal notes and photos are never fetched or shown.\n'
                       '• ${isCounselor ? 'Your Counselor view is strictly limited to verified students in your assigned colleges.' : 'Super-Admin oversight is read-only across colleges.'}\n'
                       '• Exported PDFs contain aggregate counts only (no student names). Use alerts for caring outreach, not clinical diagnosis.',
                 ),
@@ -1202,7 +1223,8 @@ class _WeeklyStudentNegativeMoodPanel extends StatelessWidget {
         return false;
       }
       if (normalizedQuery.isEmpty) return true;
-      return student.displayName.toLowerCase().contains(normalizedQuery) ||
+      final censoredName = censorEmotionalStudentName(student.displayName);
+      return censoredName.toLowerCase().contains(normalizedQuery) ||
           (student.studentNumber?.toLowerCase().contains(normalizedQuery) ??
               false) ||
           student.college.toLowerCase().contains(normalizedQuery) ||
@@ -1378,7 +1400,7 @@ class _WeeklyStudentNegativeMoodPanel extends StatelessWidget {
                     controller: searchController,
                     onChanged: onSearchChanged,
                     decoration: InputDecoration(
-                      hintText: 'Search name, student no., college...',
+                      hintText: 'Search student no., college, program...',
                       prefixIcon: const Icon(Icons.search, size: 18),
                       suffixIcon: searchQuery.isNotEmpty
                           ? IconButton(
@@ -1527,7 +1549,7 @@ class _WeeklyStudentNegativeMoodPanel extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'Early-warning support indicator only — not a clinical diagnosis. Private journal notes and photos are never displayed.'
+                  'Student names are censored for privacy. Early-warning support indicator only — not a clinical diagnosis. Private journal notes and photos are never displayed.'
                   '${sundayExcludedCount > 0 ? ' ${_plural(sundayExcludedCount, 'Sunday mood check-in')} excluded from Monday–Saturday weekly logs.' : ''}',
                   style: const TextStyle(
                     fontSize: 11.5,
@@ -1714,6 +1736,7 @@ class _StudentWeeklyLogCard extends StatelessWidget {
         ? 'Watch · ${student.negativeDaysCount} days'
         : 'Logged · 1 day';
 
+    final censoredName = censorEmotionalStudentName(student.displayName);
     final identifierLine = formatStudentIdentifier(
       studentNumber: student.studentNumber,
       fallback: '',
@@ -1784,7 +1807,7 @@ class _StudentWeeklyLogCard extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          student.displayName,
+                          censoredName,
                           style: const TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w800,
@@ -1876,7 +1899,7 @@ class _StudentWeeklyLogCard extends StatelessWidget {
                       StudentCaseHistoryButton(
                         repository: repository,
                         studentId: student.userId,
-                        studentName: student.displayName,
+                        studentName: censoredName,
                       ),
                     ],
                   ],

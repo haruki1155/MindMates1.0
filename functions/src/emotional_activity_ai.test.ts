@@ -95,21 +95,24 @@ function sampleReport() {
 
 test("buildAnonymizedAnalyticsDigest and Gemini prompt contain zero student PII (RA 10173)", () => {
   const report = sampleReport();
-  // Confirm the underlying report DOES identify Maria Clara in the portal log...
+  // Confirm the underlying portal log censors Maria Clara's name...
   assert.equal(report.emotionalActivity.weeklyStudentLogs.length, 1);
   assert.equal(
     report.emotionalActivity.weeklyStudentLogs[0].students[0].displayName,
-    "Maria Clara Confidential",
+    "M*** C*** C***",
   );
+  assert.ok(!JSON.stringify(report.emotionalActivity).includes("Maria Clara"));
 
-  // ...but the AI digest and prompt MUST NEVER contain any PII or journal notes!
+  // ...and the AI digest and prompt MUST NEVER contain any names (even censored) or journal notes!
   const digest = buildAnonymizedAnalyticsDigest(report);
   const prompt = buildAnalyticsPrompt(digest, []);
   const combined = `${JSON.stringify(digest)}\n${prompt}`;
 
   for (const forbidden of [
     "Maria Clara",
+    "M*** C*** C***",
     "Juan Dela Cruz",
+    "J*** D*** C*** P***",
     "20268888",
     "20267777",
     "stu-secret-uid-1",

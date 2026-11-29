@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   buildEmotionalActivityReport,
+  censorStudentName,
   MIN_EMOTIONAL_COHORT_SIZE,
 } from "./emotional_activity_report";
 
@@ -221,11 +222,16 @@ test("builds Monday-Saturday weekly negative mood log, strictly excludes Sunday,
   assert.deepEqual(
     weekGroup.students.map((s) => [s.displayName, s.elevationTier, s.negativeDaysCount]),
     [
-      ["Ana Reyes", "elevated", 3],
-      ["Ben Cruz", "watch", 2],
-      ["Eva Tan", "logged", 1],
+      ["A*** R***", "elevated", 3],
+      ["B*** C***", "watch", 2],
+      ["E*** T***", "logged", 1],
     ],
   );
+  // Raw full student names must never leak in the Emotional Activity payload.
+  const serializedReport = JSON.stringify(report);
+  for (const rawName of ["Ana Reyes", "Ben Cruz", "Eva Tan"]) {
+    assert.ok(!serializedReport.includes(rawName), `Uncensored name leaked: ${rawName}`);
+  }
 
   // Ana details: Mon pill prioritizes Stressed over Okay; dailyStrip has exactly 6 days Mon-Sat; assessment attached.
   const ana = weekGroup.students[0];
@@ -679,7 +685,23 @@ test("accurately ingests legacy moods with missing userId, duck-typed timestamps
       ["stressed", 1],
     ],
   );
-  // Only Mon-Sat negative entry (Wed Nov 25) enters weeklyStudentLogs.
+  // Only Mon-Sat negative entry (Wed Nov 25) enters weeklyStudentLogs with censored name.
   assert.equal(report.weeklyStudentLogs.length, 1);
-  assert.equal(report.weeklyStudentLogs[0].students[0].displayName, "Legacy Student One");
+  assert.equal(report.weeklyStudentLogs[0].students[0].displayName, "L*** S*** O***");
+  assert.ok(!JSON.stringify(report).includes("Legacy Student One"));
+});
+
+test("censorStudentName masks each name word idempotently without leaking length or emails", () => {
+  assert.equal(censorStudentName("Maria Clara"), "M*** C***");
+  assert.equal(censorStudentName("Juan M. Dela Cruz"), "J*** M*** D*** C***");
+  assert.equal(censorStudentName("Anne-Marie O'Brien"), "A***-M*** O***");
+  assert.equal(censorStudentName("José Ñ. Rizal"), "J*** Ñ*** R***");
+  assert.equal(censorStudentName("Santos, Ana Marie"), "S***, A*** M***");
+  // Idempotent on already-censored names
+  assert.equal(censorStudentName("M*** C***"), "M*** C***");
+  // Generic fallback & blank strings
+  assert.equal(censorStudentName("Student"), "Student");
+  assert.equal(censorStudentName("   "), "Student");
+  // Email domain stripped
+  assert.equal(censorStudentName("maria.clara@example.edu"), "m***");
 });

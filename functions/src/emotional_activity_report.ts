@@ -377,6 +377,26 @@ function extractStudentNumberFromSyntheticEmail(email: string): string {
   return atIndex > 0 ? trimmed.slice(0, atIndex).trim() : "";
 }
 
+/**
+ * Censors a student's name for privacy on Emotional Activity logs by keeping
+ * only the first character of each word followed by a fixed mask (`***`) so
+ * neither the full name nor word lengths are disclosed.
+ */
+export function censorStudentName(raw: string): string {
+  const trimmed = raw.trim().replace(/\s+/g, " ");
+  if (!trimmed || trimmed.toLowerCase() === "student") return "Student";
+  const withoutEmailDomain = trimmed.includes("@")
+    ? trimmed.split("@")[0].trim()
+    : trimmed;
+  if (!withoutEmailDomain || !/[\p{L}\p{N}]/u.test(withoutEmailDomain)) {
+    return "Student";
+  }
+  return withoutEmailDomain.replace(
+    /([\p{L}\p{N}])[\p{L}\p{N}'*.]*/gu,
+    "$1***",
+  );
+}
+
 function resolveUserDisplayName(user: RecordData): string {
   const candidates = [
     text(user.fullName),
@@ -386,7 +406,7 @@ function resolveUserDisplayName(user: RecordData): string {
   ];
   for (const candidate of candidates) {
     if (candidate && !isSyntheticStudentEmail(candidate)) {
-      return candidate;
+      return censorStudentName(candidate);
     }
   }
   return "Student";
@@ -1218,7 +1238,8 @@ function finalizeWeeklyStudentLogs(
         b.negativeDaysCount - a.negativeDaysCount ||
         b.negativeCheckInCount - a.negativeCheckInCount ||
         a.averageMoodLevel - b.averageMoodLevel ||
-        a.displayName.localeCompare(b.displayName),
+        a.displayName.localeCompare(b.displayName) ||
+        a.userId.localeCompare(b.userId),
     );
 
     const elevatedCount = students.filter((s) => s.elevationTier === "elevated").length;
