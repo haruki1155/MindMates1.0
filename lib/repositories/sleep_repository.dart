@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../database/firestore_collections.dart';
+import '../features/sleep/models/sleep_goals.dart';
 import '../features/sleep/models/sleep_models.dart';
 import '../features/sleep/services/sleep_local_store.dart';
 import '../services/firebase/firestore_service.dart';
@@ -10,10 +11,12 @@ class SleepLoadResult {
     required this.entries,
     required this.consent,
     required this.pendingSync,
+    this.goals = SleepGoals.none,
   });
   final List<SleepEntry> entries;
   final SleepConsent? consent;
   final bool pendingSync;
+  final SleepGoals goals;
 }
 
 class SleepRepository {
@@ -30,8 +33,12 @@ class SleepRepository {
     final consent = await _local.readConsent(userId);
     var entries = await _local.readEntries(userId);
     var pending = (await _local.readPending(userId)).isNotEmpty;
+    var goals = await _local.readGoals(userId);
     if (consent?.isCurrent == true && consent!.cloudEnabled) {
       try {
+        // A new device restores goals from the account before rewriting it.
+        goals ??= await _readCloudGoals(userId);
+        if (goals != null) await _local.writeGoals(userId, goals);
         await _writeCloudPreference(userId);
         entries = await _mergeCloud(userId, entries);
         pending = false;
@@ -43,7 +50,29 @@ class SleepRepository {
       entries: entries,
       consent: consent,
       pendingSync: pending,
+      goals: goals ?? SleepGoals.none,
     );
+  }
+
+  /// Goals live on the device; with cloud consent they also follow the account.
+  Future<void> saveGoals(
+    String userId,
+    SleepGoals goals, {
+    required bool cloudEnabled,
+  }) async {
+    await _local.writeGoals(userId, goals);
+    if (cloudEnabled) await _writeCloudPreference(userId);
+  }
+
+  Future<SleepGoals?> _readCloudGoals(String userId) async {
+    final doc = await _firestore.getDocument(
+      FirestoreCollections.sleepPreferences,
+      userId,
+    );
+    final goals = doc?['goals'];
+    return goals is Map
+        ? SleepGoals.fromJson(Map<String, dynamic>.from(goals))
+        : null;
   }
 
   Future<void> setConsent(String userId, SleepConsentChoice choice) async {
@@ -253,7 +282,8 @@ class SleepRepository {
     );
   }
 
-  Future<void> _writeCloudPreference(String userId) {
+  Future<void> _writeCloudPreference(String userId) async {
+    final goals = await _local.readGoals(userId);
     return _firestore
         .setDocument(FirestoreCollections.sleepPreferences, userId, {
           'userId': userId,
@@ -261,6 +291,7 @@ class SleepRepository {
           'cloudConsent': true,
           'grantedAt': FieldValue.serverTimestamp(),
           'updatedAt': FieldValue.serverTimestamp(),
+          if (goals != null && !goals.isEmpty) 'goals': goals.toJson(),
         });
   }
 

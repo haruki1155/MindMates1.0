@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../models/sleep_goals.dart';
 import '../models/sleep_models.dart';
 
 class SleepLocalStore {
@@ -15,6 +16,7 @@ class SleepLocalStore {
       'sleep_entry_v1_${userId}_$wakeDateKey';
   String _consentKey(String userId) => 'sleep_consent_v1_$userId';
   String _pendingKey(String userId) => 'sleep_pending_v1_$userId';
+  String _goalsKey(String userId) => 'sleep_goals_v1_$userId';
 
   Future<List<SleepEntry>> readEntries(String userId) async {
     final keys = await _readStringList(_indexKey(userId));
@@ -76,6 +78,21 @@ class SleepLocalStore {
 
   Future<void> writeConsent(String userId, SleepConsent consent) => _storage
       .write(key: _consentKey(userId), value: jsonEncode(consent.toJson()));
+
+  Future<SleepGoals?> readGoals(String userId) async {
+    try {
+      final raw = await _storage.read(key: _goalsKey(userId));
+      if (raw == null) return null;
+      return SleepGoals.fromJson(
+        Map<String, dynamic>.from(jsonDecode(raw) as Map),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeGoals(String userId, SleepGoals goals) =>
+      _storage.write(key: _goalsKey(userId), value: jsonEncode(goals.toJson()));
 
   Future<Set<String>> readPending(String userId) async =>
       (await _readStringList(_pendingKey(userId))).toSet();

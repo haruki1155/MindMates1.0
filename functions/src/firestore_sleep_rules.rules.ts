@@ -130,3 +130,31 @@ test("owner alone controls a valid consent document", async () => {
   );
   assert.equal((await getDoc(preference)).data()?.cloudConsent, true);
 });
+
+test("a quick log may leave daytime sleepiness blank, but not out of range", async () => {
+  const db = environment.authenticatedContext("owner").firestore();
+  const ref = doc(db, "sleep_entries/sleep_owner_20260714");
+  await assertSucceeds(setDoc(ref, {...validEntry(), daytimeSleepiness: null}));
+  await assertFails(setDoc(ref, {...validEntry(), daytimeSleepiness: 0}));
+  await assertFails(setDoc(ref, {...validEntry(), daytimeSleepiness: "3"}));
+});
+
+test("sleep goals sync only in a valid shape", async () => {
+  const db = environment.authenticatedContext("owner").firestore();
+  const preference = doc(db, "sleep_preferences/owner");
+  const consent = {
+    userId: "owner",
+    consentVersion: "sleep-v1",
+    cloudConsent: true,
+    grantedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  await assertSucceeds(setDoc(preference, {
+    ...consent,
+    goals: {targetSleepMinutes: 450, targetBedtimeMinute: 1410, targetWakeMinute: null},
+  }));
+  await assertFails(setDoc(preference, {...consent, goals: {targetSleepMinutes: 60}}));
+  await assertFails(setDoc(preference, {...consent, goals: {targetWakeMinute: 1440}}));
+  await assertFails(setDoc(preference, {...consent, goals: {notes: "private"}}));
+  await assertFails(setDoc(preference, {...consent, goals: "eight hours"}));
+});

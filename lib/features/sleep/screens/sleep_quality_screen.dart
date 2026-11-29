@@ -5,6 +5,11 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/sleep_provider.dart';
 import '../../../routes/route_names.dart';
 import '../models/sleep_models.dart';
+import '../widgets/sleep_calendar_view.dart';
+import '../widgets/sleep_goals_view.dart';
+import '../widgets/sleep_quick_log_card.dart';
+import '../widgets/sleep_trends_view.dart';
+import '../widgets/sleep_widgets.dart';
 
 class SleepQualityScreen extends StatefulWidget {
   const SleepQualityScreen({super.key});
@@ -17,7 +22,6 @@ class _SleepQualityScreenState extends State<SleepQualityScreen> {
   String? _userId;
   bool _requested = false;
   bool _consentScheduled = false;
-  int _windowDays = 7;
 
   @override
   void didChangeDependencies() {
@@ -80,120 +84,131 @@ class _SleepQualityScreenState extends State<SleepQualityScreen> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (provider.needsConsent) _scheduleConsent();
-    final summary = provider.summary(_windowDays);
-    final observations = _windowDays == 14
-        ? provider.observations()
-        : const <SleepContributorObservation>[];
+    final recent = provider.entries.take(7).toList();
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF7F3E8),
-      appBar: AppBar(
-        title: const Text('Sleep Quality'),
-        backgroundColor: const Color(0xFFFFC414),
-        foregroundColor: Colors.black,
-        actions: [
-          PopupMenuButton<String>(
-            tooltip: 'Sleep diary settings',
-            onSelected: _handleMenu,
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: provider.cloudEnabled ? 'revoke' : 'cloud',
-                child: Text(
-                  provider.cloudEnabled
-                      ? 'Keep on device only'
-                      : 'Enable cloud sync',
-                ),
-              ),
-              if (provider.syncState == SleepSyncState.pending ||
-                  provider.syncState == SleepSyncState.error)
-                const PopupMenuItem(
-                  value: 'retry',
-                  child: Text('Retry cloud sync'),
-                ),
-              if (provider.entries.isNotEmpty)
-                const PopupMenuItem(
-                  value: 'delete_all',
-                  child: Text('Delete all entries'),
-                ),
+    return DefaultTabController(
+      length: 4,
+      child: Scaffold(
+        backgroundColor: SleepPalette.background,
+        appBar: AppBar(
+          title: const Text('Sleep Quality'),
+          backgroundColor: SleepPalette.sun,
+          foregroundColor: Colors.black,
+          bottom: const TabBar(
+            // Scrolls instead of clipping labels on small phones / large text.
+            isScrollable: true,
+            tabAlignment: TabAlignment.center,
+            labelColor: Colors.black,
+            indicatorColor: Colors.black,
+            tabs: [
+              Tab(text: 'Today'),
+              Tab(text: 'Trends'),
+              Tab(text: 'Goals'),
+              Tab(text: 'Calendar'),
             ],
           ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: provider.needsConsent || provider.isSaving
-            ? null
-            : () => _openForm(),
-        backgroundColor: const Color(0xFFFFC414),
-        foregroundColor: Colors.black,
-        icon: const Icon(Icons.bedtime_outlined),
-        label: const Text("Log last night's sleep"),
-      ),
-      body: RefreshIndicator(
-        onRefresh: () => provider.load(_userId!, force: true),
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 104),
+          actions: [
+            PopupMenuButton<String>(
+              tooltip: 'Sleep diary settings',
+              onSelected: _handleMenu,
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: provider.cloudEnabled ? 'revoke' : 'cloud',
+                  child: Text(
+                    provider.cloudEnabled
+                        ? 'Keep on device only'
+                        : 'Enable cloud sync',
+                  ),
+                ),
+                if (provider.syncState == SleepSyncState.pending ||
+                    provider.syncState == SleepSyncState.error)
+                  const PopupMenuItem(
+                    value: 'retry',
+                    child: Text('Retry cloud sync'),
+                  ),
+                if (provider.entries.isNotEmpty)
+                  const PopupMenuItem(
+                    value: 'delete_all',
+                    child: Text('Delete all entries'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        body: TabBarView(
           children: [
-            _PrivacyBanner(
-              provider: provider,
-              onRetry: () => provider.retrySync(_userId!),
-            ),
-            if (provider.errorMessage != null) ...[
-              const SizedBox(height: 10),
-              _MessageCard(message: provider.errorMessage!, error: true),
-            ],
-            const SizedBox(height: 16),
-            const _WellnessNotice(),
-            const SizedBox(height: 18),
-            SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 7, label: Text('7 days')),
-                ButtonSegment(value: 14, label: Text('14 days')),
-              ],
-              selected: {_windowDays},
-              onSelectionChanged: (value) =>
-                  setState(() => _windowDays = value.first),
-            ),
-            const SizedBox(height: 14),
-            _SummaryGrid(summary: summary),
-            if (summary.entryCount < 3) ...[
-              const SizedBox(height: 10),
-              const _MessageCard(
-                message:
-                    'Not enough data yet for schedule regularity or contributor patterns. Add at least three entries.',
+            RefreshIndicator(
+              onRefresh: () => provider.load(_userId!, force: true),
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+                children: [
+                  _PrivacyBanner(
+                    provider: provider,
+                    onRetry: () => provider.retrySync(_userId!),
+                  ),
+                  if (provider.errorMessage != null) ...[
+                    const SizedBox(height: 10),
+                    SleepMessageCard(
+                      message: provider.errorMessage!,
+                      error: true,
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  if (!provider.needsConsent)
+                    SleepQuickLogCard(
+                      // Rebuild with fresh usual times after each save.
+                      key: ValueKey(provider.entries.length),
+                      userId: _userId!,
+                      entries: provider.entries,
+                      saving: provider.isSaving,
+                      onSave: provider.save,
+                      onDetails: (entry) => _openForm(entry),
+                    ),
+                  const SizedBox(height: 22),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Recent nights', style: SleepText.section),
+                      ),
+                      Text('${provider.entries.length} total'),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (recent.isEmpty)
+                    const SleepMessageCard(
+                      message:
+                          'Log last night above to begin seeing your own wellness patterns.',
+                    )
+                  else
+                    for (final entry in recent)
+                      _EntryCard(
+                        entry: entry,
+                        onEdit: () => _openForm(entry),
+                        onDelete: () => _deleteEntry(entry),
+                      ),
+                  const SizedBox(height: 22),
+                  const _SafetyCard(),
+                ],
               ),
-            ],
-            if (observations.isNotEmpty) ...[
-              const SizedBox(height: 22),
-              const Text('Possible patterns', style: _SleepText.section),
-              const SizedBox(height: 8),
-              for (final observation in observations)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _MessageCard(message: observation.message),
-                ),
-            ],
-            const SizedBox(height: 22),
-            Row(
-              children: [
-                const Expanded(
-                  child: Text('Recent entries', style: _SleepText.section),
-                ),
-                Text('${provider.entries.length} total'),
-              ],
             ),
-            const SizedBox(height: 10),
-            if (provider.entries.isEmpty)
-              _EmptyDiary(onLog: _openForm)
-            else
-              for (final entry in provider.entries)
-                _EntryCard(
-                  entry: entry,
-                  onEdit: () => _openForm(entry),
-                  onDelete: () => _deleteEntry(entry),
-                ),
-            const SizedBox(height: 22),
-            const _SafetyCard(),
+            SleepTrendsView(
+              entries: provider.entries,
+              goals: provider.goals,
+              summaryFor: (days) => provider.summary(days),
+              progressFor: (days) => provider.goalProgress(days: days),
+              observations: provider.observations(),
+            ),
+            SleepGoalsView(
+              goals: provider.goals,
+              progress: provider.goalProgress(),
+              onChanged: (goals) => provider.saveGoals(_userId!, goals),
+            ),
+            SleepCalendarView(
+              entries: provider.entries,
+              onOpenEntry: (entry) => _openForm(entry),
+              onLogDate: (date) => _openForm(null, date),
+            ),
           ],
         ),
       ),
@@ -241,10 +256,14 @@ class _SleepQualityScreenState extends State<SleepQualityScreen> {
       ) ??
       false;
 
-  Future<void> _openForm([SleepEntry? entry]) async {
+  Future<void> _openForm([SleepEntry? entry, DateTime? wakeDate]) async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => SleepEntryFormScreen(userId: _userId!, entry: entry),
+        builder: (_) => SleepEntryFormScreen(
+          userId: _userId!,
+          entry: entry,
+          initialWakeDate: wakeDate,
+        ),
       ),
     );
     if (saved == true && mounted) {
@@ -271,9 +290,17 @@ class _SleepQualityScreenState extends State<SleepQualityScreen> {
 }
 
 class SleepEntryFormScreen extends StatefulWidget {
-  const SleepEntryFormScreen({super.key, required this.userId, this.entry});
+  const SleepEntryFormScreen({
+    super.key,
+    required this.userId,
+    this.entry,
+    this.initialWakeDate,
+  });
   final String userId;
   final SleepEntry? entry;
+
+  /// Wake date for a new entry started from the calendar.
+  final DateTime? initialWakeDate;
 
   @override
   State<SleepEntryFormScreen> createState() => _SleepEntryFormScreenState();
@@ -302,7 +329,7 @@ class _SleepEntryFormScreenState extends State<SleepEntryFormScreen> {
     super.initState();
     final entry = widget.entry;
     _wakeDate = entry == null
-        ? SleepCalculator.manilaDate(DateTime.now())
+        ? widget.initialWakeDate ?? SleepCalculator.manilaDate(DateTime.now())
         : SleepEntry.dateFromWakeKey(entry.wakeDateKey);
     _attempted = _time(
       entry?.attemptedSleepAt,
@@ -349,7 +376,7 @@ class _SleepEntryFormScreenState extends State<SleepEntryFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text('When did you sleep?', style: _SleepText.section),
+            const Text('When did you sleep?', style: SleepText.section),
             const SizedBox(height: 6),
             const Text('Times are anchored to your Asia/Manila wake date.'),
             const SizedBox(height: 12),
@@ -393,7 +420,7 @@ class _SleepEntryFormScreenState extends State<SleepEntryFormScreen> {
                 ),
               ),
             const SizedBox(height: 22),
-            const Text('Night awakenings', style: _SleepText.section),
+            const Text('Night awakenings', style: SleepText.section),
             const SizedBox(height: 10),
             Row(
               children: [
@@ -413,7 +440,7 @@ class _SleepEntryFormScreenState extends State<SleepEntryFormScreen> {
               ],
             ),
             const SizedBox(height: 22),
-            const Text('Naps (optional)', style: _SleepText.section),
+            const Text('Naps (optional)', style: SleepText.section),
             const SizedBox(height: 10),
             Row(
               children: [
@@ -457,7 +484,7 @@ class _SleepEntryFormScreenState extends State<SleepEntryFormScreen> {
             const SizedBox(height: 14),
             const Text(
               'What may have contributed? (optional)',
-              style: _SleepText.section,
+              style: SleepText.section,
             ),
             const SizedBox(height: 8),
             Wrap(
@@ -479,7 +506,7 @@ class _SleepEntryFormScreenState extends State<SleepEntryFormScreen> {
                   .toList(),
             ),
             const SizedBox(height: 22),
-            const Text('Safety check (optional)', style: _SleepText.section),
+            const Text('Safety check (optional)', style: SleepText.section),
             const SizedBox(height: 4),
             const Text(
               'Select only what you noticed. Do not add medication details or private crisis disclosures here.',
@@ -504,7 +531,7 @@ class _SleepEntryFormScreenState extends State<SleepEntryFormScreen> {
             ),
             if (_concerns.isNotEmpty) ...[
               const SizedBox(height: 10),
-              _MessageCard(
+              SleepMessageCard(
                 error: true,
                 message: _concerns.contains('dangerous_sleepiness')
                     ? 'Avoid driving or unsafe activities while dangerously sleepy. Consider prompt professional support.'
@@ -646,7 +673,7 @@ class _PrivacyBanner extends StatelessWidget {
     final pending =
         provider.syncState == SleepSyncState.pending ||
         provider.syncState == SleepSyncState.error;
-    return _Card(
+    return SleepCard(
       child: Row(
         children: [
           Icon(
@@ -673,115 +700,6 @@ class _PrivacyBanner extends StatelessWidget {
   }
 }
 
-class _WellnessNotice extends StatelessWidget {
-  const _WellnessNotice();
-  @override
-  Widget build(BuildContext context) => const _Card(
-    color: Color(0xFFFFF4C7),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(Icons.info_outline),
-        SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            'For general wellness only — estimates and patterns are not a diagnosis or medical score.',
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _SummaryGrid extends StatelessWidget {
-  const _SummaryGrid({required this.summary});
-  final SleepWindowSummary summary;
-  @override
-  Widget build(BuildContext context) {
-    String duration(double? minutes) =>
-        minutes == null ? '--' : '${(minutes / 60).toStringAsFixed(1)} h';
-    String rating(double? value) =>
-        value == null ? '--/5' : '${value.toStringAsFixed(1)}/5';
-    final cards = [
-      ('Entries', '${summary.entryCount}', Icons.nights_stay_outlined),
-      (
-        'Estimated sleep',
-        duration(summary.averageSleepMinutes),
-        Icons.bedtime_outlined,
-      ),
-      (
-        'Efficiency',
-        summary.averageEfficiency == null
-            ? '--'
-            : '${summary.averageEfficiency!.toStringAsFixed(0)}%',
-        Icons.speed_outlined,
-      ),
-      ('Quality', rating(summary.averageQuality), Icons.star_outline),
-      (
-        'Restfulness',
-        rating(summary.averageRestfulness),
-        Icons.wb_sunny_outlined,
-      ),
-      (
-        'Daytime sleepiness',
-        rating(summary.averageSleepiness),
-        Icons.battery_2_bar_outlined,
-      ),
-      (
-        'Schedule shift',
-        summary.averageScheduleShiftMinutes == null
-            ? 'Not enough data'
-            : '${summary.averageScheduleShiftMinutes!.round()} min',
-        Icons.schedule_outlined,
-      ),
-      (
-        'Night wakefulness',
-        summary.averageWakefulnessMinutes == null
-            ? '--'
-            : '${summary.averageWakefulnessMinutes!.round()} min',
-        Icons.visibility_outlined,
-      ),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = (constraints.maxWidth - 10) / 2;
-        return Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: cards
-              .map(
-                (item) => SizedBox(
-                  width: width,
-                  child: _Card(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(item.$3, size: 21, color: const Color(0xFF2F6B5F)),
-                        const SizedBox(height: 8),
-                        Text(
-                          item.$2,
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(
-                          item.$1,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-              .toList(),
-        );
-      },
-    );
-  }
-}
-
 class _EntryCard extends StatelessWidget {
   const _EntryCard({
     required this.entry,
@@ -796,7 +714,7 @@ class _EntryCard extends StatelessWidget {
     final measures = SleepCalculator.measures(entry);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: _Card(
+      child: SleepCard(
         child: Row(
           children: [
             Container(
@@ -850,46 +768,15 @@ class _EntryCard extends StatelessWidget {
   }
 }
 
-class _EmptyDiary extends StatelessWidget {
-  const _EmptyDiary({required this.onLog});
-  final VoidCallback onLog;
-  @override
-  Widget build(BuildContext context) => _Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 22),
-      child: Column(
-        children: [
-          const Icon(Icons.bedtime_outlined, size: 44),
-          const SizedBox(height: 10),
-          const Text(
-            'No sleep entries yet',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Log last night to begin seeing your own wellness patterns.',
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: onLog,
-            child: const Text("Log last night's sleep"),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
 class _SafetyCard extends StatelessWidget {
   const _SafetyCard();
   @override
-  Widget build(BuildContext context) => _Card(
+  Widget build(BuildContext context) => SleepCard(
     color: const Color(0xFFFFE9E5),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('When to seek support', style: _SleepText.section),
+        const Text('When to seek support', style: SleepText.section),
         const SizedBox(height: 6),
         const Text(
           'Talk with a healthcare professional about breathing pauses or gasping, loud snoring with tiredness, persistent or worsening problems, or severe daytime sleepiness. If sleepiness makes an activity unsafe, stop that activity and seek prompt help.',
@@ -986,65 +873,6 @@ class _RatingField extends StatelessWidget {
   );
 }
 
-class _Card extends StatelessWidget {
-  const _Card({required this.child, this.color = Colors.white});
-  final Widget child;
-  final Color color;
-  @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: const Color(0x225F5035)),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x10000000),
-          blurRadius: 8,
-          offset: Offset(0, 3),
-        ),
-      ],
-    ),
-    child: child,
-  );
-}
-
-class _MessageCard extends StatelessWidget {
-  const _MessageCard({required this.message, this.error = false});
-  final String message;
-  final bool error;
-  @override
-  Widget build(BuildContext context) => _Card(
-    color: error ? const Color(0xFFFFE9E5) : const Color(0xFFEAF5F1),
-    child: Text(message),
-  );
-}
-
-class _SleepText {
-  const _SleepText._();
-  static const section = TextStyle(
-    fontSize: 18,
-    fontWeight: FontWeight.w800,
-    color: Color(0xFF2E2820),
-  );
-}
-
-String _formatDate(String key) => _dateLabel(SleepEntry.dateFromWakeKey(key));
-String _dateLabel(DateTime date) {
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${months[date.month - 1]} ${date.day}, ${date.year}';
-}
+String _formatDate(String key) =>
+    sleepDateLabel(SleepEntry.dateFromWakeKey(key));
+String _dateLabel(DateTime date) => sleepDateLabel(date);

@@ -4,9 +4,14 @@ import 'package:provider/provider.dart';
 import '../../../models/appointment_model.dart';
 import '../../../providers/appointment_provider.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/sleep_provider.dart';
 import '../../../providers/user_provider.dart';
+import '../../../routes/route_names.dart';
 import '../../counseling/screens/pacc_counseling_screen.dart';
 import '../../counseling/widgets/appointment_details_sheet.dart';
+import '../../sleep/models/sleep_goals.dart';
+import '../../sleep/models/sleep_models.dart';
+import '../../sleep/widgets/sleep_widgets.dart';
 import '../widgets/home_dashboard_widgets.dart';
 
 // Feature-local presentation tokens. Booking logic and app-wide theme stay unchanged.
@@ -64,6 +69,13 @@ class _HomeAppointmentCalendarScreenState
     final provider = _readProvider<AppointmentProvider>();
     if (userId == null || provider == null || _loadedUserId == userId) return;
     _loadedUserId = userId;
+    // Sleep entries are read from this device, so they show without cloud sync.
+    final sleep = _readProvider<SleepProvider>();
+    if (sleep != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) sleep.load(userId);
+      });
+    }
     if (provider.loadedUserId == userId) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) provider.loadAppointments(userId);
@@ -91,6 +103,12 @@ class _HomeAppointmentCalendarScreenState
             )
             .toList()
           ..sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
+    final sleepByKey = <String, SleepEntry>{
+      for (final entry
+          in _watchProvider<SleepProvider>()?.entries ?? const <SleepEntry>[])
+        entry.wakeDateKey: entry,
+    };
+    final selectedSleep = sleepByKey[SleepEntry.wakeKey(_selectedDate)];
 
     return Scaffold(
       backgroundColor: _CalendarV2Palette.background,
@@ -120,6 +138,7 @@ class _HomeAppointmentCalendarScreenState
               visibleMonth: _visibleMonth,
               selectedDate: _selectedDate,
               appointments: appointments,
+              sleepByKey: sleepByKey,
               onPrevious: () => setState(() {
                 _visibleMonth = DateTime(
                   _visibleMonth.year,
@@ -161,6 +180,14 @@ class _HomeAppointmentCalendarScreenState
                 onAppointmentTap: (item) =>
                     showAppointmentDetailsSheet(context, item),
                 onBook: _openBooking,
+              ),
+            ],
+            if (selectedSleep != null) ...[
+              const SizedBox(height: 14),
+              _SleepDayCard(
+                entry: selectedSleep,
+                onOpen: () =>
+                    Navigator.pushNamed(context, RouteNames.sleepQuality),
               ),
             ],
           ],
@@ -239,11 +266,13 @@ class _MonthCalendar extends StatelessWidget {
     required this.onPrevious,
     required this.onNext,
     required this.onToday,
+    this.sleepByKey = const {},
   });
 
   final DateTime visibleMonth;
   final DateTime selectedDate;
   final List<AppointmentModel> appointments;
+  final Map<String, SleepEntry> sleepByKey;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
   final VoidCallback onToday;
@@ -353,12 +382,31 @@ class _MonthCalendar extends StatelessWidget {
                 date: date,
                 selected: isSameAppointmentDate(date, selectedDate),
                 appointments: dayAppointments,
+                sleep: sleepByKey[SleepEntry.wakeKey(date)],
               );
             },
           ),
           if (appointments.isNotEmpty) ...[
             const SizedBox(height: 12),
             _StatusLegend(appointments: appointments),
+          ],
+          if (sleepByKey.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.bedtime_rounded, size: 12, color: _CalendarV2Palette.muted),
+                SizedBox(width: 4),
+                Text(
+                  'Sleep logged',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _CalendarV2Palette.muted,
+                  ),
+                ),
+              ],
+            ),
           ],
         ],
       ),
@@ -371,10 +419,12 @@ class _CalendarDay extends StatelessWidget {
     required this.date,
     required this.selected,
     required this.appointments,
+    this.sleep,
   });
   final DateTime date;
   final bool selected;
   final List<AppointmentModel> appointments;
+  final SleepEntry? sleep;
 
   @override
   Widget build(BuildContext context) {
@@ -388,7 +438,8 @@ class _CalendarDay extends StatelessWidget {
         : appointmentStatusColor(primaryStatus);
     return Semantics(
       label: '${formatAppointmentDate(date)}${selected ? ', selected' : ''}'
-          '${appointments.isEmpty ? '' : ', ${appointments.length} appointment${appointments.length == 1 ? '' : 's'}'}',
+          '${appointments.isEmpty ? '' : ', ${appointments.length} appointment${appointments.length == 1 ? '' : 's'}'}'
+          '${sleep == null ? '' : ', sleep logged'}',
       child: Container(
         key: ValueKey(
           'appointment-calendar-day-${date.year}-${date.month}-${date.day}',
@@ -414,11 +465,20 @@ class _CalendarDay extends StatelessWidget {
               softWrap: false,
               style: const TextStyle(fontWeight: FontWeight.w800),
             ),
-            if (appointments.isNotEmpty) ...[
+            if (appointments.isNotEmpty || sleep != null) ...[
               const SizedBox(height: 3),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  if (sleep != null)
+                    Icon(
+                      Icons.bedtime_rounded,
+                      key: ValueKey(
+                        'calendar-sleep-${date.year}-${date.month}-${date.day}',
+                      ),
+                      size: 9,
+                      color: sleepQualityColor(sleep!.perceivedQuality),
+                    ),
                   for (final status in statuses)
                     Container(
                       width: 5,
@@ -442,6 +502,47 @@ class _CalendarDay extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SleepDayCard extends StatelessWidget {
+  const _SleepDayCard({required this.entry, required this.onOpen});
+
+  final SleepEntry entry;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final minutes = SleepCalculator.measures(entry).totalSleepMinutes;
+    final face = sleepQualityFaces[(entry.perceivedQuality - 1).clamp(0, 4)];
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: _CalendarV2Palette.border),
+      ),
+      child: ListTile(
+        onTap: onOpen,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        leading: Icon(
+          Icons.bedtime_rounded,
+          color: sleepQualityColor(entry.perceivedQuality),
+        ),
+        title: const Text(
+          'Sleep',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: _CalendarV2Palette.ink,
+          ),
+        ),
+        subtitle: Text(
+          '${formatSleepDuration(minutes)} · ${face.$2} · '
+          '${formatClockMinute(SleepGoalCalculator.minuteOfDay(entry.attemptedSleepAt))}'
+          ' – ${formatClockMinute(SleepGoalCalculator.minuteOfDay(entry.finalWakeAt))}',
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
       ),
     );
   }
