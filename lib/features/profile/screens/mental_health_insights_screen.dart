@@ -19,11 +19,27 @@ class MentalHealthInsightsScreen extends StatefulWidget {
       _MentalHealthInsightsScreenState();
 }
 
-class _MentalHealthInsightsScreenState
-    extends State<MentalHealthInsightsScreen> {
+class _MentalHealthInsightsScreenState extends State<MentalHealthInsightsScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _searchController = TextEditingController();
   InsightRecommendationContext? _requestedContext;
   String _searchQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      final recommendationContext = _recommendationContext();
+      _readProviderOrNull<InsightsProvider>(
+        context,
+      )?.loadInsights(recommendationContext);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -46,8 +62,24 @@ class _MentalHealthInsightsScreenState
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleRefresh() async {
+    final recommendationContext = _recommendationContext();
+    final insightsProvider = _readProviderOrNull<InsightsProvider>(context);
+    final moodProvider = _readProviderOrNull<MoodProvider>(context);
+    await Future.wait([
+      if (insightsProvider != null)
+        insightsProvider.loadInsights(
+          recommendationContext,
+          forceRefresh: true,
+        ),
+      if (MoodV2FeatureFlag.insightsRead && moodProvider != null)
+        moodProvider.loadMoodV2History(recommendationContext.userId),
+    ]);
   }
 
   @override
@@ -77,9 +109,14 @@ class _MentalHealthInsightsScreenState
           const _InsightsBackground(),
           SafeArea(
             bottom: false,
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
+            child: RefreshIndicator(
+              key: const Key('insights_refresh_indicator'),
+              onRefresh: _handleRefresh,
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                slivers: [
                 SliverToBoxAdapter(
                   child: _Header(onNotificationTap: _openNotifications),
                 ),
@@ -164,6 +201,7 @@ class _MentalHealthInsightsScreenState
                   ),
                 ),
               ],
+            ),
             ),
           ),
         ],
@@ -1612,10 +1650,10 @@ class InsightSectionDetailScreen extends StatelessWidget {
       body: ListView.separated(
         physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
-        itemCount: section.items.length,
+        itemCount: section.allItems.length,
         separatorBuilder: (context, index) => const SizedBox(height: 12),
         itemBuilder: (context, index) {
-          final item = section.items[index];
+          final item = section.allItems[index];
           return _SectionDetailCard(item: item, onTap: () => onItemTap(item));
         },
       ),
@@ -2064,7 +2102,9 @@ class InsightArticleDetailScreen extends StatelessWidget {
                   ],
                   const SizedBox(height: 6),
                   Text(
-                    'This is a short MindMate summary. Read the original guidance from the publisher for full details.',
+                    sourceUri == null && item.isInstitutionOriginal
+                        ? 'Prepared and approved by PACC / MindMate wellness staff.'
+                        : 'This is a short MindMate summary. Read the original guidance from the publisher for full details.',
                     style: TextStyle(
                       color: theme.secondaryText,
                       fontSize: 12,

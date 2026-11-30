@@ -803,6 +803,131 @@ void _featuredTests() {
       expect(card.actionButtonLabel, 'Log a mood check-in');
     });
 
+    test(
+      'accepts institution-original PACC guides without external URL',
+      () {
+        final campus = item({
+          'sourceTitle': 'PACC Wellness Team',
+          'evidenceType': 'institution_approved',
+          'rightsStatus': 'original',
+          'reviewStatus': 'approved',
+        });
+        expect(campus.isInstitutionOriginal, isTrue);
+        expect(campus.provenanceGaps, isEmpty);
+        expect(campus.hasApprovedProvenance, isTrue);
+      },
+    );
+
+    test(
+      'filters inactive and archived items in Dart and surfaces newly published guides in latest',
+      () async {
+        final repository = InsightsRepository(
+          dataSource: _FakeInsightsDataSource(
+            content: [
+              {
+                ..._content(
+                  id: 'hidden_doc',
+                  sectionId: 'latest',
+                  publishedAt: DateTime(2026, 12, 1),
+                ),
+                'isActive': false,
+              },
+              {
+                ..._content(
+                  id: 'archived_doc',
+                  sectionId: 'latest',
+                  publishedAt: DateTime(2026, 12, 1),
+                ),
+                'reviewStatus': 'archived',
+              },
+              {
+                ..._content(
+                  id: 'newly_published_recommended',
+                  sectionId: 'recommended',
+                  publishedAt: DateTime(2026, 11, 30),
+                ),
+                'sortOrder': null,
+              },
+              _content(
+                id: 'older_latest',
+                sectionId: 'latest',
+                publishedAt: DateTime(2026, 7, 1),
+              ),
+            ],
+          ),
+          useFallbackContent: false,
+        );
+
+        final data = await repository.fetchInsights(_context());
+        expect(
+          data.resources.map((item) => item.id),
+          isNot(containsAll(['hidden_doc', 'archived_doc'])),
+        );
+        expect(_section(data, 'latest').items.map((item) => item.id), [
+          'newly_published_recommended',
+          'older_latest',
+        ]);
+      },
+    );
+
+    test(
+      'The latest section stays visible when all catalog docs use recommended + updatedAt or featured',
+      () async {
+        final repository = InsightsRepository(
+          dataSource: _FakeInsightsDataSource(
+            content: [
+              {
+                ..._content(
+                  id: 'newly_approved_featured',
+                  sectionId: 'recommended',
+                  publishedAt: DateTime(2026, 11, 30, 3),
+                  provenance: _approved(),
+                ),
+                'updatedAt': DateTime(2026, 11, 30, 3),
+              },
+              {
+                ..._content(
+                  id: 'seeded_updated_only',
+                  sectionId: 'recommended',
+                ),
+                'updatedAt': DateTime(2026, 11, 28, 9),
+              },
+            ],
+            latestReport: _report(),
+          ),
+          useFallbackContent: false,
+        );
+
+        final data = await repository.fetchInsights(_context());
+        expect(data.featuredRecommendation?.item.id, 'newly_approved_featured');
+        expect(_section(data, 'latest').items.map((item) => item.id), [
+          'newly_approved_featured',
+          'seeded_updated_only',
+        ]);
+      },
+    );
+
+    test('See all retains every section item beyond carousel limit', () async {
+      final repository = InsightsRepository(
+        dataSource: _FakeInsightsDataSource(
+          content: [
+            for (var index = 0; index < 8; index++)
+              _content(
+                id: 'guide_$index',
+                sectionId: 'latest',
+                publishedAt: DateTime(2026, 11, 10 + index),
+              ),
+          ],
+        ),
+        useFallbackContent: false,
+      );
+
+      final data = await repository.fetchInsights(_context());
+      final latest = _section(data, 'latest') as InsightSection;
+      expect(latest.items, hasLength(6));
+      expect(latest.allItems, hasLength(8));
+    });
+
     test('rejects placeholder or generated content and unknown routes', () {
       expect(
         item({

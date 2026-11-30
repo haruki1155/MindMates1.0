@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../database/firestore_collections.dart';
+import '../../../repositories/insights_seed_data.dart';
 import '../../../services/firebase/firestore_service.dart';
 import '../models/insights_models.dart';
 
@@ -9,6 +10,9 @@ abstract class AdminInsightCatalogDataSource {
 
   /// Merges [data] into `insight_content/{id}`.
   Future<void> merge(String id, Map<String, dynamic> data);
+
+  /// Permanently deletes `insight_content/{id}`.
+  Future<void> delete(String id);
 }
 
 class FirestoreAdminInsightCatalogDataSource
@@ -26,6 +30,10 @@ class FirestoreAdminInsightCatalogDataSource
   @override
   Future<void> merge(String id, Map<String, dynamic> data) => _service
       .setDocument(FirestoreCollections.insightContent, id, data, merge: true);
+
+  @override
+  Future<void> delete(String id) =>
+      _service.deleteDocument(FirestoreCollections.insightContent, id);
 }
 
 class InsightCatalogValidationException implements Exception {
@@ -34,6 +42,31 @@ class InsightCatalogValidationException implements Exception {
   @override
   String toString() => message;
 }
+
+/// Built-in institutional source metadata for internal MindMate guides that do
+/// not point to an external website.
+const _builtInInstitutionalSources = <String, Map<String, dynamic>>{
+  'weekly_patterns_intro': {
+    'sourceTitle': 'MindMate Wellness Guide',
+    'evidenceType': 'institution_approved',
+    'rightsStatus': 'original',
+    'reviewStatus': 'approved',
+  },
+  'mood_check_in': {
+    'sourceTitle': 'MindMate Wellness Guide',
+    'evidenceType': 'institution_approved',
+    'rightsStatus': 'original',
+    'reviewStatus': 'approved',
+    'actionRoute': '/mood/log',
+  },
+  'student_financial_wellbeing': {
+    'sourceTitle': 'PACC Student Wellness Guide',
+    'evidenceType': 'institution_approved',
+    'rightsStatus': 'original',
+    'reviewStatus': 'approved',
+    'actionRoute': '/services',
+  },
+};
 
 /// Admin-only catalog management for `insight_content`. Firestore rules
 /// (`isPortalAdmin()`) are the authority; these checks keep data well-formed
@@ -64,7 +97,14 @@ class AdminInsightCatalogRepository {
         .toList();
     items.sort((a, b) {
       final order = a.sortOrder.compareTo(b.sortOrder);
-      return order != 0 ? order : a.title.compareTo(b.title);
+      if (order != 0) return order;
+      final aDate = a.publishedAt ?? a.updatedAt;
+      final bDate = b.publishedAt ?? b.updatedAt;
+      if (aDate != null && bDate != null) {
+        final byDate = bDate.compareTo(aDate);
+        if (byDate != 0) return byDate;
+      }
+      return a.title.compareTo(b.title);
     });
     return items;
   }
@@ -86,14 +126,25 @@ class AdminInsightCatalogRepository {
         'Choose an in-app action from the allowed list.',
       );
     }
-    if (!insightReviewStatuses.contains(draft.reviewStatus ?? 'draft')) {
+    final trimmedUrl = draft.sourceUrl?.trim() ?? '';
+    if (trimmedUrl.isNotEmpty && validInsightSourceUri(trimmedUrl) == null) {
+      throw const InsightCatalogValidationException(
+        'Use a full https:// link without credentials.',
+      );
+    }
+    final status = draft.reviewStatus ?? 'draft';
+    if (!insightReviewStatuses.contains(status)) {
       throw const InsightCatalogValidationException('Unknown review status.');
     }
-    final data = draft.toCatalogJson()..['updatedAt'] = _now();
-    if (draft.reviewStatus == 'approved') {
+    final now = _now();
+    final data = draft.toCatalogJson()..['updatedAt'] = now;
+    if (status == 'approved') {
       _requireProvenance(draft, reviewerUid);
-      data['reviewedAt'] = _now();
+      data['publishedAt'] = draft.publishedAt ?? now;
+      data['reviewedAt'] = now;
       data['reviewedBy'] = reviewerUid;
+    } else if (status == 'archived') {
+      data['isActive'] = false;
     }
     await _dataSource.merge(draft.id, data);
   }
@@ -106,13 +157,16 @@ class AdminInsightCatalogRepository {
     if (!insightReviewStatuses.contains(reviewStatus)) {
       throw const InsightCatalogValidationException('Unknown review status.');
     }
+    final now = _now();
     final data = <String, dynamic>{
       'reviewStatus': reviewStatus,
-      'updatedAt': _now(),
+      'updatedAt': now,
     };
     if (reviewStatus == 'approved') {
       _requireProvenance(item, reviewerUid);
-      data['reviewedAt'] = _now();
+      data['isActive'] = true;
+      if (item.publishedAt == null) data['publishedAt'] = now;
+      data['reviewedAt'] = now;
       data['reviewedBy'] = reviewerUid;
     }
     // Archived content leaves the mobile library; history is retained.
@@ -122,6 +176,128 @@ class AdminInsightCatalogRepository {
 
   Future<void> setActive({required String id, required bool isActive}) =>
       _dataSource.merge(id, {'isActive': isActive, 'updatedAt': _now()});
+
+  Future<void> deleteContent(String id) async {
+    if (id.trim().isEmpty) {
+      throw const InsightCatalogValidationException('Invalid insight ID.');
+    }
+    await _dataSource.delete(id);
+  }
+
+  /// Counts existing catalog documents whose missing source metadata can be
+  /// filled automatically from MindMate's vetted built-in library catalog.
+  int countSyncableBuiltInSources(List<InsightCardItem> existingItems) {
+    final lookup = _builtInSourceLookup();
+    var count = 0;
+    for (final item in existingItems) {
+      if (item.reviewStatus == 'archived') continue;
+      if (item.provenanceGaps.isEmpty) continue;
+      if (lookup.containsKey(item.id)) count++;
+    }
+    return count;
+  }
+
+  /// Merges verified source metadata from MindMate's vetted built-in library
+  /// into existing Firestore documents that currently have missing source info.
+  /// Never overwrites custom titles, subtitles, bodies, or visibility settings.
+  Future<int> syncBuiltInVerifiedSources({
+    required List<InsightCardItem> existingItems,
+    required String reviewerUid,
+  }) async {
+    final lookup = _builtInSourceLookup();
+    final now = _now();
+    var synced = 0;
+
+    for (final item in existingItems) {
+      if (item.reviewStatus == 'archived') continue;
+      if (item.provenanceGaps.isEmpty) continue;
+      final seed = lookup[item.id];
+      if (seed == null) continue;
+
+      final patch = <String, dynamic>{'updatedAt': now};
+      if ((item.sourceTitle ?? '').trim().isEmpty &&
+          seed['sourceTitle'] is String) {
+        patch['sourceTitle'] = seed['sourceTitle'];
+      }
+      if ((item.sourceUrl ?? '').trim().isEmpty &&
+          seed['sourceUrl'] is String) {
+        patch['sourceUrl'] = seed['sourceUrl'];
+      }
+      if (!insightEligibleEvidenceTypes.containsKey(item.evidenceType) &&
+          seed['evidenceType'] is String) {
+        patch['evidenceType'] = seed['evidenceType'];
+      }
+      if (!insightEligibleRightsStatuses.contains(item.rightsStatus) &&
+          seed['rightsStatus'] is String) {
+        patch['rightsStatus'] = seed['rightsStatus'];
+      }
+      if (item.validActionRoute == null && seed['actionRoute'] is String) {
+        patch['actionRoute'] = seed['actionRoute'];
+      }
+      if (item.domainIds.isEmpty && seed['domainIds'] is List) {
+        patch['domainIds'] = List<String>.from(seed['domainIds'] as List);
+      }
+      if (item.publishedAt == null) {
+        patch['publishedAt'] = now;
+      }
+
+      final currentStatus = item.reviewStatus;
+      final seedStatus = seed['reviewStatus'] as String?;
+      if (currentStatus == null || currentStatus == 'draft') {
+        if (seedStatus == 'approved' && reviewerUid.trim().isNotEmpty) {
+          patch['reviewStatus'] = 'approved';
+          patch['reviewedAt'] = now;
+          patch['reviewedBy'] = reviewerUid;
+        } else if (seedStatus == 'approved' || seedStatus == 'pending_review') {
+          patch['reviewStatus'] = 'pending_review';
+        }
+      }
+
+      await _dataSource.merge(item.id, patch);
+      synced++;
+    }
+
+    return synced;
+  }
+
+  /// Archives multiple items (hiding them from the mobile app while preserving
+  /// history). Returns the number of items archived.
+  Future<int> bulkArchive(List<InsightCardItem> items) async {
+    final now = _now();
+    var archived = 0;
+    for (final item in items) {
+      if (item.reviewStatus == 'archived') continue;
+      await _dataSource.merge(item.id, {
+        'reviewStatus': 'archived',
+        'isActive': false,
+        'updatedAt': now,
+      });
+      archived++;
+    }
+    return archived;
+  }
+
+  Map<String, Map<String, dynamic>> _builtInSourceLookup() {
+    final map = <String, Map<String, dynamic>>{};
+    for (final seed in insightSeedContent) {
+      final id = (seed['id'] ?? '').toString();
+      if (id.isEmpty) continue;
+      final merged = <String, dynamic>{
+        ...seed,
+        ...?_builtInInstitutionalSources[id],
+      };
+      final gaps = insightProvenanceGaps(
+        sourceTitle: merged['sourceTitle'] as String?,
+        sourceUrl: merged['sourceUrl'] as String?,
+        evidenceType: merged['evidenceType'] as String?,
+        rightsStatus: merged['rightsStatus'] as String?,
+      );
+      if (gaps.isEmpty) {
+        map[id] = merged;
+      }
+    }
+    return map;
+  }
 
   void _requireProvenance(InsightCardItem item, String reviewerUid) {
     if (reviewerUid.trim().isEmpty) {

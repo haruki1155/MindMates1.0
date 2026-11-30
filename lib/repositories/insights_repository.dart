@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../core/utils/firestore_mapper.dart';
 import '../database/firestore_collections.dart';
@@ -24,34 +25,23 @@ class FirestoreInsightsRepositoryDataSource
 
   final FirestoreService _firestoreService;
 
+  // Unordered on purpose: avoids composite-index failures and never drops
+  // documents missing sortOrder/priority. Active filtering & sorting run in Dart.
   @override
   Future<List<Map<String, dynamic>>> fetchCategories() {
     return _firestoreService.getDocuments(
       FirestoreCollections.insightCategories,
-      whereEquals: {'isActive': true},
-      orderBy: 'sortOrder',
-      descending: false,
     );
   }
 
   @override
   Future<List<Map<String, dynamic>>> fetchContent() {
-    return _firestoreService.getDocuments(
-      FirestoreCollections.insightContent,
-      whereEquals: {'isActive': true},
-      orderBy: 'sortOrder',
-      descending: false,
-    );
+    return _firestoreService.getDocuments(FirestoreCollections.insightContent);
   }
 
   @override
   Future<List<Map<String, dynamic>>> fetchRules() {
-    return _firestoreService.getDocuments(
-      FirestoreCollections.insightRules,
-      whereEquals: {'isActive': true},
-      orderBy: 'priority',
-      descending: false,
-    );
+    return _firestoreService.getDocuments(FirestoreCollections.insightRules);
   }
 
   @override
@@ -110,17 +100,44 @@ class InsightsRepository {
     final report = latestReport != null && latestReport.isCurrentWeekReport
         ? latestReport
         : null;
-    final cards = effectiveContent
-        .map(_InsightContent.fromJson)
-        .where((item) => item.id.isNotEmpty)
-        .where((item) => item.isEligibleFor(context.populationRole))
-        .toList(growable: false);
-    final activeRules = effectiveRules
-        .map(_InsightRule.fromJson)
-        .where((rule) => rule.id.isNotEmpty && rule.contentId.isNotEmpty)
-        .toList(growable: false);
+    final cards =
+        effectiveContent
+            .where(
+              (json) => boolFromFirestore(json['isActive'], fallback: true),
+            )
+            .where(
+              (json) =>
+                  (json['reviewStatus']?.toString().trim().toLowerCase() ??
+                      '') !=
+                  'archived',
+            )
+            .map(_InsightContent.fromJson)
+            .where((item) => item.id.isNotEmpty)
+            .where((item) => item.isEligibleFor(context.populationRole))
+            .toList()
+          ..sort(_compareContentOrder);
+    final activeRules =
+        effectiveRules
+            .where(
+              (json) => boolFromFirestore(json['isActive'], fallback: true),
+            )
+            .map(_InsightRule.fromJson)
+            .where((rule) => rule.id.isNotEmpty && rule.contentId.isNotEmpty)
+            .toList()
+          ..sort((left, right) => left.priority.compareTo(right.priority));
 
-    final categoryModels = effectiveCategories
+    final activeCategories =
+        effectiveCategories
+            .where(
+              (json) => boolFromFirestore(json['isActive'], fallback: true),
+            )
+            .toList()
+          ..sort(
+            (left, right) => intFromFirestore(
+              left['sortOrder'],
+            ).compareTo(intFromFirestore(right['sortOrder'])),
+          );
+    final categoryModels = activeCategories
         .map(InsightCategory.fromJson)
         .where((category) => category.id.isNotEmpty)
         .toList(growable: false);
@@ -217,6 +234,9 @@ class InsightsRepository {
     try {
       return await fetch();
     } on FirebaseException catch (error) {
+      debugPrint(
+        'InsightsRepository: Firestore fetch failed (${error.code}): ${error.message}',
+      );
       if (error.code == 'failed-precondition' ||
           error.code == 'permission-denied' ||
           error.code == 'unavailable' ||
@@ -233,6 +253,9 @@ class InsightsRepository {
     try {
       return await _dataSource.fetchLatestReport(userId);
     } on FirebaseException catch (error) {
+      debugPrint(
+        'InsightsRepository: report fetch failed (${error.code}): ${error.message}',
+      );
       if (error.code == 'failed-precondition' ||
           error.code == 'permission-denied' ||
           error.code == 'unavailable' ||
@@ -241,6 +264,19 @@ class InsightsRepository {
       }
       rethrow;
     }
+  }
+
+  int _compareContentOrder(_InsightContent left, _InsightContent right) {
+    final order = left.card.sortOrder.compareTo(right.card.sortOrder);
+    if (order != 0) return order;
+    final leftDate = left.publishedAt ?? left.card.updatedAt;
+    final rightDate = right.publishedAt ?? right.card.updatedAt;
+    if (leftDate != null && rightDate != null) {
+      return rightDate.compareTo(leftDate);
+    }
+    if (leftDate != null) return -1;
+    if (rightDate != null) return 1;
+    return 0;
   }
 
   List<InsightSection> _buildSections({
@@ -252,49 +288,92 @@ class InsightsRepository {
   }) {
     if (cards.isEmpty && report == null) return const [];
 
-    final recommended = report == null
+    final allRecommended = report == null
         ? const <InsightCardItem>[]
         : _recommendedCards(
             cards: cards,
             personalized: personalized,
             populationRole: populationRole,
           ).where((item) => item.id != featuredId).toList(growable: false);
-    final patternCards = [
+    final recommendedPreview = allRecommended
+        .take(_sectionLimit)
+        .toList(growable: false);
+
+    final allPatternCards = [
       if (report != null) ..._reportPatternCards(report),
       ..._sectionCards(cards, 'patterns'),
-    ].take(_sectionLimit).toList(growable: false);
-    final wellbeing = _sectionCards(
-      cards,
-      'wellbeing_101',
-    ).take(_sectionLimit).toList(growable: false);
-    final latest = [...cards]
-      ..sort((left, right) {
-        final leftDate = left.publishedAt ?? DateTime(0);
-        final rightDate = right.publishedAt ?? DateTime(0);
-        return rightDate.compareTo(leftDate);
-      });
-    final latestCards = latest
-        .where((item) => item.sectionId == 'latest')
-        .map((item) => item.card)
+    ];
+    final patternPreview = allPatternCards
         .take(_sectionLimit)
+        .toList(growable: false);
+
+    final allWellbeing = _sectionCards(cards, 'wellbeing_101');
+    final wellbeingPreview = allWellbeing
+        .take(_sectionLimit)
+        .toList(growable: false);
+
+    // "The latest" always surfaces recent guides (newest first) whenever items
+    // explicitly target 'latest', carry a published/updated timestamp, or have
+    // no other section — ensuring newly published insights always appear here
+    // even if their sectionId is 'recommended' or they are also featured.
+    const otherKnownSections = {'patterns', 'wellbeing_101', 'recommended'};
+    final latestPool =
+        cards.where((item) {
+          if (item.card.contentType == 'pattern' ||
+              item.card.contentType == 'generated_pattern' ||
+              item.card.isVideoPlaceholder) {
+            return false;
+          }
+          return item.sectionId == 'latest' ||
+              item.publishedAt != null ||
+              item.card.updatedAt != null ||
+              !otherKnownSections.contains(item.sectionId);
+        }).toList()..sort((left, right) {
+          final leftDate = left.publishedAt ?? left.card.updatedAt;
+          final rightDate = right.publishedAt ?? right.card.updatedAt;
+          if (leftDate != null && rightDate != null) {
+            final byDate = rightDate.compareTo(leftDate);
+            if (byDate != 0) return byDate;
+          } else if (leftDate != null) {
+            return -1;
+          } else if (rightDate != null) {
+            return 1;
+          }
+          final leftIsLatest = left.sectionId == 'latest';
+          final rightIsLatest = right.sectionId == 'latest';
+          if (leftIsLatest != rightIsLatest) {
+            return leftIsLatest ? -1 : 1;
+          }
+          return left.card.sortOrder.compareTo(right.card.sortOrder);
+        });
+    final allLatestCards = latestPool
+        .map((item) => item.card)
         .toList(growable: false);
 
     final sections = [
       InsightSection(
         id: 'patterns',
         title: 'Your mental health patterns',
-        items: patternCards,
+        items: patternPreview,
+        allItems: allPatternCards,
       ),
       InsightSection(
         id: 'wellbeing_101',
         title: 'Mental Wellbeing 101',
-        items: wellbeing,
+        items: wellbeingPreview,
+        allItems: allWellbeing,
       ),
-      InsightSection(id: 'latest', title: 'The latest', items: latestCards),
+      InsightSection(
+        id: 'latest',
+        title: 'The latest',
+        items: allLatestCards.take(_sectionLimit).toList(growable: false),
+        allItems: allLatestCards,
+      ),
       InsightSection(
         id: 'recommended',
         title: 'Recommended for you',
-        items: recommended.take(_sectionLimit).toList(growable: false),
+        items: recommendedPreview,
+        allItems: allRecommended,
       ),
     ];
 
@@ -362,22 +441,20 @@ class InsightsRepository {
     final matched = [for (final item in personalized) item.card];
     final seen = {for (final item in matched) item.id};
 
-    if (matched.isEmpty) {
-      final roleDefaults = cards.where(
-        (item) =>
-            item.sectionId == 'recommended' &&
-            item.isRoleSpecificFor(populationRole),
-      );
-      for (final content in roleDefaults) {
-        if (seen.add(content.id)) matched.add(content.card);
-      }
+    final roleDefaults = cards.where(
+      (item) =>
+          item.sectionId == 'recommended' &&
+          item.isRoleSpecificFor(populationRole),
+    );
+    for (final content in roleDefaults) {
+      if (seen.add(content.id)) matched.add(content.card);
+    }
 
-      final sharedDefaults = cards.where(
-        (item) => item.sectionId == 'recommended' && item.isShared,
-      );
-      for (final content in sharedDefaults) {
-        if (seen.add(content.id)) matched.add(content.card);
-      }
+    final sharedDefaults = cards.where(
+      (item) => item.sectionId == 'recommended' && item.isShared,
+    );
+    for (final content in sharedDefaults) {
+      if (seen.add(content.id)) matched.add(content.card);
     }
 
     return matched;

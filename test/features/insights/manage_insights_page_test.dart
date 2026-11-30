@@ -24,6 +24,7 @@ Map<String, dynamic> _doc(
   String? reviewStatus,
   bool withProvenance = true,
   List<String> targetRoles = const ['all'],
+  List<String> domainIds = const [],
   bool isActive = true,
   int sortOrder = 1,
 }) => {
@@ -36,6 +37,7 @@ Map<String, dynamic> _doc(
   'sortOrder': sortOrder,
   'isActive': isActive,
   'targetRoles': targetRoles,
+  if (domainIds.isNotEmpty) 'domainIds': domainIds,
   'reviewStatus': ?reviewStatus,
   if (withProvenance) ..._provenance(),
 };
@@ -61,7 +63,7 @@ void main() {
       expect(items.map((item) => item.id), ['a', 'b']);
     });
 
-    test('approving stamps reviewer and timestamps', () async {
+    test('approving stamps reviewer, publishedAt, and timestamps', () async {
       final source = _MemoryDataSource();
       await _repo(source).saveContent(
         _item(_doc('guide', reviewStatus: 'approved')),
@@ -72,11 +74,36 @@ void main() {
       expect(saved['reviewStatus'], 'approved');
       expect(saved['reviewedBy'], 'admin_1');
       expect(saved['reviewedAt'], _now);
+      expect(saved['publishedAt'], _now);
       expect(saved['updatedAt'], _now);
       expect(_item({...saved, 'id': 'guide'}).hasApprovedProvenance, isTrue);
     });
 
-    test('blocks approval without complete provenance', () async {
+    test(
+      'approves original PACC / institution guides without external URL',
+      () async {
+        final source = _MemoryDataSource();
+        final campusGuide = _item({
+          ..._doc('pacc_exam_tips', withProvenance: false),
+          'sourceTitle': 'PACC Wellness Team',
+          'evidenceType': 'institution_approved',
+          'rightsStatus': 'original',
+          'reviewStatus': 'approved',
+        });
+
+        await _repo(source).saveContent(campusGuide, reviewerUid: 'admin_1');
+
+        final saved = source.docs['pacc_exam_tips']!;
+        expect(saved['reviewStatus'], 'approved');
+        expect(saved['sourceUrl'], isNull);
+        expect(
+          _item({...saved, 'id': 'pacc_exam_tips'}).hasApprovedProvenance,
+          isTrue,
+        );
+      },
+    );
+
+    test('blocks approval without complete external provenance', () async {
       final repository = _repo(_MemoryDataSource());
       final invalid = <Map<String, dynamic>>[
         {'sourceUrl': null},
@@ -85,6 +112,12 @@ void main() {
         {'sourceTitle': ' '},
         {'rightsStatus': 'unknown'},
         {'evidenceType': 'blog'},
+        // Even institution guides must reject a malformed non-empty URL.
+        {
+          'evidenceType': 'institution_approved',
+          'rightsStatus': 'original',
+          'sourceUrl': 'http://insecure.local/guide',
+        },
       ];
       for (final override in invalid) {
         final draft = _item({
@@ -121,43 +154,108 @@ void main() {
       }
     });
 
-    test('drafts save without provenance; archive hides content', () async {
-      final source = _MemoryDataSource();
-      final repository = _repo(source);
-      await repository.saveContent(
-        _item(_doc('draft_guide', withProvenance: false)),
-        reviewerUid: '',
-      );
-      await repository.setReviewStatus(
-        item: _item(_doc('draft_guide')),
-        reviewStatus: 'archived',
-        reviewerUid: 'admin_1',
-      );
-      await repository.setActive(id: 'draft_guide', isActive: true);
+    test(
+      'drafts save without provenance; publish activates; archive hides; delete removes',
+      () async {
+        final source = _MemoryDataSource();
+        final repository = _repo(source);
+        await repository.saveContent(
+          _item(_doc('draft_guide', withProvenance: false, isActive: false)),
+          reviewerUid: '',
+        );
+        await repository.setReviewStatus(
+          item: _item(_doc('draft_guide', isActive: false)),
+          reviewStatus: 'approved',
+          reviewerUid: 'admin_1',
+        );
+        expect(source.docs['draft_guide']!['isActive'], isTrue);
+        expect(source.docs['draft_guide']!['reviewStatus'], 'approved');
 
-      expect(source.writes[1].value, {
-        'reviewStatus': 'archived',
-        'updatedAt': _now,
-        'isActive': false,
-      });
-      expect(source.writes[2].value, {'isActive': true, 'updatedAt': _now});
-    });
+        await repository.setReviewStatus(
+          item: _item(_doc('draft_guide')),
+          reviewStatus: 'archived',
+          reviewerUid: 'admin_1',
+        );
+        expect(source.docs['draft_guide']!['reviewStatus'], 'archived');
+        expect(source.docs['draft_guide']!['isActive'], isFalse);
+
+        await repository.setActive(id: 'draft_guide', isActive: true);
+        expect(source.docs['draft_guide']!['isActive'], isTrue);
+
+        await repository.deleteContent('draft_guide');
+        expect(source.docs.containsKey('draft_guide'), isFalse);
+      },
+    );
+
+    test(
+      'syncBuiltInVerifiedSources fills missing metadata without overwriting custom text',
+      () async {
+        final source = _MemoryDataSource([
+          {
+            ..._doc('understanding_stress', withProvenance: false),
+            'title': 'Custom Campus Stress Title',
+            'body': 'Custom counselor body text.',
+          },
+          _doc('mood_check_in', withProvenance: false),
+          _doc('custom_unrelated_doc', withProvenance: false),
+        ]);
+        final repository = _repo(source);
+        final existing = await repository.loadAllContent();
+        expect(repository.countSyncableBuiltInSources(existing), 2);
+
+        final synced = await repository.syncBuiltInVerifiedSources(
+          existingItems: existing,
+          reviewerUid: 'admin_1',
+        );
+        expect(synced, 2);
+
+        final stress = _item({
+          ...source.docs['understanding_stress']!,
+          'id': 'understanding_stress',
+        });
+        expect(stress.title, 'Custom Campus Stress Title');
+        expect(stress.body, 'Custom counselor body text.');
+        expect(stress.hasApprovedProvenance, isTrue);
+        expect(stress.sourceTitle, contains('WHO'));
+
+        final mood = _item({
+          ...source.docs['mood_check_in']!,
+          'id': 'mood_check_in',
+        });
+        expect(mood.isInstitutionOriginal, isTrue);
+        expect(mood.hasApprovedProvenance, isTrue);
+
+        // Unrelated custom doc is left untouched.
+        expect(source.docs['custom_unrelated_doc']!['sourceTitle'], isNull);
+      },
+    );
   });
 
   group('ManageInsightsPage', () {
-    Future<_MemoryDataSource> pumpPage(WidgetTester tester) async {
+    Future<_MemoryDataSource> pumpPage(
+      WidgetTester tester, {
+      List<Map<String, dynamic>>? docs,
+    }) async {
       await tester.binding.setSurfaceSize(const Size(1200, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final source = _MemoryDataSource([
-        _doc('approved_guide', reviewStatus: 'approved', sortOrder: 1),
-        _doc(
-          'legacy_guide',
-          withProvenance: false,
-          targetRoles: const ['teaching'],
-          sortOrder: 2,
-        ),
-        _doc('archived_guide', reviewStatus: 'archived', sortOrder: 3),
-      ]);
+      final source = _MemoryDataSource(
+        docs ??
+            [
+              _doc(
+                'approved_guide',
+                reviewStatus: 'approved',
+                domainIds: const ['academicStress'],
+                sortOrder: 1,
+              ),
+              _doc(
+                'legacy_guide',
+                withProvenance: false,
+                targetRoles: const ['teaching'],
+                sortOrder: 2,
+              ),
+              _doc('archived_guide', reviewStatus: 'archived', sortOrder: 3),
+            ],
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(body: ManageInsightsPage(repository: _repo(source))),
@@ -167,36 +265,51 @@ void main() {
       return source;
     }
 
-    testWidgets('lists items with eligibility badges and counts', (
-      tester,
-    ) async {
-      await pumpPage(tester);
+    testWidgets(
+      'lists items with plain-English status badges, domain labels, and counts',
+      (tester) async {
+        await pumpPage(tester);
 
-      expect(
-        find.text('1 Featured-eligible • 2 Need provenance/review'),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('insight_row_approved_guide')),
-          matching: find.text('Featured-eligible'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('insight_row_legacy_guide')),
-          matching: find.text('Library only'),
-        ),
-        findsOneWidget,
-      );
-      final approve = tester.widget<FilledButton>(
-        find.byKey(const Key('approve_legacy_guide')),
-      );
-      expect(approve.onPressed, isNull);
-    });
+        expect(
+          find.text('1 Published • 0 Pending • 1 Need source info'),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('insight_row_approved_guide')),
+            matching: find.text('Featured ready'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('insight_row_approved_guide')),
+            matching: find.text('Academic stress'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('insight_row_legacy_guide')),
+            matching: find.text('Library'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('insight_row_legacy_guide')),
+            matching: find.text('Source info needed'),
+          ),
+          findsOneWidget,
+        );
+        final approve = tester.widget<FilledButton>(
+          find.byKey(const Key('approve_legacy_guide')),
+        );
+        expect(approve.onPressed, isNull);
+      },
+    );
 
-    testWidgets('status, role, and search filters narrow the list', (
+    testWidgets('status, needs-source, role, and search filters narrow list', (
       tester,
     ) async {
       await pumpPage(tester);
@@ -205,6 +318,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('insight_row_approved_guide')), findsOne);
       expect(find.byKey(const Key('insight_row_legacy_guide')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('status_filter_needs_source')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('insight_row_legacy_guide')), findsOne);
+      expect(find.byKey(const Key('insight_row_approved_guide')), findsNothing);
 
       await tester.tap(find.byKey(const Key('status_filter_all')));
       await tester.pumpAndSettle();
@@ -221,140 +339,130 @@ void main() {
       expect(find.byKey(const Key('insight_row_archived_guide')), findsOne);
     });
 
-    testWidgets('applies page-scoped visual enhancement without altering AdminTheme', (
-      tester,
-    ) async {
-      await pumpPage(tester);
+    testWidgets(
+      'sync built-in sources banner fixes legacy seeded insights in one click',
+      (tester) async {
+        final source = await pumpPage(
+          tester,
+          docs: [
+            _doc('understanding_stress', withProvenance: false, sortOrder: 1),
+            _doc('mood_check_in', withProvenance: false, sortOrder: 2),
+          ],
+        );
 
-      // Global AdminTheme stays untouched.
-      expect(AdminTheme.data.scaffoldBackgroundColor, AdminColors.canvas);
+        expect(
+          find.byKey(const Key('insights_sync_sources_banner')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('sync_builtin_sources_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('confirm_sync_sources_button')));
+        await tester.pumpAndSettle();
 
-      // Scoped #F4F7FB page background.
-      final canvas = tester.widget<ColoredBox>(
-        find.byKey(const Key('insights_page_canvas')),
-      );
-      expect(canvas.color, const Color(0xFFF4F7FB));
+        expect(
+          find.byKey(const Key('insights_sync_sources_banner')),
+          findsNothing,
+        );
+        expect(source.docs['understanding_stress']!['reviewStatus'], 'approved');
+        expect(source.docs['mood_check_in']!['reviewStatus'], 'approved');
+      },
+    );
 
-      // Warm yellow New insight CTA with 12px border radius.
-      final newBtn = tester.widget<FilledButton>(
-        find.byKey(const Key('new_insight_button')),
-      );
-      expect(
-        newBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
-        InsightsAdminColors.ctaYellow,
-      );
-      expect(
-        newBtn.style?.shape?.resolve(<WidgetState>{}),
-        const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(12)),
-        ),
-      );
+    testWidgets('card menu deletes insight after confirmation', (tester) async {
+      final source = await pumpPage(tester);
 
-      // Cohesive segmented status bar, role dropdown, search icon, and 2-column grid.
-      expect(
-        find.byKey(const Key('insights_status_segmented_control')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('insights_role_filter')), findsOneWidget);
-      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
-      expect(
-        find.byKey(const Key('insights_card_grid_two_col')),
-        findsOneWidget,
-      );
+      await tester.tap(find.byKey(const Key('more_actions_legacy_guide')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('delete_legacy_guide')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm_delete_insight_button')));
+      await tester.pumpAndSettle();
 
-      // Squircle card container (#FFFFFF, 16px radius, 20px padding, #F3F4F6 border).
-      final card = tester.widget<Container>(
-        find.byKey(const Key('insight_row_legacy_guide')),
-      );
-      final decoration = card.decoration! as BoxDecoration;
-      expect(decoration.color, const Color(0xFFFFFFFF));
-      expect(
-        decoration.borderRadius,
-        const BorderRadius.all(Radius.circular(16)),
-      );
-      expect(card.padding, const EdgeInsets.all(20));
-      expect(
-        (decoration.border! as Border).top.color,
-        const Color(0xFFF3F4F6),
-      );
-
-      // Needs Provenance pill, description, provenance text, status pills,
-      // category tags, and action icons are rendered.
-      final legacyRow = find.byKey(const Key('insight_row_legacy_guide'));
-      expect(
-        find.byKey(const Key('needs_provenance_legacy_guide')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: legacyRow, matching: find.text('Subtitle')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: legacyRow,
-          matching: find.textContaining('Needs: Source title'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: legacyRow,
-          matching: find.byType(InsightsStatusPill),
-        ),
-        findsNWidgets(3),
-      );
-      expect(
-        find.descendant(
-          of: legacyRow,
-          matching: find.byType(InsightsCategoryTag),
-        ),
-        findsWidgets,
-      );
-      expect(
-        find.descendant(
-          of: legacyRow,
-          matching: find.byIcon(Icons.edit_outlined),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: legacyRow,
-          matching: find.byIcon(Icons.check_rounded),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: legacyRow,
-          matching: find.byIcon(Icons.visibility_off_outlined),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: legacyRow,
-          matching: find.byIcon(Icons.archive_outlined),
-        ),
-        findsOneWidget,
-      );
-
-      // Primary Approve style uses #89CFF0 and Archive hover uses light red.
-      final approveBtn = tester.widget<FilledButton>(
-        find.byKey(const Key('approve_legacy_guide')),
-      );
-      expect(
-        approveBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
-        const Color(0xFF89CFF0),
-      );
-      final archiveBtn = tester.widget<OutlinedButton>(
-        find.byKey(const Key('archive_legacy_guide')),
-      );
-      expect(
-        archiveBtn.style?.backgroundColor?.resolve({WidgetState.hovered}),
-        InsightsAdminColors.dangerBg,
-      );
+      expect(source.docs.containsKey('legacy_guide'), isFalse);
+      expect(find.byKey(const Key('insight_row_legacy_guide')), findsNothing);
     });
+
+    testWidgets(
+      'applies page-scoped visual enhancement without altering AdminTheme',
+      (tester) async {
+        await pumpPage(tester);
+
+        expect(AdminTheme.data.scaffoldBackgroundColor, AdminColors.canvas);
+
+        final canvas = tester.widget<ColoredBox>(
+          find.byKey(const Key('insights_page_canvas')),
+        );
+        expect(canvas.color, const Color(0xFFF4F7FB));
+
+        final newBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('new_insight_button')),
+        );
+        expect(
+          newBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          InsightsAdminColors.ctaYellow,
+        );
+        expect(
+          newBtn.style?.shape?.resolve(<WidgetState>{}),
+          const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
+        );
+
+        expect(
+          find.byKey(const Key('insights_status_segmented_control')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('insights_role_filter')), findsOneWidget);
+        expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+        expect(
+          find.byKey(const Key('insights_card_grid_two_col')),
+          findsOneWidget,
+        );
+
+        final card = tester.widget<Container>(
+          find.byKey(const Key('insight_row_legacy_guide')),
+        );
+        final decoration = card.decoration! as BoxDecoration;
+        expect(decoration.color, const Color(0xFFFFFFFF));
+        expect(
+          decoration.borderRadius,
+          const BorderRadius.all(Radius.circular(16)),
+        );
+        expect(card.padding, const EdgeInsets.all(20));
+
+        final legacyRow = find.byKey(const Key('insight_row_legacy_guide'));
+        expect(
+          find.byKey(const Key('needs_provenance_legacy_guide')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: legacyRow, matching: find.text('Subtitle')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: legacyRow,
+            matching: find.textContaining('Missing: Source title'),
+          ),
+          findsOneWidget,
+        );
+
+        final approveBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('approve_legacy_guide')),
+        );
+        expect(
+          approveBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          const Color(0xFF89CFF0),
+        );
+        final archiveBtn = tester.widget<OutlinedButton>(
+          find.byKey(const Key('archive_legacy_guide')),
+        );
+        expect(
+          archiveBtn.style?.backgroundColor?.resolve({WidgetState.hovered}),
+          InsightsAdminColors.dangerBg,
+        );
+      },
+    );
 
     testWidgets('renders cleanly on narrow viewports without overflow', (
       tester,
@@ -409,7 +517,33 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('creates a draft with an auto-slugged id', (tester) async {
+    testWidgets(
+      'creates and publishes an original PACC guide in one click without an external URL',
+      (tester) async {
+        final source = _MemoryDataSource();
+        await pumpEditor(tester, source);
+
+        await tester.enterText(
+          find.byKey(const Key('insight_editor_title')),
+          'Exam Week Calm Plan',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('insight_editor_save')));
+        await tester.pumpAndSettle();
+
+        final saved = source.docs['exam_week_calm_plan']!;
+        expect(saved['title'], 'Exam Week Calm Plan');
+        expect(saved['reviewStatus'], 'approved');
+        expect(saved['isActive'], isTrue);
+        expect(saved['evidenceType'], 'institution_approved');
+        expect(saved['rightsStatus'], 'original');
+        expect(saved['sourceTitle'], 'PACC Wellness Team');
+        expect(saved['sectionId'], 'latest');
+        expect(saved['targetRoles'], ['all']);
+      },
+    );
+
+    testWidgets('save as draft stores hidden draft privately', (tester) async {
       final source = _MemoryDataSource();
       await pumpEditor(tester, source);
 
@@ -418,16 +552,17 @@ void main() {
         'Sleep & Rest Basics',
       );
       await tester.pump();
-      await tester.tap(find.byKey(const Key('insight_editor_save')));
+      await tester.tap(find.byKey(const Key('insight_editor_save_draft')));
       await tester.pumpAndSettle();
 
       final saved = source.docs['sleep_rest_basics']!;
       expect(saved['title'], 'Sleep & Rest Basics');
       expect(saved['reviewStatus'], 'draft');
+      expect(saved['isActive'], isFalse);
       expect(saved['targetRoles'], ['all']);
     });
 
-    testWidgets('edits keep approval only while provenance is complete', (
+    testWidgets('external source mode enforces valid https link on publish', (
       tester,
     ) async {
       final source = _MemoryDataSource();
@@ -443,7 +578,7 @@ void main() {
           of: checklist,
           matching: find.byIcon(Icons.check_circle),
         ),
-        findsNWidgets(5),
+        findsNWidgets(4),
       );
 
       await tester.enterText(
@@ -456,12 +591,12 @@ void main() {
           of: checklist,
           matching: find.byIcon(Icons.radio_button_unchecked),
         ),
-        findsNWidgets(2),
+        findsOneWidget,
       );
 
       await tester.tap(find.byKey(const Key('insight_editor_save')));
       await tester.pumpAndSettle();
-      expect(source.docs, isEmpty, reason: 'invalid https link blocks save');
+      expect(source.docs, isEmpty, reason: 'invalid https link blocks publish');
 
       await tester.enterText(
         find.byKey(const Key('insight_editor_source_url')),
@@ -474,34 +609,34 @@ void main() {
       final saved = source.docs['guide']!;
       expect(saved['sourceUrl'], startsWith('https://www.nimh.nih.gov'));
       expect(saved['actionRoute'], '/mood/log');
-      // Approval was dropped when the link became invalid; re-approval is an
-      // explicit step.
-      expect(saved['reviewStatus'], 'pending_review');
+      expect(saved['reviewStatus'], 'approved');
+      expect(saved['isActive'], isTrue);
     });
 
-    testWidgets('uses scoped #F4F7FB canvas, status pills, and primary save styling', (
-      tester,
-    ) async {
-      final source = _MemoryDataSource();
-      await pumpEditor(tester, source);
+    testWidgets(
+      'uses scoped #F4F7FB canvas, status pills, and primary save styling',
+      (tester) async {
+        final source = _MemoryDataSource();
+        await pumpEditor(tester, source);
 
-      final scaffold = tester.widget<Scaffold>(
-        find.byKey(const Key('insight_editor_scaffold')),
-      );
-      expect(scaffold.backgroundColor, const Color(0xFFF4F7FB));
-      expect(find.text('New insight'), findsOneWidget);
-      expect(find.byType(InsightsStatusPill), findsAtLeastNWidgets(2));
-      expect(find.byKey(const Key('insight_editor_cancel')), findsOneWidget);
+        final scaffold = tester.widget<Scaffold>(
+          find.byKey(const Key('insight_editor_scaffold')),
+        );
+        expect(scaffold.backgroundColor, const Color(0xFFF4F7FB));
+        expect(find.text('New insight'), findsOneWidget);
+        expect(find.byType(InsightsStatusPill), findsAtLeastNWidgets(2));
+        expect(find.byKey(const Key('insight_editor_cancel')), findsOneWidget);
 
-      final saveBtn = tester.widget<FilledButton>(
-        find.byKey(const Key('insight_editor_save')),
-      );
-      expect(
-        saveBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
-        const Color(0xFF89CFF0),
-      );
-      expect(tester.takeException(), isNull);
-    });
+        final saveBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('insight_editor_save')),
+        );
+        expect(
+          saveBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          const Color(0xFF89CFF0),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('renders cleanly on narrow viewports without overflow', (
       tester,
@@ -589,5 +724,10 @@ class _MemoryDataSource implements AdminInsightCatalogDataSource {
   Future<void> merge(String id, Map<String, dynamic> data) async {
     writes.add(MapEntry(id, data));
     docs[id] = {...?docs[id], ...data};
+  }
+
+  @override
+  Future<void> delete(String id) async {
+    docs.remove(id);
   }
 }
