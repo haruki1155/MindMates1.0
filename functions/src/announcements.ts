@@ -304,8 +304,7 @@ export async function saveAnnouncement(
         postType: next.postType ?? null,
         audienceRoles: next.audienceRoles ?? null,
         mediaType: next.mediaType ?? null,
-        embedProvider: next.embedProvider ?? null,
-        embedType: next.embedType ?? null,
+        ...(next.embedProvider ? {embedProvider: next.embedProvider, embedType: next.embedType ?? null} : {}),
       },
     });
     return {id: ref.id, revision: Number(next.revision)};
