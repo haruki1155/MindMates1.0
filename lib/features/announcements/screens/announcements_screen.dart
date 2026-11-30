@@ -26,6 +26,8 @@ class AnnouncementsScreen extends StatefulWidget {
 
 class _AnnouncementsScreenState extends State<AnnouncementsScreen>
     with WidgetsBindingObserver {
+  static const _maxAutoLoadEmbedsInFeed = 3;
+
   late final _feed = AnnouncementFeedController(
     widget.repository ?? AnnouncementRepository(),
     audienceRole: widget.populationRole,
@@ -127,142 +129,161 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen>
     body: SafeArea(
       child: AnimatedBuilder(
         animation: _feed,
-        builder: (context, _) => RefreshIndicator(
-          onRefresh: () => _feed.load(),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: ListView(
-                controller: _scroll,
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.primaryContainer.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          children: [
-                            Icon(Icons.auto_awesome_outlined, size: 18),
-                            SizedBox(width: 8),
-                            Text(
-                              'FROM YOUR PACC TEAM',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.2,
+        builder: (context, _) {
+          var embedCount = 0;
+          return RefreshIndicator(
+            onRefresh: () => _feed.load(),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: ListView(
+                  controller: _scroll,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(22),
+                      decoration: BoxDecoration(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.primaryContainer.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            children: [
+                              Icon(Icons.auto_awesome_outlined, size: 18),
+                              SizedBox(width: 8),
+                              Text(
+                                'FROM YOUR PACC TEAM',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.2,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Updates from PACC',
-                          style: Theme.of(context).textTheme.headlineSmall
-                              ?.copyWith(fontWeight: FontWeight.w800),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Announcements and information shared with you.',
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (widget.populationRole == null)
-                    const AnnouncementStatusPanel(
-                      icon: Icons.lock_outline,
-                      title: 'Updates unavailable for this account',
-                      message:
-                          'Announcements are shared with students, teaching and non-teaching personnel. Complete your profile role to see updates for you.',
-                    )
-                  else ...[
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('All'),
-                          selected: _feed.postType == null,
-                          onSelected: (_) => _feed.selectPostType(null),
-                        ),
-                        for (final type in AnnouncementPostType.values)
-                          ChoiceChip(
-                            label: Text(type.label),
-                            selected: _feed.postType == type,
-                            onSelected: (_) => _feed.selectPostType(type),
+                            ],
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                  ],
-                  if (_feed.error != null)
-                    AnnouncementStatusPanel(
-                      icon: Icons.cloud_off_outlined,
-                      title: 'No announcements yet',
-                      message:
-                          'You will be notified when there is an announcement.',
-                      actionLabel: 'Retry',
-                      onAction: _feed.retry,
-                    ),
-                  if (widget.populationRole != null &&
-                      !_feed.loading &&
-                      _feed.error == null &&
-                      _feed.posts.isEmpty)
-                    const AnnouncementStatusPanel(
-                      icon: Icons.campaign_outlined,
-                      title: 'No announcements yet',
-                      message:
-                          'You will be notified when there is an announcement.',
-                    ),
-                  for (var i = 0; i < _feed.posts.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: AnnouncementCard(
-                        key: ValueKey(_feed.posts[i].id),
-                        announcement: _feed.posts[i],
-                        onOpenContent: _feed.loading
-                            ? null
-                            : _feed.posts[i].sourceUri != null
-                            ? () => _openSource(context, _feed.posts[i])
-                            : () => _view(i),
-                        onOpenViewer: _feed.loading ? null : () => _view(i),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Updates from PACC',
+                            style: Theme.of(context).textTheme.headlineSmall
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Announcements and information shared with you.',
+                          ),
+                        ],
                       ),
                     ),
-                  if (_feed.loading)
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Column(
-                          children: [
-                            CircularProgressIndicator(
-                              semanticsLabel: "Loading announcements",
+                    const SizedBox(height: 16),
+                    if (widget.populationRole == null)
+                      const AnnouncementStatusPanel(
+                        icon: Icons.lock_outline,
+                        title: 'Updates unavailable for this account',
+                        message:
+                            'Announcements are shared with students, teaching and non-teaching personnel. Complete your profile role to see updates for you.',
+                      )
+                    else ...[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('All'),
+                            selected: _feed.postType == null,
+                            onSelected: (_) => _feed.selectPostType(null),
+                          ),
+                          for (final type in AnnouncementPostType.values)
+                            ChoiceChip(
+                              label: Text(type.label),
+                              selected: _feed.postType == type,
+                              onSelected: (_) => _feed.selectPostType(type),
                             ),
-                            SizedBox(height: 12),
-                            Text('Loading announcements…'),
-                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                    ],
+                    if (_feed.error != null)
+                      AnnouncementStatusPanel(
+                        icon: Icons.cloud_off_outlined,
+                        title: 'No announcements yet',
+                        message:
+                            'You will be notified when there is an announcement.',
+                        actionLabel: 'Retry',
+                        onAction: _feed.retry,
+                      ),
+                    if (widget.populationRole != null &&
+                        !_feed.loading &&
+                        _feed.error == null &&
+                        _feed.posts.isEmpty)
+                      const AnnouncementStatusPanel(
+                        icon: Icons.campaign_outlined,
+                        title: 'No announcements yet',
+                        message:
+                            'You will be notified when there is an announcement.',
+                      ),
+                    for (var i = 0; i < _feed.posts.length; i++)
+                      Builder(
+                        builder: (context) {
+                          final item = _feed.posts[i];
+                          final autoLoadEmbed = item.hasFacebookEmbed
+                              ? (embedCount++ < _maxAutoLoadEmbedsInFeed)
+                              : true;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: AnnouncementCard(
+                              key: ValueKey(item.id),
+                              announcement: item,
+                              autoLoadEmbed: autoLoadEmbed,
+                              onOpenContent: _feed.loading
+                                  ? null
+                                  : item.sourceUri != null
+                                  ? () => _openSource(context, item)
+                                  : () => _view(i),
+                              onOpenExternal: _feed.loading
+                                  ? null
+                                  : item.sourceUri != null
+                                  ? () => _openSource(context, item)
+                                  : null,
+                              onOpenViewer: _feed.loading
+                                  ? null
+                                  : () => _view(i),
+                            ),
+                          );
+                        },
+                      ),
+                    if (_feed.loading)
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Column(
+                            children: [
+                              CircularProgressIndicator(
+                                semanticsLabel: "Loading announcements",
+                              ),
+                              SizedBox(height: 12),
+                              Text('Loading announcements…'),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  if (!_feed.loading && _feed.cursor != null)
-                    OutlinedButton(
-                      onPressed: () => _feed.load(more: true),
-                      child: const Text('Load more announcements'),
-                    ),
-                ],
+                    if (!_feed.loading && _feed.cursor != null)
+                      OutlinedButton(
+                        onPressed: () => _feed.load(more: true),
+                        child: const Text('Load more announcements'),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     ),
   );
