@@ -439,7 +439,7 @@ class InsightsStatusPill extends StatelessWidget {
   factory InsightsStatusPill.active(bool isActive, {Key? key}) => isActive
       ? InsightsStatusPill(
           key: key,
-          label: 'Active',
+          label: 'Live',
           background: InsightsAdminColors.activeBg,
           foreground: InsightsAdminColors.activeFg,
           borderColor: InsightsAdminColors.activeBorder,
@@ -456,7 +456,7 @@ class InsightsStatusPill extends StatelessWidget {
       switch (status) {
         'approved' => InsightsStatusPill(
           key: key,
-          label: 'Approved',
+          label: 'Published',
           background: InsightsAdminColors.activeBg,
           foreground: InsightsAdminColors.activeFg,
           borderColor: InsightsAdminColors.activeBorder,
@@ -484,12 +484,15 @@ class InsightsStatusPill extends StatelessWidget {
         ),
       };
 
-  factory InsightsStatusPill.needsProvenance({Key? key}) => InsightsStatusPill(
+  factory InsightsStatusPill.needsSourceInfo({Key? key}) => InsightsStatusPill(
     key: key,
-    label: 'Needs Provenance',
+    label: 'Source info needed',
     background: InsightsAdminColors.provenanceAlertBg,
     foreground: InsightsAdminColors.provenanceAlertFg,
   );
+
+  factory InsightsStatusPill.needsProvenance({Key? key}) =>
+      InsightsStatusPill.needsSourceInfo(key: key);
 
   final String label;
   final Color background;

@@ -64,21 +64,65 @@ Uri? validInsightSourceUri(String? value) {
   return uri;
 }
 
-/// Provenance requirements still missing before an item may be approved;
-/// empty means ready.
+/// Returns true for original campus/PACC guides authored directly by MindMate
+/// or institutional staff, where an external reference URL is optional.
+bool isInstitutionOriginalInsight({
+  required String? evidenceType,
+  required String? rightsStatus,
+}) => evidenceType == 'institution_approved' && rightsStatus == 'original';
+
+/// Human-readable labels for assessment focus areas (`domainIds`).
+const insightDomainLabels = <String, String>{
+  'academicStress': 'Academic stress',
+  'emotionalWellbeing': 'Emotional well-being',
+  'financialWellbeing': 'Financial well-being',
+  'socialAdjustment': 'Social adjustment',
+  'sleepRest': 'Sleep & rest',
+  'workplaceStress': 'Workplace stress',
+  'workplaceSupport': 'Workplace support',
+  'professionalSupport': 'Professional support',
+  'professionalWellbeing': 'Professional well-being',
+  'workplaceResponsibilities': 'Workplace responsibilities',
+  'workplaceWellbeing': 'Workplace well-being',
+};
+
+/// Formats a stored domain key (e.g. `academicStress`) for human display.
+String insightDomainLabel(String domainId) {
+  final mapped = insightDomainLabels[domainId];
+  if (mapped != null) return mapped;
+  final spaced = domainId
+      .replaceAll('_', ' ')
+      .replaceAllMapped(RegExp(r'([a-z])([A-Z])'), (m) => '${m[1]} ${m[2]}')
+      .trim();
+  if (spaced.isEmpty) return domainId;
+  return spaced[0].toUpperCase() + spaced.substring(1).toLowerCase();
+}
+
+/// Source & verification requirements still missing before an item may be
+/// approved for featuring; empty means ready.
 List<String> insightProvenanceGaps({
   required String? sourceTitle,
   required String? sourceUrl,
   required String? evidenceType,
   required String? rightsStatus,
-}) => [
-  if (sourceTitle == null || sourceTitle.trim().isEmpty) 'Source title',
-  if (validInsightSourceUri(sourceUrl) == null) 'HTTPS source link',
-  if (!insightEligibleEvidenceTypes.containsKey(evidenceType))
-    'Eligible evidence type',
-  if (!insightEligibleRightsStatuses.contains(rightsStatus))
-    'Cleared rights status',
-];
+}) {
+  final isInstitutionOriginal = isInstitutionOriginalInsight(
+    evidenceType: evidenceType,
+    rightsStatus: rightsStatus,
+  );
+  final trimmedUrl = sourceUrl?.trim() ?? '';
+  final needsValidUrl = isInstitutionOriginal
+      ? (trimmedUrl.isNotEmpty && validInsightSourceUri(trimmedUrl) == null)
+      : validInsightSourceUri(sourceUrl) == null;
+  return [
+    if (sourceTitle == null || sourceTitle.trim().isEmpty) 'Source title',
+    if (needsValidUrl) 'HTTPS source link',
+    if (!insightEligibleEvidenceTypes.containsKey(evidenceType))
+      'Eligible evidence type',
+    if (!insightEligibleRightsStatuses.contains(rightsStatus))
+      'Cleared rights status',
+  ];
+}
 
 /// The minimum trusted profile context needed to tailor educational resources.
 /// A missing role intentionally resolves to shared content only.
@@ -228,6 +272,11 @@ class InsightCardItem {
     rightsStatus: rightsStatus,
   );
 
+  bool get isInstitutionOriginal => isInstitutionOriginalInsight(
+    evidenceType: evidenceType,
+    rightsStatus: rightsStatus,
+  );
+
   /// Only reviewed, source-verified, rights-cleared content may be featured.
   bool get hasApprovedProvenance =>
       !isVideoPlaceholder &&
@@ -319,12 +368,16 @@ class InsightSection {
     required this.id,
     required this.title,
     required this.items,
+    List<InsightCardItem>? allItems,
     this.showSeeAll = true,
-  });
+  }) : allItems = allItems ?? items;
 
   final String id;
   final String title;
   final List<InsightCardItem> items;
+
+  /// Full list of items shown when the user opens "See all" for this section.
+  final List<InsightCardItem> allItems;
   final bool showSeeAll;
 }
 

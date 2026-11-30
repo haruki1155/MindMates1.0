@@ -118,6 +118,22 @@ void main() {
     expect(provider.data, isNull);
     expect(provider.isLoading, isFalse);
   });
+
+  test('reloads automatically when cached data becomes stale', () async {
+    var clock = DateTime(2026, 11, 30, 10, 0, 0);
+    final repository = _FakeInsightsRepository();
+    final provider = InsightsProvider(repository, now: () => clock);
+
+    await provider.loadInsights(_context());
+    // Within the 30-second window: cache hit.
+    clock = clock.add(const Duration(seconds: 15));
+    await provider.loadInsights(_context());
+    // Past the 30-second window: refetches fresh Firestore data.
+    clock = clock.add(const Duration(seconds: 20));
+    await provider.loadInsights(_context());
+
+    expect(repository.calls, ['user_1:student', 'user_1:student']);
+  });
 }
 
 InsightRecommendationContext _context({

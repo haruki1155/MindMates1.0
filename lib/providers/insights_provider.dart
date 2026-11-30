@@ -4,14 +4,19 @@ import '../features/insights/models/insights_models.dart';
 import '../repositories/insights_repository.dart';
 
 class InsightsProvider extends ChangeNotifier {
-  InsightsProvider(this._repository);
+  InsightsProvider(this._repository, {DateTime Function()? now})
+    : _now = now ?? DateTime.now;
+
+  static const Duration defaultStaleAfter = Duration(seconds: 30);
 
   final InsightsRepository _repository;
+  final DateTime Function() _now;
 
   InsightsDashboardData? _data;
   InsightRecommendationContext? _loadedContext;
   InsightRecommendationContext? _activeRequestContext;
   InsightRecommendationContext? _pendingContext;
+  DateTime? _lastLoadedAt;
   bool _isInvalidated = false;
   bool _isLoading = false;
   String? _errorMessage;
@@ -20,6 +25,12 @@ class InsightsProvider extends ChangeNotifier {
   InsightsDashboardData? get data => _data;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+
+  bool isStale({Duration staleAfter = defaultStaleAfter}) {
+    final loadedAt = _lastLoadedAt;
+    if (loadedAt == null) return true;
+    return _now().difference(loadedAt) >= staleAfter;
+  }
 
   Future<void> loadInsights(
     InsightRecommendationContext context, {
@@ -31,6 +42,7 @@ class InsightsProvider extends ChangeNotifier {
         // account is waiting. Same-user refreshes intentionally keep data.
         _data = null;
         _loadedContext = null;
+        _lastLoadedAt = null;
         _errorMessage = null;
         notifyListeners();
       }
@@ -40,7 +52,8 @@ class InsightsProvider extends ChangeNotifier {
     if (!forceRefresh &&
         !_isInvalidated &&
         _data != null &&
-        _loadedContext == context) {
+        _loadedContext == context &&
+        !isStale()) {
       return;
     }
 
@@ -48,6 +61,7 @@ class InsightsProvider extends ChangeNotifier {
         _loadedContext!.userId != context.userId) {
       _data = null;
       _loadedContext = null;
+      _lastLoadedAt = null;
     }
     final generation = ++_requestGeneration;
     _activeRequestContext = context;
@@ -63,6 +77,7 @@ class InsightsProvider extends ChangeNotifier {
       if (generation == _requestGeneration && !hasNewerUserRequest) {
         _data = data;
         _loadedContext = context;
+        _lastLoadedAt = _now();
         _isInvalidated = false;
       }
     } catch (_) {
@@ -108,6 +123,7 @@ class InsightsProvider extends ChangeNotifier {
     _loadedContext = null;
     _activeRequestContext = null;
     _pendingContext = null;
+    _lastLoadedAt = null;
     _isInvalidated = false;
     _isLoading = false;
     _errorMessage = null;

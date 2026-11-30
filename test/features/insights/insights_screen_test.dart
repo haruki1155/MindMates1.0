@@ -863,6 +863,57 @@ void main() {
       expect(find.byKey(const Key('insight_action_button')), findsNothing);
     });
 
+    testWidgets(
+      'institution-original guide shows PACC attribution without external link button',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: InsightArticleDetailScreen(
+              item: InsightCardItem(
+                id: 'pacc_guide',
+                title: 'Managing Exam Week Stress',
+                subtitle: 'Practical steps from PACC.',
+                category: 'Stress relief',
+                imageAsset: '',
+                sourceTitle: 'PACC Wellness Team',
+                evidenceType: 'institution_approved',
+                rightsStatus: 'original',
+                reviewStatus: 'approved',
+                reviewedAt: DateTime(2026, 11, 30),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('insight_source_panel')), findsOneWidget);
+        expect(find.byKey(const Key('insight_open_source')), findsNothing);
+        expect(find.text('PACC Wellness Team'), findsOneWidget);
+        expect(
+          find.textContaining('Prepared and approved by PACC / MindMate'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('pull-to-refresh triggers a live force refresh', (
+      tester,
+    ) async {
+      final repository = _CapturingInsightsRepository();
+      final provider = InsightsProvider(repository);
+      await tester.pumpWidget(_insightsApp(insightsProvider: provider));
+      await tester.pumpAndSettle();
+      expect(repository.fetchCount, 1);
+
+      final indicator = tester.widget<RefreshIndicator>(
+        find.byKey(const Key('insights_refresh_indicator')),
+      );
+      await indicator.onRefresh();
+      await tester.pumpAndSettle();
+
+      expect(repository.fetchCount, 2);
+    });
+
     testWidgets('article detail uses dark theme surfaces', (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 1400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -1025,12 +1076,14 @@ class _StaticInsightsRepository extends InsightsRepository {
 
 class _CapturingInsightsRepository extends InsightsRepository {
   InsightRecommendationContext? context;
+  int fetchCount = 0;
 
   @override
   Future<InsightsDashboardData> fetchInsights(
     InsightRecommendationContext value,
   ) async {
     context = value;
+    fetchCount++;
     return const InsightsDashboardData(categories: [], sections: []);
   }
 }

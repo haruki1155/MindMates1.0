@@ -18,16 +18,21 @@ class ManageInsightsPage extends StatefulWidget {
 class _ManageInsightsPageState extends State<ManageInsightsPage> {
   late final _repository = widget.repository ?? AdminInsightCatalogRepository();
   final List<InsightCardItem> _items = [];
+  final Set<String> _busyIds = {};
   String? _status;
   String? _role;
   String _query = '';
   bool _loading = true;
+  bool _bulkBusy = false;
   String? _error;
+
+  static const _needsSourceFilter = 'needs_source';
 
   static const _statusFilters = {
     null: 'All',
-    'approved': 'Approved',
-    'pending_review': 'Pending review',
+    'approved': 'Published',
+    'pending_review': 'Pending',
+    _needsSourceFilter: 'Needs source',
     'draft': 'Draft',
     'archived': 'Archived',
   };
@@ -67,10 +72,17 @@ class _ManageInsightsPageState extends State<ManageInsightsPage> {
 
   static String _statusOf(InsightCardItem item) => item.reviewStatus ?? 'draft';
 
+  static bool _needsSource(InsightCardItem item) =>
+      _statusOf(item) != 'archived' && item.provenanceGaps.isNotEmpty;
+
   List<InsightCardItem> get _visible {
     final query = _query.trim().toLowerCase();
     return _items
-        .where((item) => _status == null || _statusOf(item) == _status)
+        .where((item) {
+          if (_status == null) return true;
+          if (_status == _needsSourceFilter) return _needsSource(item);
+          return _statusOf(item) == _status;
+        })
         .where(
           (item) =>
               _role == null ||
@@ -80,7 +92,7 @@ class _ManageInsightsPageState extends State<ManageInsightsPage> {
         .where(
           (item) =>
               query.isEmpty ||
-              '${item.id} ${item.title} ${item.sourceTitle ?? ''}'
+              '${item.id} ${item.title} ${item.subtitle} ${item.category} ${item.sourceTitle ?? ''}'
                   .toLowerCase()
                   .contains(query),
         )
@@ -94,17 +106,35 @@ class _ManageInsightsPageState extends State<ManageInsightsPage> {
             InsightContentEditor(repository: _repository, item: item),
       ),
     );
-    if (saved == true && mounted) await _load();
+    if (saved == true && mounted) {
+      await _load();
+      _toast(
+        item == null
+            ? 'Insight saved — published guides appear immediately on the app.'
+            : 'Insight updated.',
+      );
+    }
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _runForItem(
+    String itemId,
+    Future<void> Function() action, {
+    String? successMessage,
+  }) async {
+    if (_busyIds.contains(itemId)) return;
+    setState(() => _busyIds.add(itemId));
     try {
       await action();
-      if (mounted) await _load();
+      if (mounted) {
+        await _load();
+        if (successMessage != null) _toast(successMessage);
+      }
     } on InsightCatalogValidationException catch (error) {
       _toast(error.message);
     } catch (_) {
       _toast('Unable to update. Check access and retry.');
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(itemId));
     }
   }
 
@@ -115,40 +145,201 @@ class _ManageInsightsPageState extends State<ManageInsightsPage> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _setStatus(InsightCardItem item, String status) => _run(
+  void _setStatus(
+    InsightCardItem item,
+    String status, {
+    required String successMessage,
+  }) => _runForItem(
+    item.id,
     () => _repository.setReviewStatus(
       item: item,
       reviewStatus: status,
       reviewerUid: _repository.currentUid ?? '',
     ),
+    successMessage: successMessage,
   );
 
-  Widget _buildCard(InsightCardItem item, {required bool compactActions}) =>
-      _InsightRow(
-        item: item,
-        compactActions: compactActions,
-        onEdit: () => _edit(item),
-        onApprove: item.provenanceGaps.isEmpty
-            ? () => _setStatus(item, 'approved')
-            : null,
-        onToggleActive: () => _run(
-          () => _repository.setActive(
-            id: item.id,
-            isActive: !item.isActive,
-          ),
+  Future<void> _confirmDelete(InsightCardItem item) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete insight permanently?'),
+        content: Text(
+          '"${item.title}" will be permanently removed from the catalog and the mobile app. This cannot be undone.',
         ),
-        onArchive: _statusOf(item) == 'archived'
-            ? () => _setStatus(item, 'pending_review')
-            : () => _setStatus(item, 'archived'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm_delete_insight_button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: InsightsAdminColors.dangerFg,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _runForItem(
+      item.id,
+      () => _repository.deleteContent(item.id),
+      successMessage: 'Insight deleted.',
+    );
+  }
+
+  Future<void> _syncBuiltInSources(int count) async {
+    if (_bulkBusy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sync built-in verified sources?'),
+        content: Text(
+          'This will automatically fill verified WHO, NIMH, CDC, NIH, and PACC source citations on $count built-in library ${count == 1 ? 'guide' : 'guides'} missing source info. Your custom titles and guide text will not be overwritten.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm_sync_sources_button'),
+            style: InsightsAdminTheme.primaryActionStyle,
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Sync sources'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _bulkBusy = true);
+    try {
+      final synced = await _repository.syncBuiltInVerifiedSources(
+        existingItems: _items,
+        reviewerUid: _repository.currentUid ?? '',
       );
+      if (mounted) {
+        await _load();
+        _toast(
+          synced > 0
+              ? 'Synced verified sources for $synced built-in ${synced == 1 ? 'guide' : 'guides'}.'
+              : 'All built-in guides already have verified sources.',
+        );
+      }
+    } catch (_) {
+      _toast('Unable to sync built-in sources. Check access and retry.');
+    } finally {
+      if (mounted) setState(() => _bulkBusy = false);
+    }
+  }
+
+  Future<void> _archiveAllNeedingSource() async {
+    if (_bulkBusy) return;
+    final targets = _items.where(_needsSource).toList(growable: false);
+    if (targets.isEmpty) {
+      _toast('No insights currently need source info.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Archive incomplete insights?'),
+        content: Text(
+          'Archive ${targets.length} ${targets.length == 1 ? 'guide' : 'guides'} missing source info? They will be hidden from the mobile app and can be restored anytime from the Archived tab.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm_bulk_archive_button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: InsightsAdminColors.dangerFg,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Archive all'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _bulkBusy = true);
+    try {
+      final archived = await _repository.bulkArchive(targets);
+      if (mounted) {
+        await _load();
+        _toast(
+          'Archived $archived ${archived == 1 ? 'guide' : 'guides'}. You can restore them from the Archived filter.',
+        );
+      }
+    } catch (_) {
+      _toast('Unable to archive items. Check access and retry.');
+    } finally {
+      if (mounted) setState(() => _bulkBusy = false);
+    }
+  }
+
+  Widget _buildCard(InsightCardItem item, {required bool compactActions}) {
+    final isBusy = _busyIds.contains(item.id) || _bulkBusy;
+    final isArchived = _statusOf(item) == 'archived';
+    return _InsightRow(
+      item: item,
+      busy: isBusy,
+      compactActions: compactActions,
+      onEdit: () => _edit(item),
+      onApprove: item.provenanceGaps.isEmpty
+          ? () => _setStatus(
+              item,
+              'approved',
+              successMessage: 'Published — now live on the mobile app.',
+            )
+          : null,
+      onToggleActive: () => _runForItem(
+        item.id,
+        () => _repository.setActive(id: item.id, isActive: !item.isActive),
+        successMessage: item.isActive
+            ? 'Hidden from the mobile app.'
+            : 'Now live on the mobile app.',
+      ),
+      onArchive: isArchived
+          ? () => _setStatus(
+              item,
+              'pending_review',
+              successMessage: 'Insight restored to Pending review.',
+            )
+          : () => _setStatus(
+              item,
+              'archived',
+              successMessage: 'Insight archived and hidden from the app.',
+            ),
+      onDelete: () => _confirmDelete(item),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
-    final eligible = _items.where((item) => item.hasApprovedProvenance).length;
+    final published = _items.where((item) => item.hasApprovedProvenance).length;
+    final needsSourceCount = _items.where(_needsSource).length;
+    final pendingCount = _items
+        .where(
+          (item) =>
+              _statusOf(item) != 'archived' &&
+              !item.hasApprovedProvenance &&
+              item.provenanceGaps.isEmpty,
+        )
+        .length;
+    final syncableCount = _repository.countSyncableBuiltInSources(_items);
     final summaryText =
-        '$eligible Featured-eligible • '
-        '${_items.length - eligible} Need provenance/review';
+        '$published Published • $pendingCount Pending • $needsSourceCount Need source info';
 
     return Theme(
       data: InsightsAdminTheme.data,
@@ -180,7 +371,7 @@ class _ManageInsightsPageState extends State<ManageInsightsPage> {
                         ),
                         SizedBox(height: 6),
                         Text(
-                          'Curate and approve source-verified wellness guides',
+                          'Publish and organize wellness guides for the MindMate mobile app',
                           style: TextStyle(
                             fontSize: 14,
                             color: InsightsAdminColors.bodyMuted,
@@ -194,12 +385,106 @@ class _ManageInsightsPageState extends State<ManageInsightsPage> {
                           ? CrossAxisAlignment.end
                           : CrossAxisAlignment.start,
                       children: [
-                        FilledButton.icon(
-                          key: const Key('new_insight_button'),
-                          style: InsightsAdminTheme.newInsightButtonStyle,
-                          onPressed: () => _edit(),
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('New insight'),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Tooltip(
+                              message: 'Reload catalog',
+                              child: IconButton(
+                                key: const Key('refresh_insights_button'),
+                                onPressed: _loading || _bulkBusy ? null : _load,
+                                icon: const Icon(Icons.refresh_rounded),
+                                style: IconButton.styleFrom(
+                                  backgroundColor: InsightsAdminColors.surface,
+                                  side: const BorderSide(
+                                    color: InsightsAdminColors.controlBorder,
+                                  ),
+                                  shape: const RoundedRectangleBorder(
+                                    borderRadius:
+                                        InsightsAdminTheme.controlRadius,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (syncableCount > 0 || needsSourceCount > 0)
+                              PopupMenuButton<String>(
+                                key: const Key('insights_bulk_menu'),
+                                enabled: !_bulkBusy,
+                                tooltip: 'Catalog cleanup tools',
+                                onSelected: (choice) {
+                                  if (choice == 'sync') {
+                                    _syncBuiltInSources(syncableCount);
+                                  } else if (choice == 'archive_incomplete') {
+                                    _archiveAllNeedingSource();
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  if (syncableCount > 0)
+                                    PopupMenuItem(
+                                      value: 'sync',
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.auto_fix_high_rounded,
+                                            size: 18,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            child: Text(
+                                              'Sync built-in sources ($syncableCount)',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  if (needsSourceCount > 0)
+                                    PopupMenuItem(
+                                      value: 'archive_incomplete',
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.archive_outlined,
+                                            size: 18,
+                                            color: InsightsAdminColors.dangerFg,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            child: Text(
+                                              'Archive incomplete ($needsSourceCount)',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                                child: Container(
+                                  height: 44,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  decoration:
+                                      InsightsAdminTheme.controlDecoration,
+                                  child: const Icon(
+                                    Icons.more_vert_rounded,
+                                    color: InsightsAdminColors.navy,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            FilledButton.icon(
+                              key: const Key('new_insight_button'),
+                              style: InsightsAdminTheme.newInsightButtonStyle,
+                              onPressed: _bulkBusy ? null : () => _edit(),
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              label: const Text('New insight'),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 8),
                         Container(
@@ -254,6 +539,14 @@ class _ManageInsightsPageState extends State<ManageInsightsPage> {
                   onRoleChanged: (value) => setState(() => _role = value),
                   onQueryChanged: (value) => setState(() => _query = value),
                 ),
+                if (!_loading && syncableCount > 0) ...[
+                  const SizedBox(height: 14),
+                  _SyncSourcesBanner(
+                    count: syncableCount,
+                    busy: _bulkBusy,
+                    onSync: () => _syncBuiltInSources(syncableCount),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 if (_error != null)
                   Container(
@@ -375,6 +668,94 @@ class _ManageInsightsPageState extends State<ManageInsightsPage> {
   }
 }
 
+class _SyncSourcesBanner extends StatelessWidget {
+  const _SyncSourcesBanner({
+    required this.count,
+    required this.busy,
+    required this.onSync,
+  });
+
+  final int count;
+  final bool busy;
+  final VoidCallback onSync;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('insights_sync_sources_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: InsightsAdminColors.surface,
+        borderRadius: InsightsAdminTheme.cardRadius,
+        border: Border.all(color: InsightsAdminColors.primaryBlue, width: 1.2),
+        boxShadow: InsightsAdminTheme.cardShadow,
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 10,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: const BoxDecoration(
+                  color: InsightsAdminColors.tagBlueBg,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.auto_fix_high_rounded,
+                  size: 18,
+                  color: InsightsAdminColors.navy,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$count built-in library ${count == 1 ? 'guide is' : 'guides are'} missing verified source info',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: InsightsAdminColors.navy,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Fill verified WHO, NIMH, CDC, NIH, and PACC citations in one click.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: InsightsAdminColors.bodyMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          FilledButton.icon(
+            key: const Key('sync_builtin_sources_button'),
+            style: InsightsAdminTheme.primaryActionStyle,
+            onPressed: busy ? null : onSync,
+            icon: busy
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.verified_outlined, size: 16),
+            label: Text(busy ? 'Syncing…' : 'Sync built-in sources'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _InsightsFilterBar extends StatelessWidget {
   const _InsightsFilterBar({
     required this.statusFilters,
@@ -457,7 +838,7 @@ class _InsightsFilterBar extends StatelessWidget {
           pillContainer: !compactSegment,
         );
 
-        if (constraints.maxWidth >= 880) {
+        if (constraints.maxWidth >= 960) {
           return Row(
             children: [
               Expanded(
@@ -470,7 +851,7 @@ class _InsightsFilterBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              SizedBox(width: 230, child: searchField),
+              SizedBox(width: 220, child: searchField),
             ],
           );
         }
@@ -585,19 +966,23 @@ class _SegmentButton extends StatelessWidget {
 class _InsightRow extends StatelessWidget {
   const _InsightRow({
     required this.item,
+    required this.busy,
     required this.compactActions,
     required this.onEdit,
     required this.onApprove,
     required this.onToggleActive,
     required this.onArchive,
+    required this.onDelete,
   });
 
   final InsightCardItem item;
+  final bool busy;
   final bool compactActions;
   final VoidCallback onEdit;
   final VoidCallback? onApprove;
   final VoidCallback onToggleActive;
   final VoidCallback onArchive;
+  final VoidCallback onDelete;
 
   String get _description {
     final subtitle = item.subtitle.trim();
@@ -629,16 +1014,17 @@ class _InsightRow extends StatelessWidget {
     final isArchived = status == 'archived';
     final description = _description;
     final showApprove = status != 'approved' && !isArchived;
-    final needsProvenance = !eligible && item.provenanceGaps.isNotEmpty;
+    final needsSource = !isArchived && !eligible && item.provenanceGaps.isNotEmpty;
 
     final categoryTags = <Widget>[
       for (final role in item.targetRoles)
         InsightsCategoryTag(insightTargetRoleLabels[role] ?? role),
-      for (final domain in item.domainIds) InsightsCategoryTag(domain),
+      for (final domain in item.domainIds)
+        InsightsCategoryTag(insightDomainLabel(domain)),
       if (item.domainIds.isEmpty && item.category.trim().isNotEmpty)
         InsightsCategoryTag(item.category),
       InsightsCategoryTag(
-        eligible ? 'Featured-eligible' : 'Library only',
+        eligible ? 'Featured ready' : 'Library',
         icon: eligible ? Icons.verified_outlined : null,
         muted: !eligible,
         highlighted: eligible,
@@ -651,7 +1037,7 @@ class _InsightRow extends StatelessWidget {
         OutlinedButton(
           key: Key('edit_${item.id}'),
           style: InsightsAdminTheme.secondaryActionStyle(),
-          onPressed: onEdit,
+          onPressed: busy ? null : onEdit,
           child: _actionLabel(Icons.edit_outlined, 'Edit'),
         ),
       ),
@@ -660,13 +1046,13 @@ class _InsightRow extends StatelessWidget {
           13,
           Tooltip(
             message: onApprove == null
-                ? 'Complete source provenance before approving'
-                : 'Approve for Featured recommendations',
+                ? 'Tap Edit to add source info or mark as a PACC / MindMate guide'
+                : 'Publish live & enable for Featured card',
             child: FilledButton(
               key: Key('approve_${item.id}'),
               style: InsightsAdminTheme.primaryActionStyle,
-              onPressed: onApprove,
-              child: _actionLabel(Icons.check_rounded, 'Approve'),
+              onPressed: busy ? null : onApprove,
+              child: _actionLabel(Icons.check_rounded, 'Publish'),
             ),
           ),
         ),
@@ -675,7 +1061,7 @@ class _InsightRow extends StatelessWidget {
         OutlinedButton(
           key: Key('toggle_active_${item.id}'),
           style: InsightsAdminTheme.secondaryActionStyle(),
-          onPressed: onToggleActive,
+          onPressed: busy ? null : onToggleActive,
           child: _actionLabel(
             item.isActive
                 ? Icons.visibility_off_outlined
@@ -691,7 +1077,7 @@ class _InsightRow extends StatelessWidget {
           style: InsightsAdminTheme.secondaryActionStyle(
             destructiveHover: !isArchived,
           ),
-          onPressed: onArchive,
+          onPressed: busy ? null : onArchive,
           child: _actionLabel(
             isArchived ? Icons.unarchive_outlined : Icons.archive_outlined,
             isArchived ? 'Restore' : 'Archive',
@@ -699,6 +1085,9 @@ class _InsightRow extends StatelessWidget {
         ),
       ),
     ];
+
+    final isCampusGuideWithoutUrl =
+        item.isInstitutionOriginal && item.validSourceUri == null;
 
     return Container(
       key: Key('insight_row_${item.id}'),
@@ -725,21 +1114,74 @@ class _InsightRow extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (needsProvenance) ...[
-                    const SizedBox(width: 10),
-                    InsightsStatusPill.needsProvenance(
+                  if (needsSource) ...[
+                    const SizedBox(width: 8),
+                    InsightsStatusPill.needsSourceInfo(
                       key: Key('needs_provenance_${item.id}'),
                     ),
                   ],
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 30,
+                    height: 30,
+                    child: PopupMenuButton<String>(
+                      key: Key('more_actions_${item.id}'),
+                      enabled: !busy,
+                      padding: EdgeInsets.zero,
+                      tooltip: 'More options',
+                      icon: const Icon(
+                        Icons.more_vert_rounded,
+                        size: 18,
+                        color: InsightsAdminColors.subtleMuted,
+                      ),
+                      onSelected: (choice) {
+                        if (choice == 'delete') onDelete();
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          key: Key('delete_${item.id}'),
+                          value: 'delete',
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.delete_outline_rounded,
+                                size: 18,
+                                color: InsightsAdminColors.dangerFg,
+                              ),
+                              SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Delete',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: InsightsAdminColors.dangerFg,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   InsightsStatusPill.active(item.isActive),
                   InsightsStatusPill.reviewStatus(status),
+                  if (busy)
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -757,7 +1199,31 @@ class _InsightRow extends StatelessWidget {
                   ),
                 ),
               ],
-              if (item.sourceTitle != null || item.sourceUrl != null) ...[
+              if (isCampusGuideWithoutUrl) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.verified_user_outlined,
+                      size: 13,
+                      color: InsightsAdminColors.activeFg,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        '${item.sourceTitle ?? 'PACC Wellness Team'} • Original campus guide',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: InsightsAdminColors.subtleMuted,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else if (item.sourceTitle != null || item.sourceUrl != null) ...[
                 const SizedBox(height: 6),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -773,7 +1239,9 @@ class _InsightRow extends StatelessWidget {
                     const SizedBox(width: 5),
                     Expanded(
                       child: Text(
-                        '${item.sourceTitle ?? 'Untitled source'} — ${item.sourceUrl ?? 'no link'}',
+                        item.sourceUrl != null
+                            ? '${item.sourceTitle ?? 'Untitled source'} — ${item.sourceUrl}'
+                            : item.sourceTitle ?? 'Untitled source',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -786,10 +1254,10 @@ class _InsightRow extends StatelessWidget {
                   ],
                 ),
               ],
-              if (needsProvenance) ...[
+              if (needsSource) ...[
                 const SizedBox(height: 6),
                 Text(
-                  'Needs: ${item.provenanceGaps.join(', ')}',
+                  'Missing: ${item.provenanceGaps.join(', ')} — tap Edit to add a source or mark as an original PACC / MindMate guide.',
                   style: const TextStyle(
                     fontSize: 11.5,
                     color: InsightsAdminColors.bodyMuted,
