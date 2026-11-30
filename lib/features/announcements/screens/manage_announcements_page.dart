@@ -209,6 +209,15 @@ class _ManageAnnouncementsPageState extends State<ManageAnnouncementsPage> {
                             label: Text('Video'),
                             side: BorderSide.none,
                           ),
+                        if (post.hasFacebookEmbed)
+                          Chip(
+                            avatar: const Icon(Icons.public, size: 16),
+                            label: Text(
+                              post.embedType?.label ?? 'Facebook Embed',
+                            ),
+                            backgroundColor: AdminColors.accentFaint,
+                            side: const BorderSide(color: AdminColors.border),
+                          ),
                         for (final role in post.audienceRoles)
                           Chip(
                             label: Text(role.label),
@@ -221,13 +230,18 @@ class _ManageAnnouncementsPageState extends State<ManageAnnouncementsPage> {
                       post.title,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      post.body,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (post.sourceUri != null) Text(post.sourceUri!.host),
+                    if (post.body.trim().isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        post.body,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                    if (post.sourceUri != null) ...[
+                      const SizedBox(height: 6),
+                      Text(post.sourceUri!.host),
+                    ],
                     const SizedBox(height: 8),
                     if (post.status != AnnouncementStatus.archived)
                       Wrap(

@@ -94,6 +94,31 @@ service firebase.storage {
       allow delete: if isOwner(userId);
     }
 
+    function canManageAnnouncements() {
+      return isVerifiedSignedIn()
+        && userDocExists()
+        && effectiveRole() in ['portalStaff', 'admin']
+        && userDoc().get('accountStatus', 'active') == 'active'
+        && (
+          effectiveRole() == 'admin'
+          || userDoc().get('staffAccountStatus', null) == null
+          || userDoc().get('staffAccountStatus', null) == 'approved'
+        );
+    }
+
+    match /announcement_media/{uploaderUid}/{fileName} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if canManageAnnouncements()
+        && request.auth.uid == uploaderUid
+        && fileName.matches('^cover_[0-9]+_[a-zA-Z0-9_-]{4,24}[.](jpg|jpeg|png|webp)$')
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('^image/(jpeg|png|webp)$');
+      allow delete: if canManageAnnouncements() && request.auth.uid == uploaderUid;
+    }
+
     match /testing_service_files/{userId}/{allPaths=**} {
       allow read, write: if false;
     }

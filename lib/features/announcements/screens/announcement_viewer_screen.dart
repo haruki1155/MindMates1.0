@@ -122,7 +122,13 @@ class _AnnouncementViewerScreenState extends State<AnnouncementViewerScreen> {
                         child: AnnouncementCard(
                           announcement: post,
                           fullScreen: true,
+                          autoLoadEmbed: true,
                           onOpenContent: widget.feed.loading
+                              ? null
+                              : post.sourceUri == null
+                              ? null
+                              : () => widget.onOpenSource(context, post),
+                          onOpenExternal: widget.feed.loading
                               ? null
                               : post.sourceUri == null
                               ? null

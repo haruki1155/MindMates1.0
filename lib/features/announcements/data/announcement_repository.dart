@@ -1,5 +1,9 @@
+import 'dart:math';
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import '../../../services/firebase/firebase_callable_router.dart';
 import '../models/announcement.dart';
 import '../../../models/profile_roles.dart';
@@ -38,11 +42,22 @@ typedef AnnouncementCall =
       String name,
       Map<String, dynamic> data,
     );
+typedef AnnouncementImageUpload =
+    Future<String> Function({
+      required Uint8List bytes,
+      required String extension,
+      required String contentType,
+    });
 
 class AnnouncementRepository {
-  AnnouncementRepository({this.fetch, this.call});
+  AnnouncementRepository({this.fetch, this.call, this.uploadImage});
   final AnnouncementFetch? fetch;
   final AnnouncementCall? call;
+  final AnnouncementImageUpload? uploadImage;
+
+  static const int maxCoverImageBytes = 5 * 1024 * 1024;
+  static const _nonceChars =
+      'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
   /// [audienceRole] is required so an unscoped published query cannot be built.
   Future<AnnouncementPage> loadPublished({
@@ -122,12 +137,52 @@ class AnnouncementRepository {
     'action': action.name,
     'post': ?post?.toJson(),
   });
-  Future<AnnouncementLinkPreview> previewLink(String url) async =>
+
+  Future<AnnouncementLinkPreview> previewLink(String urlOrEmbed) async =>
       AnnouncementLinkPreview.fromJson(
         await (call ?? _callFirebase)('previewAnnouncementLink', {
-          'url': url.trim(),
+          'url': urlOrEmbed.trim(),
         }),
       );
+
+  Future<String> uploadCoverImage({
+    required Uint8List bytes,
+    required String extension,
+    required String contentType,
+  }) async {
+    if (bytes.isEmpty) {
+      throw ArgumentError('Selected image file is empty.');
+    }
+    if (bytes.length > maxCoverImageBytes) {
+      throw ArgumentError('Cover image must be 5 MB or smaller.');
+    }
+    final cleanExt = extension.toLowerCase().replaceAll('.', '');
+    if (!const ['jpg', 'jpeg', 'png', 'webp'].contains(cleanExt)) {
+      throw ArgumentError('Use a JPG, PNG, or WebP image.');
+    }
+    if (uploadImage != null) {
+      return uploadImage!(
+        bytes: bytes,
+        extension: cleanExt,
+        contentType: contentType,
+      );
+    }
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid.isEmpty) {
+      throw StateError('Sign in to upload a cover image.');
+    }
+    final rng = Random.secure();
+    final nonce = List.generate(
+      10,
+      (_) => _nonceChars[rng.nextInt(_nonceChars.length)],
+    ).join();
+    final fileName =
+        'cover_${DateTime.now().millisecondsSinceEpoch}_$nonce.$cleanExt';
+    final ref = FirebaseStorage.instance.ref('announcement_media/$uid/$fileName');
+    await ref.putData(bytes, SettableMetadata(contentType: contentType));
+    return ref.getDownloadURL();
+  }
+
   Future<Map<String, dynamic>> _callFirebase(
     String name,
     Map<String, dynamic> data,

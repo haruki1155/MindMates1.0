@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/announcements/data/announcement_repository.dart';
 import 'package:mind_mates/features/announcements/models/announcement.dart';
 import 'package:mind_mates/features/announcements/screens/announcements_screen.dart';
+import 'package:mind_mates/features/announcements/widgets/facebook_embed_view.dart';
 import 'package:mind_mates/models/profile_roles.dart';
 
 Announcement post(String id, {bool link = false}) => Announcement.fromJson(id, {
@@ -410,4 +411,102 @@ void main() {
     expect(queries.single.audienceRole, PopulationRole.teaching);
     expect(find.text('Post one'), findsOneWidget);
   });
+
+  testWidgets(
+    'Facebook embedded posts auto-load top 3 inline, lazy-load later ones, and launch externally',
+    (tester) async {
+      FacebookEmbedView.testBuilder =
+          (
+            _, {
+            required embedUrl,
+            required sourceUrl,
+            required embedType,
+            required height,
+            onOpenExternal,
+          }) => Container(
+            key: ValueKey('embed-$sourceUrl'),
+            height: 60,
+            alignment: Alignment.center,
+            child: Text('Embedded: $sourceUrl'),
+          );
+      addTearDown(() => FacebookEmbedView.testBuilder = null);
+
+      Announcement fbPost(int n) => Announcement.fromJson('fb-$n', {
+        'kind': 'link',
+        'postType': 'announcement',
+        'title': 'FB Update $n',
+        'body': '',
+        'sourceUrl': 'https://www.facebook.com/UCUPACC/posts/pfbid0$n',
+        'embedProvider': 'facebook',
+        'embedType': 'post',
+        'embedUrl':
+            'https://www.facebook.com/plugins/post.php?href=https%3A%2F%2Fwww.facebook.com%2FUCUPACC%2Fposts%2Fpfbid0$n&show_text=true&width=500',
+        'status': 'published',
+        'publishedAt': DateTime.utc(2026, 11, 14),
+      });
+
+      final opened = <Uri>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnnouncementsScreen(
+            populationRole: PopulationRole.student,
+            repository: AnnouncementRepository(
+              fetch: (_) async => [fbPost(1), fbPost(2), fbPost(3), fbPost(4)],
+            ),
+            launcher: (uri) async {
+              opened.add(uri);
+              return true;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // First Facebook post loads inline immediately and can open externally.
+      expect(
+        find.byKey(
+          const ValueKey('embed-https://www.facebook.com/UCUPACC/posts/pfbid01'),
+        ),
+        findsOneWidget,
+      );
+      await tester.scrollUntilVisible(
+        find.text('Open on Facebook').first,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Open on Facebook').first);
+      await tester.pumpAndSettle();
+      expect(
+        opened.single.toString(),
+        'https://www.facebook.com/UCUPACC/posts/pfbid01',
+      );
+
+      // 4th Facebook post stays lazy until user taps "Load post".
+      await tester.scrollUntilVisible(
+        find.text('FB Update 4'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const ValueKey('embed-https://www.facebook.com/UCUPACC/posts/pfbid04'),
+        ),
+        findsNothing,
+      );
+      await tester.scrollUntilVisible(
+        find.text('Load post'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Load post'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const ValueKey('embed-https://www.facebook.com/UCUPACC/posts/pfbid04'),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 }

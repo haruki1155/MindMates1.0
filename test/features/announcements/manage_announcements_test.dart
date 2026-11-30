@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -6,6 +7,7 @@ import 'package:mind_mates/features/announcements/data/announcement_repository.d
 import 'package:mind_mates/features/announcements/models/announcement.dart';
 import 'package:mind_mates/features/announcements/screens/manage_announcements_page.dart';
 import 'package:mind_mates/features/announcements/widgets/announcement_editor.dart';
+import 'package:mind_mates/features/announcements/widgets/facebook_embed_view.dart';
 
 void main() {
   Finder source() => find.widgetWithText(TextFormField, 'Source link');
@@ -553,5 +555,119 @@ void main() {
     expect(find.text('Student'), findsNothing);
     expect(find.text('Placements'), findsNothing);
     expect(find.textContaining('Career guidance'), findsNothing);
+  });
+
+  testWidgets(
+    'pasting Facebook embed iframe extracts URL, previews live embed, and publishes with optional description',
+    (tester) async {
+      FacebookEmbedView.testBuilder =
+          (
+            _, {
+            required embedUrl,
+            required sourceUrl,
+            required embedType,
+            required height,
+            onOpenExternal,
+          }) => Container(
+            key: const ValueKey('mock-fb-embed'),
+            height: 80,
+            alignment: Alignment.center,
+            child: Text('Mock FB ${embedType.name}: $sourceUrl'),
+          );
+      addTearDown(() => FacebookEmbedView.testBuilder = null);
+
+      final saves = <Map<String, dynamic>>[];
+      final repo = AnnouncementRepository(
+        call: (name, data) async {
+          if (name == 'previewAnnouncementLink') {
+            return {
+              'available': true,
+              'metadataAvailable': false,
+              'sourceUrl': 'https://www.facebook.com/UCUPACC/posts/pfbid0123',
+              'embedProvider': 'facebook',
+              'embedType': 'post',
+              'embedUrl':
+                  'https://www.facebook.com/plugins/post.php?href=https%3A%2F%2Fwww.facebook.com%2FUCUPACC%2Fposts%2Fpfbid0123&show_text=true&width=500',
+              'notice': 'Live Facebook embed is ready below.',
+            };
+          }
+          saves.add(data);
+          return {'id': 'fb-post-1', 'revision': 1};
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: AnnouncementEditor(repository: repo)),
+      );
+      await tapVisible(tester, find.text('Linked post'));
+      await tester.pumpAndSettle();
+
+      const iframeCode =
+          '<iframe src="https://www.facebook.com/plugins/post.php?href=https%3A%2F%2Fwww.facebook.com%2FUCUPACC%2Fposts%2Fpfbid0123%3Ffbclid%3Dxyz&amp;show_text=true&amp;width=500" width="500" height="600"></iframe>';
+      await enterVisibleText(tester, source(), iframeCode);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('mock-fb-embed')), findsOneWidget);
+      expect(
+        find.text(
+          'Mock FB post: https://www.facebook.com/UCUPACC/posts/pfbid0123',
+        ),
+        findsOneWidget,
+      );
+
+      // Fill only Title (leave Description blank — optional for Facebook embeds).
+      await enterVisibleText(
+        tester,
+        find.widgetWithText(TextFormField, 'Title'),
+        'PACC Wellness Fair',
+      );
+      await publish(tester);
+
+      final savedPost = saves.single['post'] as Map;
+      expect(savedPost['title'], 'PACC Wellness Fair');
+      expect(savedPost['body'], '');
+      expect(
+        savedPost['sourceUrl'],
+        'https://www.facebook.com/UCUPACC/posts/pfbid0123',
+      );
+      expect(savedPost['embedProvider'], 'facebook');
+      expect(savedPost['embedType'], 'post');
+    },
+  );
+
+  testWidgets('upload cover image populates imageUrl from repository', (
+    tester,
+  ) async {
+    var uploadedExt = '';
+    final repo = AnnouncementRepository(
+      uploadImage:
+          ({required bytes, required extension, required contentType}) async {
+            uploadedExt = extension;
+            return 'https://firebasestorage.googleapis.com/v0/b/test/o/cover.png?alt=media';
+          },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AnnouncementEditor(
+          repository: repo,
+          pickCoverImage: () async => PickedAnnouncementImage(
+            bytes: Uint8List.fromList([137, 80, 78, 71]),
+            name: 'poster.png',
+            mimeType: 'image/png',
+          ),
+        ),
+      ),
+    );
+    await tapVisible(tester, find.text('Upload cover image'));
+    await tester.pumpAndSettle();
+
+    expect(uploadedExt, 'png');
+    expect(
+      find.text(
+        'https://firebasestorage.googleapis.com/v0/b/test/o/cover.png?alt=media',
+      ),
+      findsOneWidget,
+    );
   });
 }
