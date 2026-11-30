@@ -26,6 +26,7 @@ class AppNotificationService {
     void Function(String inquiryId)? onInquiryOpened,
     void Function(String reminderType)? onSelfCareReminderOpened,
     void Function(String postId, String? forumTopic)? onForumOpened,
+    void Function(String announcementId)? onAnnouncementOpened,
     void Function(RemoteMessage message)? onForegroundMessage,
   }) async {
     final settings = await _instance.requestPermission();
@@ -51,6 +52,7 @@ class AppNotificationService {
         onInquiryOpened: onInquiryOpened,
         onSelfCareReminderOpened: onSelfCareReminderOpened,
         onForumOpened: onForumOpened,
+        onAnnouncementOpened: onAnnouncementOpened,
       );
     });
     final initial = await _instance.getInitialMessage();
@@ -61,6 +63,7 @@ class AppNotificationService {
         onInquiryOpened: onInquiryOpened,
         onSelfCareReminderOpened: onSelfCareReminderOpened,
         onForumOpened: onForumOpened,
+        onAnnouncementOpened: onAnnouncementOpened,
       );
     }
     await _foregroundSubscription?.cancel();
@@ -76,9 +79,16 @@ class AppNotificationService {
     void Function(String inquiryId)? onInquiryOpened,
     void Function(String reminderType)? onSelfCareReminderOpened,
     void Function(String postId, String? forumTopic)? onForumOpened,
+    void Function(String announcementId)? onAnnouncementOpened,
   }) {
-    final postId = message.data['postId']?.toString().trim() ?? '';
     final type = message.data['type']?.toString().trim().toLowerCase() ?? '';
+    final announcementId =
+        message.data['announcementId']?.toString().trim() ?? '';
+    if (announcementId.isNotEmpty || type.startsWith('announcement_')) {
+      onAnnouncementOpened?.call(announcementId);
+      return;
+    }
+    final postId = message.data['postId']?.toString().trim() ?? '';
     if (postId.isNotEmpty || type.startsWith('forum_')) {
       final forumTopic = message.data['forumTopic']?.toString().trim();
       onForumOpened?.call(

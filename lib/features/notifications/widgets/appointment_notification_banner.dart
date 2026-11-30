@@ -74,6 +74,13 @@ void showAppointmentNotificationBanner(
 
 ({IconData icon, Color color, bool actionRequired}) _styleFor(String text) {
   final value = text.toLowerCase();
+  if (value.contains('announcement') || value.contains('pacc information')) {
+    return (
+      icon: Icons.campaign_outlined,
+      color: const Color(0xFFC88A00),
+      actionRequired: false,
+    );
+  }
   if (value.contains('reschedule') || value.contains('schedule change')) {
     return (
       icon: Icons.event_repeat_outlined,

@@ -2,10 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/app_notification_model.dart';
+import '../../../models/profile_roles.dart';
 import '../../../providers/appointment_provider.dart';
+import '../../../providers/user_provider.dart';
 import '../../../repositories/inquiry_repository.dart';
 import '../../../repositories/notification_repository.dart';
 import '../../../routes/route_names.dart';
+import '../../announcements/data/announcement_repository.dart';
+import '../../announcements/screens/announcements_screen.dart';
 import '../../counseling/screens/student_inquiries_screen.dart';
 import '../../counseling/widgets/appointment_details_sheet.dart';
 
@@ -25,11 +29,13 @@ class NotificationsScreen extends StatelessWidget {
     super.key,
     this.repository,
     this.inquiryRepository,
+    this.announcementRepository,
   });
 
   final String userId;
   final NotificationRepository? repository;
   final InquiryRepository? inquiryRepository;
+  final AnnouncementRepository? announcementRepository;
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +187,26 @@ class NotificationsScreen extends StatelessWidget {
                   onTap: () async {
                     if (!item.isRead) await source.markRead(item.id);
                     if (!context.mounted) return;
+                    if (item.isAnnouncement) {
+                      PopulationRole? role;
+                      try {
+                        role = context
+                            .read<UserProvider>()
+                            .user
+                            ?.effectivePopulationRole;
+                      } catch (_) {
+                        role = null;
+                      }
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => AnnouncementsScreen(
+                            populationRole: role,
+                            repository: announcementRepository,
+                          ),
+                        ),
+                      );
+                      return;
+                    }
                     if (item.isForum) {
                       Navigator.of(context).pushNamed(
                         RouteNames.secretChat,
@@ -265,7 +291,7 @@ class _NotificationEmptyState extends StatelessWidget {
           ),
           SizedBox(height: 8),
           Text(
-            'Appointment confirmations, Forum activity,\nschedule changes, and reminders will appear here.',
+            'Announcements, appointment confirmations, Forum activity,\nschedule changes, and reminders will appear here.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 14,
@@ -281,6 +307,9 @@ class _NotificationEmptyState extends StatelessWidget {
 
 IconData _notificationIcon(AppNotificationModel item) {
   final type = item.type.toLowerCase();
+  if (type.startsWith('announcement_') || item.isAnnouncement) {
+    return Icons.campaign_outlined;
+  }
   if (type == 'forum_reaction') return Icons.favorite_rounded;
   if (type == 'forum_comment') return Icons.mode_comment_outlined;
   if (type == 'forum_post' || item.isForum) return Icons.forum_outlined;
@@ -296,6 +325,9 @@ IconData _notificationIcon(AppNotificationModel item) {
 
 Color _notificationColor(AppNotificationModel item) {
   final type = item.type.toLowerCase();
+  if (type.startsWith('announcement_') || item.isAnnouncement) {
+    return const Color(0xFFC88A00);
+  }
   if (type == 'forum_reaction') return const Color(0xFFD9466E);
   if (type == 'forum_comment') return const Color(0xFFC27803);
   if (type == 'forum_post' || item.isForum) return const Color(0xFF1D6F63);

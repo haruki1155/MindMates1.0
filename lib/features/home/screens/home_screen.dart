@@ -190,6 +190,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onInquiryOpened: _openInquiryFromNotification,
               onSelfCareReminderOpened: _openSelfCareReminderFromNotification,
               onForumOpened: _openForumFromNotification,
+              onAnnouncementOpened: _openAnnouncementFromNotification,
               onForegroundMessage: _showForegroundNotification,
             )
             .catchError((_) {});
@@ -266,10 +267,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  void _openAnnouncementFromNotification(String announcementId) {
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AnnouncementsScreen(
+          populationRole: _readProviderOrNull<UserProvider>(
+            context,
+          )?.user?.effectivePopulationRole,
+        ),
+      ),
+    );
+  }
+
   void _showForegroundNotification(RemoteMessage message) {
     if (!mounted) return;
     final title = message.notification?.title ?? 'MindMate update';
     final body = message.notification?.body ?? 'You have a new notification.';
+    final announcementId =
+        message.data['announcementId']?.toString().trim() ?? '';
     final postId = message.data['postId']?.toString().trim() ?? '';
     final forumTopic = message.data['forumTopic']?.toString().trim();
     final inquiryId = message.data['inquiryId']?.toString().trim() ?? '';
@@ -280,10 +296,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final reminderAction = selfCareReminderActionForMessage(context, message);
     final eventId =
         message.messageId ??
-        '$postId|$appointmentId|$inquiryId|$reminderType|$title|$body';
+        '$announcementId|$postId|$appointmentId|$inquiryId|$reminderType|$title|$body';
     if (!_shownForegroundEvents.add(eventId)) return;
     VoidCallback? onView;
-    if (postId.isNotEmpty || reminderType.startsWith('forum_')) {
+    if (announcementId.isNotEmpty ||
+        reminderType.startsWith('announcement_')) {
+      onView = () => _openAnnouncementFromNotification(announcementId);
+    } else if (postId.isNotEmpty || reminderType.startsWith('forum_')) {
       onView = () => _openForumFromNotification(postId, forumTopic);
     } else if (inquiryId.isNotEmpty) {
       onView = () => _openInquiryFromNotification(inquiryId);
