@@ -537,7 +537,22 @@ class _AnnouncementEditorState extends State<AnnouncementEditor> {
         action: action,
         post: _buildInput(),
       );
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) {
+        final wasPublished =
+            widget.announcement?.status == AnnouncementStatus.published;
+        final feedback = switch (action) {
+          AnnouncementAction.publish =>
+            wasPublished
+                ? 'Announcement changes published.'
+                : 'Announcement published. Eligible app users will be notified.',
+          AnnouncementAction.saveDraft => 'Announcement draft saved.',
+          AnnouncementAction.archive => 'Announcement archived.',
+        };
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(feedback)));
+        Navigator.of(context).pop(true);
+      }
     } catch (error) {
       if (mounted) {
         setState(

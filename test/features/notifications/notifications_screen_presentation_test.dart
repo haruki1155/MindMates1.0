@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_mates/features/announcements/data/announcement_repository.dart';
+import 'package:mind_mates/features/announcements/models/announcement.dart';
 import 'package:mind_mates/features/notifications/screens/notifications_screen.dart';
 import 'package:mind_mates/models/app_notification_model.dart';
 import 'package:mind_mates/models/student_inquiry_model.dart';
@@ -214,6 +216,52 @@ void main() {
       expect(find.text(target), findsOneWidget);
     });
   }
+
+  testWidgets(
+    'tapping announcement notification marks read and opens AnnouncementsScreen',
+    (tester) async {
+      final repository = _MemoryNotificationsRepository([
+        AppNotificationModel(
+          id: 'announcement_ann-1_user_1',
+          userId: 'user_1',
+          title: 'New PACC Announcement',
+          body: 'Wellness Fair — Join us this Friday.',
+          type: 'announcement_published',
+          announcementId: 'ann-1',
+          createdAt: DateTime(2026, 11, 30, 9),
+        ),
+      ]);
+      final announcementRepo = AnnouncementRepository(
+        fetch: (_) async => [
+          Announcement.fromJson('ann-1', {
+            'kind': 'original',
+            'title': 'Wellness Fair',
+            'body': 'Join us this Friday.',
+            'status': 'published',
+          }),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NotificationsScreen(
+            userId: 'user_1',
+            repository: repository,
+            announcementRepository: announcementRepo,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.campaign_outlined), findsOneWidget);
+      await tester.tap(find.text('New PACC Announcement'));
+      await tester.pumpAndSettle();
+
+      expect(repository.markedIds, ['announcement_ann-1_user_1']);
+      expect(find.text('Announcements'), findsOneWidget);
+      expect(find.text('Updates from PACC'), findsOneWidget);
+    },
+  );
 }
 
 Widget _app(_MemoryNotificationsRepository repository, {double scale = 1}) {

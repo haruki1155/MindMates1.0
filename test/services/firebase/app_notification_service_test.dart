@@ -73,4 +73,15 @@ void main() {
       'forum_post:post_42:academic_stress',
     ]);
   });
+
+  test('announcement notifications dispatch announcementId cleanly', () {
+    final opened = <String>[];
+    AppNotificationService.dispatchOpenedMessage(
+      const RemoteMessage(
+        data: {'type': 'announcement_published', 'announcementId': 'ann_99'},
+      ),
+      onAnnouncementOpened: (id) => opened.add(id),
+    );
+    expect(opened, ['ann_99']);
+  });
 }

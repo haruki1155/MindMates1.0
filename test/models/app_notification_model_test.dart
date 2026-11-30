@@ -50,5 +50,21 @@ void main() {
       expect(notification.resolvedAt, isNotNull);
       expect(notification.expiresAt, isNotNull);
     });
+
+    test('parses published announcement notifications accurately', () {
+      final notification = AppNotificationModel.fromJson({
+        'userId': 'student-1',
+        'title': 'New PACC Announcement',
+        'body': 'Wellness Fair — Join us this Friday.',
+        'type': 'announcement_published',
+        'announcementId': 'ann-42',
+        'createdAt': '2026-11-30T09:00:00.000Z',
+      }, id: 'announcement_ann-42_student-1');
+
+      expect(notification.announcementId, 'ann-42');
+      expect(notification.isAnnouncement, isTrue);
+      expect(notification.isForum, isFalse);
+      expect(notification.isRead, isFalse);
+    });
   });
 }

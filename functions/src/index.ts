@@ -1,5 +1,6 @@
 import {counselorStamp, handleAppointmentAgreement} from "./appointment_agreement";
 export {saveAnnouncement, previewAnnouncementLink} from "./announcements_callable";
+export {notifyOnAnnouncementPublished} from "./announcement_notifications";
 export {acknowledgeInquiry, escalateInquiry, reassignInquiry, resolveInquiry, routeExistingInquiries, setInquiryStatus} from "./inquiry_routing_service";
 import {routeInquiry, syncInquiryStatusProjection} from "./inquiry_routing_service";
 export {replyToInquiry, setInquirySla, takeOverInquiry} from "./inquiry_sla_service";
@@ -3010,7 +3011,7 @@ export const sendAppointmentNotification = onDocumentCreated(
   async (event) => {
     const notification = event.data?.data();
     const notificationType = String(notification?.type ?? "");
-    if (!notification || !(notificationType === "inquiry" || notificationType.startsWith("appointment") || notificationType.startsWith("reschedule") || notificationType === "mind_aid_emergency" || notificationType === "mood_reminder" || notificationType === "breathing_reminder" || notificationType.startsWith("forum_"))) return;
+    if (!notification || !(notificationType === "inquiry" || notificationType.startsWith("appointment") || notificationType.startsWith("reschedule") || notificationType === "mind_aid_emergency" || notificationType === "mood_reminder" || notificationType === "breathing_reminder" || notificationType.startsWith("forum_") || notificationType.startsWith("announcement_"))) return;
     if (notificationType === "appointment_reminder" || notification.expectedStatus) {
       await deliverCurrentAppointmentNotification(event.data!.ref);
       return;
@@ -3034,6 +3035,7 @@ export const sendAppointmentNotification = onDocumentCreated(
         emergencyAlertId: String(notification.emergencyAlertId ?? ""),
         postId: String(notification.postId ?? ""),
         forumTopic: String(notification.forumTopic ?? ""),
+        announcementId: String(notification.announcementId ?? ""),
       },
     });
     const invalid = result.responses

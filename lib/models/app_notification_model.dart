@@ -11,6 +11,7 @@ class AppNotificationModel {
     this.appointmentId,
     this.inquiryId,
     this.emergencyAlertId,
+    this.announcementId,
     this.postId,
     this.forumTopic,
     this.audience,
@@ -30,6 +31,7 @@ class AppNotificationModel {
   final String? appointmentId;
   final String? inquiryId;
   final String? emergencyAlertId;
+  final String? announcementId;
   final String? postId;
   final String? forumTopic;
   final String? audience;
@@ -41,6 +43,8 @@ class AppNotificationModel {
 
   bool get isRead => readAt != null;
   bool get isArchived => archivedAt != null;
+  bool get isAnnouncement =>
+      type.toLowerCase().startsWith('announcement_') || announcementId != null;
   bool get isForum => type.toLowerCase().startsWith('forum_') || postId != null;
 
   factory AppNotificationModel.fromJson(
@@ -55,6 +59,7 @@ class AppNotificationModel {
     appointmentId: _text(json['appointmentId']),
     inquiryId: _text(json['inquiryId']),
     emergencyAlertId: _text(json['emergencyAlertId']),
+    announcementId: _text(json['announcementId']),
     postId: _text(json['postId']),
     forumTopic: _text(json['forumTopic']),
     audience: _text(json['audience']),
