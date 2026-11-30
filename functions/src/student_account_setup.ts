@@ -101,11 +101,19 @@ export async function startAccountSetup(request: Req, deps: SetupDeps = defaultS
   const emailHash = recoveryEmailHash(email);
   try {
     await db().runTransaction(async (transaction) => {
-      const [live, emailReservation] = await Promise.all([
-        transaction.get(rosterRef), transaction.get(db().collection(RECOVERY_EMAILS).doc(emailHash)),
+      const [live, emailReservation, existingPending] = await Promise.all([
+        transaction.get(rosterRef),
+        transaction.get(db().collection(RECOVERY_EMAILS).doc(emailHash)),
+        transaction.get(db().collection(CLAIM_PENDING).where("studentKey", "==", input.studentKey).limit(1)),
       ]);
       if (!eligible(live.data()) || !claimIdentityMatches(input, live.data()!)) throw mismatch();
       if (emailReservation.exists && emailReservation.data()?.uid !== uid) throw emailUnusable();
+      const activeConflict = existingPending.docs.find((doc) => {
+        if (doc.id === uid) return false;
+        const exp = doc.data()?.expiresAt instanceof Timestamp ? doc.data().expiresAt.toMillis() : 0;
+        return exp > now;
+      });
+      if (activeConflict) throw inProgress();
       transaction.create(db().collection(CLAIM_PENDING).doc(uid), {
         uid, studentKey: input.studentKey, identity, createdAt: FieldValue.serverTimestamp(),
         expiresAt: Timestamp.fromMillis(now + PENDING_WINDOW_MS),
@@ -146,19 +154,26 @@ async function createSetupUser(
   const occupant = await getAuth().getUserByEmail(alias).catch(() => null);
   if (!occupant) throw unavailableRecord();
   const pendingRef = db().collection(CLAIM_PENDING).doc(occupant.uid);
-  const [pendingSnap, contactSnap] = await Promise.all([pendingRef.get(), db().collection(RECOVERY_CONTACTS).doc(occupant.uid).get()]);
-  const pending = pendingSnap.data();
-  // The system's own setup for this Student ID is recognised by its pending record, or, once the TTL policy has
-  // removed that record, by the recovery contact created with it. Anything else is an unrelated account.
-  const ownSetup = pending ? pending.studentKey === key : contactSnap.data()?.studentKey === key;
-  if (!ownSetup) throw unavailableRecord();
-  const expiresAt = pending?.expiresAt instanceof Timestamp ? pending.expiresAt.toMillis() : 0;
-  if (expiresAt > now) throw inProgress();
+  const contactRef = db().collection(RECOVERY_CONTACTS).doc(occupant.uid);
+  const profileRef = db().collection("users").doc(occupant.uid);
+  const reservationRef = db().collection("student_id_reservations").doc(key);
 
-  const [profile, reservation] = await Promise.all([
-    db().collection("users").doc(occupant.uid).get(), db().collection("student_id_reservations").doc(key).get(),
-  ]);
-  if (profile.exists || reservation.data()?.userId === occupant.uid) throw unavailableRecord();
+  // Read all four documents in a single transaction so a concurrent setup's
+  // atomic commit can never be observed in a torn state (e.g. missing
+  // CLAIM_PENDING while seeing RECOVERY_CONTACTS).
+  await db().runTransaction(async (transaction) => {
+    const [pendingSnap, contactSnap, profile, reservation] = await transaction.getAll(
+      pendingRef, contactRef, profileRef, reservationRef,
+    );
+    const pending = pendingSnap.data();
+    // The system's own setup for this Student ID is recognised by its pending record, or, once the TTL policy has
+    // removed that record, by the recovery contact created with it. Anything else is an unrelated account.
+    const ownSetup = pending ? pending.studentKey === key : contactSnap.data()?.studentKey === key;
+    if (!ownSetup) throw unavailableRecord();
+    const expiresAt = pending?.expiresAt instanceof Timestamp ? pending.expiresAt.toMillis() : 0;
+    if (expiresAt > now) throw inProgress();
+    if (profile.exists || reservation.data()?.userId === occupant.uid) throw unavailableRecord();
+  });
 
   // Free the alias first (so a failure can never leave it stuck), then release the abandoned setup's records.
   await getAuth().deleteUser(occupant.uid).catch((e) => {
