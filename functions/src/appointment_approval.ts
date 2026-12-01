@@ -7,12 +7,12 @@
 export type ApprovalScopeReason = "missing_college" | "unverified_profile" | "unknown_college" | "no_eligible_counselor";
 
 export type ApprovalScope = {
-  scope: "college" | "exception";
+  scope: "college" | "employee" | "exception";
   collegeId: string;
   reason: ApprovalScopeReason | null;
 };
 
-export type ApprovalMode = "college" | "admin_triage" | "admin_override";
+export type ApprovalMode = "college" | "employee" | "admin_triage" | "admin_override";
 
 export type ApprovalAuthority = {
   mode: ApprovalMode;
@@ -34,6 +34,41 @@ export class ApprovalError extends Error {
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
+export function isEmployeeProfile(profile: Record<string, unknown> | null | undefined): boolean {
+  if (!profile) return false;
+  for (const field of [profile.populationRole, profile.declaredRole, profile.role]) {
+    if (typeof field !== "string" || !field.trim()) continue;
+    const normalized = field.trim().toLowerCase().replace(/[\s_-]+/g, "");
+    if (normalized === "student") return false;
+    if (
+      normalized === "teaching" ||
+      normalized === "faculty" ||
+      normalized === "teachingpersonnel" ||
+      normalized === "nonteaching" ||
+      normalized === "staff" ||
+      normalized === "nonteachingpersonnel"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function hasAssignedColleges(assignedCollegeIds: unknown): boolean {
+  return Array.isArray(assignedCollegeIds) &&
+    assignedCollegeIds.some((id) => typeof id === "string" && ID.test(id.trim()));
+}
+
+export function appointmentCounselorScope(
+  profile: Record<string, unknown> | null | undefined,
+  collegeId: string,
+  verificationStatus: string,
+): "college" | "employee" {
+  return isEmployeeProfile(profile) && !collegeId.trim() && verificationStatus.trim() === "verified"
+    ? "employee"
+    : "college";
+}
+
 /** Approved, active, email-verified counselor (same gates as requireStaff). */
 export function isEligibleCounselor(profile: Record<string, unknown>, auth: AuthState): boolean {
   if (!auth || auth.disabled || !auth.emailVerified) return false;
@@ -50,6 +85,13 @@ export function decideApprovalScope(input: {
 }): ApprovalScope {
   const exception = (reason: ApprovalScopeReason, collegeId = ""): ApprovalScope => ({scope: "exception", collegeId, reason});
   const collegeId = typeof input.student?.collegeId === "string" ? input.student.collegeId.trim() : "";
+  if (input.student && !collegeId && isEmployeeProfile(input.student)) {
+    if (input.student.verificationStatus !== "verified") return exception("unverified_profile");
+    const served = input.counselors.some(({profile, auth}) =>
+      hasAssignedColleges(profile.assignedCollegeIds) && isEligibleCounselor(profile, auth));
+    if (!served) return exception("no_eligible_counselor");
+    return {scope: "employee", collegeId: "", reason: null};
+  }
   if (!input.student || !ID.test(collegeId)) return exception("missing_college");
   if (input.student.verificationStatus !== "verified") return exception("unverified_profile");
   if (!input.collegeExists) return exception("unknown_college");
@@ -72,6 +114,12 @@ export function decideApprovalAuthority(input: {
   if (actor.role === "counselor") {
     if (scope.scope === "exception") {
       throw new ApprovalError("needs_triage", "This appointment needs administrative review because its college cannot be confirmed or has no assigned counselor.");
+    }
+    if (scope.scope === "employee") {
+      if (!hasAssignedColleges(actor.assignedCollegeIds)) {
+        throw new ApprovalError("wrong_college", "Only counselors with active college assignments can act on employee appointments.");
+      }
+      return {mode: "employee", collegeId: "", scopeReason: null, exceptionReason: null};
     }
     const serves = Array.isArray(actor.assignedCollegeIds) && actor.assignedCollegeIds.includes(scope.collegeId);
     if (!serves) throw new ApprovalError("wrong_college", "Only counselors assigned to this student's college can act on this appointment.");

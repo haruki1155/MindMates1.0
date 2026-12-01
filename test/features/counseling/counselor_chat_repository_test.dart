@@ -283,4 +283,50 @@ void main() {
       reply.toDate(),
     );
   });
+
+  test(
+    'non-teaching and teaching employees without collegeId send without triggering student college repair',
+    () async {
+      final db = TestFirestore();
+      db.documents['users/non-teaching-1'] = {
+        'populationRole': 'nonTeaching',
+        'name': 'Elena Cruz',
+      };
+      db.documents['users/teaching-1'] = {
+        'populationRole': 'teaching',
+        'collegeId': '',
+        'name': 'Jose Rizal',
+      };
+      db.documents['users/teaching-college'] = {
+        'populationRole': 'teaching',
+        'collegeId': 'college-cite',
+        'name': 'Maria Santos',
+      };
+      final auth = TestAuth();
+      final repo = FirestoreCounselorChatRepository(firestore: db, auth: auth);
+
+      auth.signedIn = 'non-teaching-1';
+      await repo.send('non-teaching-1', 'm1', 'I need clarification.');
+      expect(
+        db.documents['counselor_threads/non-teaching-1']!['collegeId'],
+        '',
+      );
+      expect(
+        db.documents['counselor_threads/non-teaching-1']!['studentName'],
+        'Elena Cruz',
+      );
+
+      auth.signedIn = 'teaching-1';
+      await repo.send('teaching-1', 'm2', 'Noted.');
+      expect(db.documents['counselor_threads/teaching-1']!['collegeId'], '');
+
+      auth.signedIn = 'teaching-college';
+      await repo.send('teaching-college', 'm3', 'Noted.');
+      expect(
+        db.documents['counselor_threads/teaching-college']!['collegeId'],
+        'college-cite',
+      );
+      expect(db.committedMessages, 3);
+    },
+  );
 }

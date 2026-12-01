@@ -18,7 +18,8 @@ class AppointmentApprovalItem {
   final bool pendingStudentProposal;
   final String collegeId;
 
-  /// `college` (assigned counselors decide) or `exception` (super-admin triage).
+  /// `college` (assigned counselors decide), `employee` (active PACC counselors
+  /// decide), or `exception` (super-admin triage).
   final String scope;
   final String? reason;
 
@@ -30,7 +31,9 @@ class AppointmentApprovalItem {
     'unknown_college' => 'College not found in the catalogue',
     'no_eligible_counselor' =>
       'No eligible counselor is assigned to this college',
-    _ => 'Assigned college counselors decide',
+    _ => scope == 'employee'
+        ? 'Eligible PACC counselors decide'
+        : 'Assigned college counselors decide',
   };
 
   factory AppointmentApprovalItem.fromJson(Map<String, dynamic> json) {

@@ -88,6 +88,60 @@ void main() {
     });
   });
 
+  group('AuthRepository employee number and email sign-in', () {
+    test('accepts only 7-character 3-letter + 4-digit Employee Nos.', () {
+      expect(AuthRepository.isValidEmployeeNumber('JOT1234'), isTrue);
+      expect(AuthRepository.isValidEmployeeNumber(' jot1234 '), isTrue);
+      expect(AuthRepository.normalizeEmployeeNumber(' jot1234 '), 'JOT1234');
+      for (final bad in [
+        '',
+        'JO1234',
+        'JOT123',
+        'JOT12345',
+        'JOT-1234',
+        '1234JOT',
+        '20260001',
+        'EMP-001',
+      ]) {
+        expect(AuthRepository.isValidEmployeeNumber(bad), isFalse, reason: bad);
+      }
+    });
+
+    test('signIn accepts any valid non-synthetic email directly', () async {
+      String? capturedEmail;
+      final repository = AuthRepository(
+        AuthService(),
+        emailSignIn: ({required email, required password}) async {
+          capturedEmail = email;
+          throw firebase_auth.FirebaseAuthException(code: 'wrong-password');
+        },
+      );
+
+      await expectLater(
+        repository.signIn(schoolId: ' Employee@Gmail.com ', password: 'secret'),
+        throwsA(isA<firebase_auth.FirebaseAuthException>()),
+      );
+      expect(capturedEmail, 'employee@gmail.com');
+    });
+
+    test('signIn rejects synthetic alias emails in the employee path', () async {
+      final repository = AuthRepository(AuthService());
+      await expectLater(
+        repository.signIn(
+          schoolId: '20260001@students.mindmate.local',
+          password: 'secret',
+        ),
+        throwsA(
+          isA<firebase_auth.FirebaseAuthException>().having(
+            (e) => e.code,
+            'code',
+            'invalid-credential',
+          ),
+        ),
+      );
+    });
+  });
+
   group('AuthRepository institutional email classification', () {
     test('recognizes only the exact UCU domain as teaching personnel', () {
       expect(

@@ -109,6 +109,7 @@ import {
 } from "./appointment_reminders";
 import {createSelfCareReminderIfDue} from "./self_care_reminders";
 import {appointmentBookingPolicy, bookingPolicyViolation} from "./appointment_policy";
+import {appointmentCounselorScope} from "./appointment_approval";
 import {
   appointmentEmail,
   appointmentPhone,
@@ -2631,12 +2632,14 @@ export const createAppointmentRequest = onCall(async (request) => {
     }
     const studentCollegeId = typeof source.collegeId === "string" ? source.collegeId.trim() : "";
     const studentVerificationStatus = typeof source.verificationStatus === "string" ? source.verificationStatus.trim() : "";
+    const counselorScope = appointmentCounselorScope(source, studentCollegeId, studentVerificationStatus);
     transaction.create(appointment, {
       // Profile-derived identity wins over client payloads. Contact fields stay
       // editable by design, with a profile value only as the initial fallback.
       userId, fullName: boundedText(profileName || input.fullName, "Full name", 160),
       collegeId: studentCollegeId,
       studentVerificationStatus,
+      counselorScope,
       contactNumber: appointmentPhone(input.contactNumber ?? source.phone), email: appointmentEmail(source.email ?? input.email),
       preferredContactMethod: boundedText(input.preferredContactMethod, "Preferred contact method", 64), concern,
       bestTime: boundedText(input.bestTime, "Preferred time", 120), location: boundedText(input.location ?? "PACC Office, 2nd Floor, Main Building", "Location", 200),

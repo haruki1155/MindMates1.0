@@ -133,13 +133,14 @@ void main() {
       expect(find.byType(DropdownButtonFormField<String>), findsNothing);
       expect(find.byKey(const ValueKey('intake-college')), findsNothing);
       expect(find.text('Course / Department*'), findsOneWidget);
+      expect(find.text('Year Level*'), findsNothing);
 
       final courseFinder = find.byKey(const ValueKey('intake-course'));
       final courseFormField = tester.widget<TextFormField>(courseFinder);
       expect(courseFormField.enabled, isTrue);
       expect(courseFormField.controller!.text, isEmpty);
 
-      await _fillCommonPersonalFields(tester);
+      await _fillCommonPersonalFields(tester, includeYearLevel: false);
       await _tapButton(tester, 'Continue to Counseling Details');
       expect(find.byKey(const ValueKey('intake')), findsOneWidget);
 
@@ -150,10 +151,12 @@ void main() {
       await _completeCounselingAndSchedule(tester);
       expect(find.text('Course / Department'), findsOneWidget);
       expect(find.text('BS Civil Engineering Faculty'), findsOneWidget);
+      expect(find.text('Year level'), findsNothing);
 
       await _tapButton(tester, 'Send appointment request');
       expect(repo.created, hasLength(1));
       expect(repo.created.single.course, 'BS Civil Engineering Faculty');
+      expect(repo.created.single.yearLevel, isNull);
       expect(
         repo.created.single.department,
         'College of Engineering and Architecture',
@@ -184,6 +187,7 @@ void main() {
 
       expect(find.byType(DropdownButtonFormField<String>), findsNothing);
       expect(find.text('Course / Office*'), findsOneWidget);
+      expect(find.text('Year Level*'), findsNothing);
 
       final courseFinder = find.byKey(const ValueKey('intake-course'));
       expect(tester.widget<TextFormField>(courseFinder).enabled, isTrue);
@@ -203,16 +207,18 @@ void main() {
         'Registrar Records Unit',
       );
 
-      await _fillCommonPersonalFields(tester);
+      await _fillCommonPersonalFields(tester, includeYearLevel: false);
       await _tapButton(tester, 'Continue to Counseling Details');
       await _completeCounselingAndSchedule(tester);
 
       expect(find.text('Course / Office'), findsOneWidget);
       expect(find.text('Registrar Records Unit'), findsOneWidget);
+      expect(find.text('Year level'), findsNothing);
 
       await _tapButton(tester, 'Send appointment request');
       expect(repo.created, hasLength(1));
       expect(repo.created.single.course, 'Registrar Records Unit');
+      expect(repo.created.single.yearLevel, isNull);
       expect(repo.created.single.department, 'Registrar');
     },
   );
@@ -243,7 +249,10 @@ Widget _buildPaccApp({
   );
 }
 
-Future<void> _fillCommonPersonalFields(WidgetTester tester) async {
+Future<void> _fillCommonPersonalFields(
+  WidgetTester tester, {
+  bool includeYearLevel = true,
+}) async {
   await tester.enterText(find.byKey(const ValueKey('intake-age')), '21');
   await tester.enterText(
     find.byKey(const ValueKey('intake-address')),
@@ -258,7 +267,9 @@ Future<void> _fillCommonPersonalFields(WidgetTester tester) async {
     'facebook.com/testuser',
   );
   await _tapButton(tester, 'Female');
-  await _tapButton(tester, 'Third Year');
+  if (includeYearLevel) {
+    await _tapButton(tester, 'Third Year');
+  }
 }
 
 Future<void> _completeCounselingAndSchedule(WidgetTester tester) async {

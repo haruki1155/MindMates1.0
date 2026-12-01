@@ -169,12 +169,14 @@ class _RequestCard extends StatelessWidget {
               if (!loading) onSubmit();
             },
             validator: (value) => value?.trim().isEmpty == true
-                ? (legacy ? 'School ID is required.' : 'Student ID is required.')
+                ? (legacy
+                      ? 'Email or School ID is required.'
+                      : 'Student ID is required.')
                 : null,
             decoration: InputDecoration(
-              labelText: legacy ? 'School ID' : 'Student ID',
+              labelText: legacy ? 'Email or School ID' : 'Student ID',
               hintText: legacy
-                  ? 'Enter your registered School ID'
+                  ? 'Enter your email or registered School ID'
                   : 'Enter your Student ID',
               prefixIcon: const Icon(Icons.badge_outlined),
               filled: true,

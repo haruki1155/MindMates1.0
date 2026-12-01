@@ -54,6 +54,31 @@ abstract class CounselorChatRepository {
   Future<void> markRepliesRead(String uid);
 }
 
+bool _isEmployeeProfile(Map<String, dynamic> data) {
+  for (final raw in [
+    data['populationRole'],
+    data['declaredRole'],
+    data['role'],
+  ]) {
+    if (raw is! String) continue;
+    final normalized = raw
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\s_-]+'), '');
+    if (normalized.isEmpty) continue;
+    if (normalized == 'student') return false;
+    if (normalized == 'teaching' ||
+        normalized == 'faculty' ||
+        normalized == 'teachingpersonnel' ||
+        normalized == 'nonteaching' ||
+        normalized == 'staff' ||
+        normalized == 'nonteachingpersonnel') {
+      return true;
+    }
+  }
+  return false;
+}
+
 class FirestoreCounselorChatRepository implements CounselorChatRepository {
   FirestoreCounselorChatRepository({
     FirebaseFirestore? firestore,
@@ -143,10 +168,12 @@ class FirestoreCounselorChatRepository implements CounselorChatRepository {
         throw const QuickReplyNotAllowedException();
       }
       final profile = await db.collection('users').doc(uid).get();
+      final initialProfileData = profile.data() ?? <String, dynamic>{};
+      final isEmployee = _isEmployeeProfile(initialProfileData);
       String collegeId =
-          (profile.data()?['collegeId'] as String?)?.trim() ?? '';
+          (initialProfileData['collegeId'] as String?)?.trim() ?? '';
 
-      if (collegeId.isEmpty) {
+      if (collegeId.isEmpty && !isEmployee) {
         await FirebaseFunctions.instance
             .routedCallable('repairMyStudentCollege')
             .call<void>();

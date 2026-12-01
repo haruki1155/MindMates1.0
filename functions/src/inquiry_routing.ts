@@ -8,6 +8,8 @@
 // operational monitoring uses explicit server-authorized monitoringStaffIds on
 // the sanitized status projection instead.
 
+import {hasAssignedColleges, isEmployeeProfile} from "./appointment_approval";
+
 export type RoutingReason = "missing_college" | "unverified_profile" | "unknown_college" | "no_eligible_staff";
 
 export type RoutingDecision = {
@@ -148,6 +150,22 @@ export function decideRouting(input: {
     });
   const {student} = input;
   const rawCollege = typeof student?.collegeId === "string" ? student.collegeId.trim() : "";
+  if (student && !rawCollege && isEmployeeProfile(student)) {
+    if (student.verificationStatus !== "verified") return triage("unverified_profile");
+    const eligible = input.candidates
+      .filter((c) => ID.test(c.uid) && hasAssignedColleges(c.profile.assignedCollegeIds) && isEligibleCounselorAssignee(c.profile, c.auth))
+      .sort((a, b) => a.uid.localeCompare(b.uid));
+    if (eligible.length === 0) return triage("no_eligible_staff");
+    return {
+      routingStatus: "routed",
+      routingReason: null,
+      collegeId: "",
+      assigneeIds: eligible.map((c) => c.uid),
+      assigneeLabels: Object.fromEntries(eligible.map((c) => [c.uid, c.label])),
+      monitoringStaffIds: [],
+      monitoringStaffLabels: {},
+    };
+  }
   if (!student || !ID.test(rawCollege)) return triage("missing_college");
   if (student.verificationStatus !== "verified") return triage("unverified_profile");
   if (!input.collegeExists) return triage("unknown_college");

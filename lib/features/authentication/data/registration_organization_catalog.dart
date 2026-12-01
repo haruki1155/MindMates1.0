@@ -8,6 +8,8 @@ class RegistrationCollegeCourses {
   final List<String> courses;
 }
 
+const nonTeachingDepartmentOption = 'Non-Teaching';
+
 const staffDepartmentOptions = [
   'Administration',
   'Registrar',
@@ -107,6 +109,11 @@ const registrationCollegeCourseOptions = [
     department: 'School of Midwifery',
     courses: ['Midwifery Program'],
   ),
+];
+
+List<String> get employeeDepartmentOptions => [
+  for (final option in registrationCollegeCourseOptions) option.department,
+  nonTeachingDepartmentOption,
 ];
 
 List<String> registrationCoursesForDepartment(String? department) {

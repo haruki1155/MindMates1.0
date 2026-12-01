@@ -532,9 +532,10 @@ class AuthProvider extends ChangeNotifier {
     required String yearLevel,
     required DateTime dateOfBirth,
     String? middleName,
+    String? sector,
     String? employeeId,
     String? position,
-    AssessmentRole role = AssessmentRole.student,
+    AssessmentRole role = AssessmentRole.faculty,
     String? gender,
   }) {
     return _runAuthAction(
@@ -547,6 +548,7 @@ class AuthProvider extends ChangeNotifier {
         yearLevel: yearLevel,
         dateOfBirth: dateOfBirth,
         middleName: middleName,
+        sector: sector,
         employeeId: employeeId,
         position: position,
         role: role,

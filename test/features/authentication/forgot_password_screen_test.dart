@@ -24,13 +24,12 @@ void main() {
     expect(find.text('Student ID'), findsOneWidget);
     await tester.tap(find.byKey(const Key('forgot-path-toggle')));
     await tester.pumpAndSettle();
-    expect(find.text('School ID'), findsOneWidget);
+    expect(find.text('Email or School ID'), findsOneWidget);
     expect(find.text('Student ID'), findsNothing);
-    expect(find.text('Email'), findsNothing);
 
     await tester.tap(find.text('Send reset link'));
     await tester.pump();
-    expect(find.text('School ID is required.'), findsOneWidget);
+    expect(find.text('Email or School ID is required.'), findsOneWidget);
     expect(provider.calls, 0);
 
     await tester.enterText(find.byType(TextFormField), ' 20260001 ');

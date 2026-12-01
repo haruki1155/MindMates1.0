@@ -1077,7 +1077,7 @@ class _TestingServiceInquiryScreenState
               keyboardType: TextInputType.emailAddress,
               decoration: const InputDecoration(
                 labelText: 'Personal / Contact Email (Optional)',
-                hintText: 'e.g. name@ucu.edu.ph',
+                hintText: 'e.g. name@example.com',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -1087,7 +1087,7 @@ class _TestingServiceInquiryScreenState
               controller: _pdsIdController,
               enabled: !_submitting,
               decoration: const InputDecoration(
-                labelText: 'Student / Employee ID',
+                labelText: 'Student ID / Employee No.',
                 border: OutlineInputBorder(),
               ),
             ),

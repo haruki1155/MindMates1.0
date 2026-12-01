@@ -1359,6 +1359,23 @@ class AdminPortalRepository {
                       min(i + chunkSize, collegeIds.length),
                     ),
                 ];
+                final totalStreams = chunks.length + 1;
+                void handleChunkEmission(
+                  int index,
+                  List<Map<String, dynamic>> items,
+                ) {
+                  chunkResults[index] = items;
+                  if (chunkResults.length == totalStreams) {
+                    emitMerged();
+                  }
+                }
+
+                void handleChunkError(Object error, StackTrace stackTrace) {
+                  if (!controller.isClosed) {
+                    controller.addError(error, stackTrace);
+                  }
+                }
+
                 for (var index = 0; index < chunks.length; index++) {
                   final chunk = chunks[index];
                   final sub = _firestoreService
@@ -1371,20 +1388,27 @@ class AdminPortalRepository {
                         whereIn: {'collegeId': chunk},
                       )
                       .listen(
-                        (items) {
-                          chunkResults[index] = items;
-                          if (chunkResults.length == chunks.length) {
-                            emitMerged();
-                          }
-                        },
-                        onError: (Object error, StackTrace stackTrace) {
-                          if (!controller.isClosed) {
-                            controller.addError(error, stackTrace);
-                          }
-                        },
+                        (items) => handleChunkEmission(index, items),
+                        onError: handleChunkError,
                       );
                   querySubs.add(sub);
                 }
+                final employeeStreamIndex = chunks.length;
+                final employeeSub = _firestoreService
+                    .watchDocuments(
+                      FirestoreCollections.appointments,
+                      whereEquals: {
+                        ...extraWhereEquals,
+                        'studentVerificationStatus': 'verified',
+                        'counselorScope': 'employee',
+                      },
+                    )
+                    .listen(
+                      (items) =>
+                          handleChunkEmission(employeeStreamIndex, items),
+                      onError: handleChunkError,
+                    );
+                querySubs.add(employeeSub);
               },
               onError: (Object error, StackTrace stackTrace) {
                 if (!controller.isClosed) {

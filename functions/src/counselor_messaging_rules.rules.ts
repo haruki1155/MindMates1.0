@@ -164,3 +164,105 @@ test("historical free-text messages stay readable by the student and counselor",
   await assertSucceeds(getDoc(doc(student(), "counselor_threads/s1/messages/legacy")));
   await assertSucceeds(getDoc(doc(counselor(), "counselor_threads/s1/messages/legacy")));
 });
+
+function userSendWithCollege(
+  db: ReturnType<typeof student>,
+  threadId: string,
+  collegeId: unknown,
+  messageId: string,
+  text = "Noted.",
+) {
+  const batch = writeBatch(db as unknown as Firestore);
+  batch.set(doc(db, `counselor_threads/${threadId}`), {
+    userId: threadId,
+    collegeId,
+    updatedAt: serverTimestamp(),
+    lastStudentMessageAt: serverTimestamp(),
+    lastStudentMessageId: messageId,
+  }, {merge: true});
+  batch.set(doc(db, `counselor_threads/${threadId}/messages/${messageId}`), {
+    senderId: threadId,
+    senderRole: "user",
+    text,
+    createdAt: serverTimestamp(),
+  });
+  return batch.commit();
+}
+
+test("non-teaching employees with missing, empty, or null collegeId can create threads with empty collegeId only", async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/nt-missing"), {
+      accessRole: "appUser", populationRole: "nonTeaching", name: "Nora Cruz",
+    });
+    await setDoc(doc(db, "users/nt-empty"), {
+      accessRole: "appUser", populationRole: "nonTeaching", collegeId: "", name: "Nilo Reyes",
+    });
+    await setDoc(doc(db, "users/nt-declared"), {
+      accessRole: "appUser", populationRole: "", declaredRole: "nonTeaching", name: "Nina Santos",
+    });
+    await setDoc(doc(db, "users/nt-legacy"), {
+      accessRole: "appUser", role: "staff", collegeId: null, name: "Noel Lim",
+    });
+  });
+
+  for (const uid of ["nt-missing", "nt-empty", "nt-declared", "nt-legacy"]) {
+    // Forged non-empty or non-string collegeId must fail.
+    await assertFails(userSendWithCollege(student(uid), uid, "c-cite", "m-bad-college"));
+    await assertFails(userSendWithCollege(student(uid), uid, null, "m-null-college"));
+    // Matching empty string succeeds on create and follow-up update.
+    await assertSucceeds(userSendWithCollege(student(uid), uid, "", "m1"));
+    await assertSucceeds(userSendWithCollege(student(uid), uid, "", "m2", "I understand."));
+  }
+
+  // First-login pending sessions remain excluded for employees.
+  await assertFails(
+    userSendWithCollege(student("nt-missing", {firstLoginPending: true}), "nt-missing", "", "m-pending"),
+  );
+});
+
+test("teaching employees must match resolved collegeId when present and empty string when absent", async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/t-cite"), {
+      accessRole: "appUser", populationRole: "teaching", collegeId: "c-cite", name: "Prof. Ana",
+    });
+    await setDoc(doc(db, "users/t-empty"), {
+      accessRole: "appUser", populationRole: "teaching", collegeId: "", name: "Prof. Ben",
+    });
+    await setDoc(doc(db, "users/t-legacy"), {
+      accessRole: "appUser", role: "faculty", name: "Prof. Carla",
+    });
+  });
+
+  // Teaching with resolved collegeId must match exact collegeId.
+  await assertFails(userSendWithCollege(student("t-cite"), "t-cite", "", "m-empty"));
+  await assertFails(userSendWithCollege(student("t-cite"), "t-cite", "c-cas", "m-wrong"));
+  await assertSucceeds(userSendWithCollege(student("t-cite"), "t-cite", "c-cite", "m1"));
+
+  // Teaching without collegeId (empty or legacy missing) must store empty string.
+  for (const uid of ["t-empty", "t-legacy"]) {
+    await assertFails(userSendWithCollege(student(uid), uid, "c-cite", "m-forged"));
+    await assertSucceeds(userSendWithCollege(student(uid), uid, "", "m1"));
+  }
+});
+
+test("students without collegeId remain denied on thread creation", async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/s-missing"), {
+      role: "student", accessRole: "appUser", populationRole: "student", name: "Sam NoCollege",
+    });
+    await setDoc(doc(db, "users/s-empty"), {
+      role: "student", accessRole: "appUser", populationRole: "student", collegeId: "", name: "Sue Empty",
+    });
+    await setDoc(doc(db, "users/s-reclassified"), {
+      role: "staff", accessRole: "appUser", populationRole: "student", name: "Sid Reclassified",
+    });
+  });
+
+  for (const uid of ["s-missing", "s-empty", "s-reclassified"]) {
+    await assertFails(userSendWithCollege(student(uid), uid, "", "m1"));
+    await assertFails(userSendWithCollege(student(uid), uid, "c-cite", "m2"));
+  }
+});

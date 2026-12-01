@@ -10,6 +10,7 @@ import {
   canCounselorDecideTestingSchedule,
   isSyntheticStudentEmail,
   resolveTestingServiceEligibility,
+  resolveTestingServiceIdNumber,
   standardizedTestingDocumentFileName,
   TestingServiceValidationError,
   validatePhilippineMobile,
@@ -481,5 +482,20 @@ test("canCounselorDecideTestingSchedule restricts Testing Service decisions to a
       {...inquiry, takeover: true},
     ),
     false,
+  );
+});
+
+test("resolveTestingServiceIdNumber falls back to Employee No. when employee profile stores empty schoolId", () => {
+  assert.equal(
+    resolveTestingServiceIdNumber({schoolId: "", employeeId: "JOT1234"}, "FALLBACK"),
+    "JOT1234",
+  );
+  assert.equal(
+    resolveTestingServiceIdNumber({schoolId: "", employeeId: ""}, "JOT5678"),
+    "JOT5678",
+  );
+  assert.equal(
+    resolveTestingServiceIdNumber({schoolId: "2024-001", employeeId: ""}, "OTHER"),
+    "2024-001",
   );
 });

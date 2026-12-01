@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../models/profile_roles.dart';
 import '../../../providers/assessment_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/user_provider.dart';
@@ -63,7 +64,7 @@ class _LoginBodyState extends State<_LoginBody> {
           SnackBar(
             content: Text(
               _legacySignIn
-                  ? 'Enter your School ID and password.'
+                  ? 'Enter your email or School ID and password.'
                   : 'Enter your Student ID and password.',
             ),
           ),
@@ -178,8 +179,21 @@ class _LoginBodyState extends State<_LoginBody> {
       Navigator.of(context).pushReplacementNamed(RouteNames.signup);
       return;
     }
-    // The same mandatory gate the password path applies: a legacy student with
-    // a Google-backed account must still fill in Student Information first.
+    if (userProvider.user!.effectivePopulationRole == PopulationRole.student) {
+      await authProvider.signOut();
+      userProvider.setUser(null);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Google sign-in is for Teaching and Non-Teaching employees only. Students must sign in with their Student ID.',
+            ),
+          ),
+        );
+      return;
+    }
     final gateRoute = gateRouteForUser(userProvider.user!);
     if (gateRoute != null) {
       Navigator.of(
@@ -370,9 +384,11 @@ class _LoginFormCard extends StatelessWidget {
         children: [
           _LoginField(
             controller: identificationController,
-            label: legacySignIn ? 'School ID' : 'Student ID',
+            label: legacySignIn ? 'Email or School ID' : 'Student ID',
             assetIconPath: 'assets/images/Login/mail.png',
-            keyboardType: TextInputType.text,
+            keyboardType: legacySignIn
+                ? TextInputType.emailAddress
+                : TextInputType.text,
             textInputAction: TextInputAction.next,
           ),
           const SizedBox(height: 16),
@@ -422,7 +438,7 @@ class _LoginFormCard extends StatelessWidget {
               child: Text(
                 legacySignIn
                     ? 'Student? Sign in with your Student ID'
-                    : 'Employee or older account? Use School ID sign-in',
+                    : 'Employee or older account? Use Email or School ID',
               ),
             ),
           ),
@@ -439,6 +455,16 @@ class _LoginFormCard extends StatelessWidget {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(48),
               foregroundColor: _LoginColors.text,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'For Teaching & Non-Teaching employees only',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: _LoginColors.mutedText,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
             ),
           ),
           const SizedBox(height: 18),

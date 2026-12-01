@@ -214,6 +214,36 @@ void main() {
     );
   });
 
+  testWidgets('View Profile shows Employee No. and Non-Teaching for employees', (
+    tester,
+  ) async {
+    final provider = UserProvider(_FakeUserRepository())
+      ..setUser(
+        const UserModel(
+          id: 'emp_1',
+          email: 'staff@gmail.com',
+          firstName: 'Elena',
+          lastName: 'Cruz',
+          employeeId: 'JOT1234',
+          department: 'Non-Teaching',
+          sector: 'Non-Teaching',
+          position: 'Records Officer',
+          populationRole: PopulationRole.nonTeaching,
+        ),
+      );
+    await tester.pumpWidget(_profileApp(provider));
+    await openViewProfile(tester);
+
+    expect(find.text('Employee No.'), findsOneWidget);
+    expect(find.text('JOT1234'), findsOneWidget);
+    expect(find.text('Non-Teaching'), findsWidgets);
+    expect(find.text('School ID'), findsNothing);
+    expect(
+      find.byKey(const Key('view-profile-student-information')),
+      findsNothing,
+    );
+  });
+
   testWidgets('View Profile uploads a picked photo immediately', (
     tester,
   ) async {
