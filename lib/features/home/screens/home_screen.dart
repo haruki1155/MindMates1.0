@@ -61,6 +61,21 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
+String formatPaccClock(String hhMm) {
+  final parts = hhMm.split(':');
+  if (parts.length != 2) return hhMm;
+  final hour24 = int.tryParse(parts[0]);
+  final minute = int.tryParse(parts[1]);
+  if (hour24 == null || minute == null) return hhMm;
+  final period = hour24 >= 12 ? 'PM' : 'AM';
+  final hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12;
+  return '$hour12:${minute.toString().padLeft(2, '0')} $period';
+}
+
+String formatPaccHoursLabel(PaccDaySchedule schedule) => schedule.enabled
+    ? 'Hours today: ${formatPaccClock(schedule.opensAt)} – ${formatPaccClock(schedule.closesAt)} PHT'
+    : 'Hours today: Closed';
+
 class PaccHomeScheduleStatus extends StatelessWidget {
   const PaccHomeScheduleStatus({
     super.key,
@@ -81,6 +96,7 @@ class PaccHomeScheduleStatus extends StatelessWidget {
       return HomeAnnouncementCard(
         sectionTitle: 'PACC Office Status',
         badge: 'PACC',
+        hoursLabel: 'Hours: Not yet published',
         message: 'PACC office availability has not been published yet.',
         onViewMore: onViewMore,
         onViewDetail: onViewDetail,
@@ -96,6 +112,7 @@ class PaccHomeScheduleStatus extends StatelessWidget {
         : resolved.canBookAppointments
         ? 'OPEN — APPOINTMENTS AVAILABLE'
         : 'OPEN — APPOINTMENTS UNAVAILABLE';
+    final hoursLabel = formatPaccHoursLabel(resolved.schedule);
     final message = !resolved.isOfficeOpen
         ? 'Office is closed. ${resolved.closureReason ?? ''}'.trim()
         : unavailableCounselor
@@ -104,6 +121,7 @@ class PaccHomeScheduleStatus extends StatelessWidget {
     return HomeAnnouncementCard(
       sectionTitle: 'PACC Office Status',
       badge: badge,
+      hoursLabel: hoursLabel,
       message: message,
       isOpen: resolved.isOfficeOpen,
       onViewMore: onViewMore,
@@ -806,6 +824,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     DateTime now,
   ) {
     final resolved = availability?.resolveScheduleAt(now);
+    const weekdayNames = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+    ];
+    String weeklySummary() {
+      final weekdays = availability!.effectiveWeekdays;
+      return [
+        for (var d = 1; d <= 5; d++)
+          '${weekdayNames[d - 1]}: ${weekdays[d]!.enabled ? '${formatPaccClock(weekdays[d]!.opensAt)} – ${formatPaccClock(weekdays[d]!.closesAt)}' : 'Closed'}',
+      ].join('\n');
+    }
+
     return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -813,7 +846,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         content: Text(
           availability == null
               ? 'The PACC schedule has not been published yet.'
-              : 'Office status: ${resolved!.isOfficeOpen ? 'Open' : 'Closed'}\n\nAppointments: ${resolved.canBookAppointments ? 'Available' : 'Unavailable'}\nWalk-ins: ${resolved.acceptsWalkIns ? 'Accepted' : 'Unavailable'}\n\n${resolved.closureReason ?? ''}',
+              : 'Office status: ${resolved!.isOfficeOpen ? 'Open' : 'Closed'}\n'
+                    '${formatPaccHoursLabel(resolved.schedule)}\n\n'
+                    'Appointments: ${resolved.canBookAppointments ? 'Available' : 'Unavailable'}\n'
+                    'Walk-ins: ${resolved.acceptsWalkIns ? 'Accepted' : 'Unavailable'}\n\n'
+                    'Weekly office hours (PHT):\n${weeklySummary()}'
+                    '${(resolved.closureReason ?? '').isNotEmpty ? '\n\n${resolved.closureReason}' : ''}',
         ),
         actions: [
           TextButton(
@@ -884,14 +922,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 fontWeight: FontWeight.w900,
               ),
             ),
-            content: const Text(
-              'This will open your role-based assessment questions. You can skip questions while answering.',
-              style: TextStyle(
-                color: HomePalette.blueText,
-                fontSize: 13,
-                height: 1.35,
-                fontWeight: FontWeight.w600,
-              ),
+            content: const Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This will open your role-based assessment questions (50 questions across five well-being areas on a four-point scale). You can skip questions while answering.',
+                  style: TextStyle(
+                    color: HomePalette.blueText,
+                    fontSize: 13,
+                    height: 1.35,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                SizedBox(height: 10),
+                Text(
+                  'Disclaimer: This is a non-clinical well-being reflection calculated on our secure server using a fixed, published method — not a diagnosis or a mental-health test. Generative AI is not used to decide your result. If you are in distress, PACC is here to help.',
+                  style: TextStyle(
+                    color: HomePalette.text,
+                    fontSize: 12,
+                    height: 1.35,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ),
             actions: [
               TextButton(

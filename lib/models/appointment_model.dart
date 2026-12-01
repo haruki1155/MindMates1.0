@@ -102,6 +102,8 @@ class AppointmentModel {
     this.followUpMessage,
     this.followUpStatus = 'none',
     this.followUpAppointmentId,
+    this.followUpSuggestedAt,
+    this.followUpSuggestedTime,
   });
 
   final String id;
@@ -145,6 +147,8 @@ class AppointmentModel {
   final String? followUpMessage;
   final String followUpStatus;
   final String? followUpAppointmentId;
+  final DateTime? followUpSuggestedAt;
+  final String? followUpSuggestedTime;
 
   bool get hasPendingScheduleChange => proposalStatus == 'pending' && const ['student', 'counselor'].contains(proposedBy) && proposedScheduledAt != null && isActive && !isArchived && scheduledAt.isAfter(DateTime.now());
   bool get hasVerifiedPendingScheduleChange => hasPendingScheduleChange && proposalRevision > 0 && hasScheduleRevision;
@@ -221,6 +225,8 @@ class AppointmentModel {
       followUpMessage: _optionalString(json['followUpMessage']),
       followUpStatus: _optionalString(json['followUpStatus']) ?? 'none',
       followUpAppointmentId: _optionalString(json['followUpAppointmentId']),
+      followUpSuggestedAt: dateTimeFromFirestore(json['followUpSuggestedAt']),
+      followUpSuggestedTime: _optionalString(json['followUpSuggestedTime']),
     );
   }
 
@@ -264,6 +270,10 @@ class AppointmentModel {
       'followUpMessage': followUpMessage ?? '',
       'followUpStatus': followUpStatus,
       'followUpAppointmentId': followUpAppointmentId ?? '',
+      if (followUpSuggestedAt != null)
+        'followUpSuggestedAt': followUpSuggestedAt,
+      if (followUpSuggestedTime != null)
+        'followUpSuggestedTime': followUpSuggestedTime,
     };
   }
 
@@ -309,6 +319,8 @@ class AppointmentModel {
     String? followUpMessage,
     String? followUpStatus,
     String? followUpAppointmentId,
+    DateTime? followUpSuggestedAt,
+    String? followUpSuggestedTime,
   }) {
     return AppointmentModel(
       id: id ?? this.id,
@@ -355,6 +367,9 @@ class AppointmentModel {
       followUpStatus: followUpStatus ?? this.followUpStatus,
       followUpAppointmentId:
           followUpAppointmentId ?? this.followUpAppointmentId,
+      followUpSuggestedAt: followUpSuggestedAt ?? this.followUpSuggestedAt,
+      followUpSuggestedTime:
+          followUpSuggestedTime ?? this.followUpSuggestedTime,
     );
   }
 

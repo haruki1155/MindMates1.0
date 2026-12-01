@@ -2341,6 +2341,25 @@ class AdminPortalRepository {
     await _clinicalAppointmentCallable('reviewAppointment', data);
   }
 
+  /// Offers (or updates) a post-session follow-up with a suggested date & time
+  /// and client message from the counselor's My Cases / Follow-ups workflow.
+  Future<void> offerFollowUp({
+    required String appointmentId,
+    required String followUpMessage,
+    required DateTime followUpSuggestedAt,
+    String? exceptionReason,
+  }) async {
+    final data = <String, Object?>{
+      'appointmentId': appointmentId,
+      'followUpMessage': followUpMessage.trim(),
+      'followUpSuggestedAt': followUpSuggestedAt.millisecondsSinceEpoch,
+    };
+    if (exceptionReason != null && exceptionReason.trim().isNotEmpty) {
+      data['exceptionReason'] = exceptionReason.trim();
+    }
+    await _clinicalAppointmentCallable('offerAppointmentFollowUp', data);
+  }
+
   Future<void> reviewProfileVerification({
     required String userId,
     required VerificationStatus decision,

@@ -43,6 +43,18 @@ class StaffScheduleEntry {
         studentDisplayName: item.studentDisplayName,
         collegeId: item.collegeId,
       );
+
+  factory StaffScheduleEntry.fromTesting(AppointmentQueueItem item) =>
+      StaffScheduleEntry(
+        id: item.id,
+        scheduledAt: item.scheduledAt,
+        kind: StaffScheduleKind.testing,
+        timeLabel: item.scheduledTime,
+        assignedCounselor: item.assignedCounselor ?? 'Unassigned',
+        status: item.status,
+        studentDisplayName: item.studentDisplayName,
+        collegeId: item.collegeId,
+      );
 }
 
 /// Plots verified counseling appointments. Testing may be plotted only when

@@ -64,6 +64,7 @@ void _followUpContract() {
       expect(legacy.followUpRecommended, isFalse);
       expect(legacy.followUpStatus, 'none');
 
+      final suggestedAt = DateTime(2026, 11, 25, 10);
       final offered = AppointmentModel.fromJson({
         'id': 'offered',
         'userId': 'user',
@@ -74,13 +75,22 @@ void _followUpContract() {
         'followUpRecommended': true,
         'followUpMessage': 'Please book when ready.',
         'followUpStatus': 'offered',
+        'followUpSuggestedAt': Timestamp.fromDate(suggestedAt),
+        'followUpSuggestedTime': '10:00 AM',
         'rescheduleReason': 'Office schedule adjustment',
       });
       expect(offered.followUpRecommended, isTrue);
       expect(offered.followUpMessage, 'Please book when ready.');
       expect(offered.followUpStatus, 'offered');
+      expect(offered.followUpSuggestedAt, suggestedAt);
+      expect(offered.followUpSuggestedTime, '10:00 AM');
       expect(offered.rescheduleReason, 'Office schedule adjustment');
       expect(offered.hasAvailableFollowUpOffer, isTrue);
+      expect(offered.toJson()['followUpSuggestedTime'], '10:00 AM');
+      expect(
+        offered.copyWith(followUpSuggestedTime: '2:00 PM').followUpSuggestedTime,
+        '2:00 PM',
+      );
     },
   );
 }

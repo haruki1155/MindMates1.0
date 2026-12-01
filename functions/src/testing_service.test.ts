@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import {after, before, test} from "node:test";
 import {getAuth} from "firebase-admin/auth";
-import {getFirestore} from "firebase-admin/firestore";
+import {getFirestore, Timestamp} from "firebase-admin/firestore";
 import {HttpsError} from "firebase-functions/v2/https";
 
-import "./index";
+import {portalTestingQueueProjection} from "./index";
 import {
   acceptTestingServiceSchedule,
   proposeTestingServiceSchedule,
@@ -174,4 +174,75 @@ test("Testing Service end-to-end flow: document upload, eligibility, proposal, o
     .where("userId", "==", uid("ojtStudent"))
     .get();
   assert.equal(appointments.size, 0);
+});
+
+test("portalTestingQueueProjection emits sanitized testing calendar entries without private inquiry fields", () => {
+  const scheduledAt = Timestamp.fromDate(new Date("2026-11-16T05:30:00.000Z"));
+  assert.equal(
+    portalTestingQueueProjection("inq-general", {
+      formType: "general_inquiry",
+      testingSchedule: {scheduledAt, status: "confirmed"},
+    }),
+    null,
+  );
+  assert.equal(
+    portalTestingQueueProjection("inq-unscheduled", {
+      formType: "testing_service",
+      name: "OJT Student",
+    }),
+    null,
+  );
+
+  const proposed = portalTestingQueueProjection("inq-1", {
+    formType: "testing_service",
+    name: "OJT Student",
+    email: "private@example.com",
+    message: "Confidential OJT concern",
+    documents: {endorsementLetter: {storagePath: "testing/secret.pdf"}},
+    collegeId: "college-eng",
+    testingSchedule: {
+      status: "proposed",
+      scheduledAt,
+      scheduledTime: "1:30 PM",
+      proposedByName: "Counselor Mendoza",
+    },
+  });
+  assert.ok(proposed);
+  assert.equal(proposed.appointmentId, "testing_inq-1");
+  assert.equal(proposed.kind, "testing");
+  assert.equal(proposed.status, "requested");
+  assert.equal(proposed.assignedCounselor, "Counselor Mendoza");
+  assert.equal(proposed.collegeId, "college-eng");
+  assert.equal(proposed.isArchived, false);
+  assert.equal("email" in proposed, false);
+  assert.equal("message" in proposed, false);
+  assert.equal("documents" in proposed, false);
+
+  const confirmed = portalTestingQueueProjection("inq-2", {
+    formType: "testing_service",
+    name: "Faculty Member",
+    testingSchedule: {
+      status: "confirmed",
+      scheduledAt,
+      scheduledTime: "1:30 PM",
+      proposedByName: "Counselor Mendoza",
+    },
+  }, "college-cite");
+  assert.ok(confirmed);
+  assert.equal(confirmed.status, "confirmed");
+  assert.equal(confirmed.collegeId, "college-cite");
+  assert.equal(confirmed.isArchived, false);
+
+  const cancelled = portalTestingQueueProjection("inq-3", {
+    formType: "testing_service",
+    name: "Cancelled Test",
+    testingSchedule: {
+      status: "cancelled",
+      scheduledAt,
+      scheduledTime: "1:30 PM",
+    },
+  });
+  assert.ok(cancelled);
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.isArchived, true);
 });
