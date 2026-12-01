@@ -32,7 +32,7 @@ class CounselorOperationsDashboardPage extends StatelessWidget {
   );
 }
 
-class _CounselorPage extends StatelessWidget {
+class _CounselorPage extends StatefulWidget {
   const _CounselorPage({
     required this.repository,
     required this.onNavigate,
@@ -42,6 +42,33 @@ class _CounselorPage extends StatelessWidget {
   final AdminPortalRepository repository;
   final ValueChanged<AdminPortalPage> onNavigate;
   final DateTime Function()? clock;
+
+  @override
+  State<_CounselorPage> createState() => _CounselorPageState();
+}
+
+class _CounselorPageState extends State<_CounselorPage> {
+  late Stream<List<AppointmentModel>> _appointmentsStream;
+  late Stream<List<AppointmentModel>> _myAssignedStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindStreams();
+  }
+
+  void _bindStreams() {
+    _appointmentsStream = widget.repository.watchAppointments();
+    _myAssignedStream = widget.repository.watchMyAssignedAppointments();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CounselorPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _bindStreams();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +84,7 @@ class _CounselorPage extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1680),
           child: StreamBuilder<List<AppointmentModel>>(
-            stream: repository.watchAppointments(),
+            stream: _appointmentsStream,
             builder: (context, snapshot) {
               if (snapshot.hasError) {
                 final issue = snapshot.error;
@@ -75,7 +102,7 @@ class _CounselorPage extends StatelessWidget {
               }
               if (!snapshot.hasData) return const _Skeleton();
               return StreamBuilder<List<AppointmentModel>>(
-                stream: repository.watchMyAssignedAppointments(),
+                stream: _myAssignedStream,
                 builder: (context, myCasesSnapshot) {
                   // A failed assigned-caseload query must not hide the
                   // organization-wide appointments that already loaded.
@@ -103,8 +130,8 @@ class _CounselorPage extends StatelessWidget {
                             !myCasesSnapshot.hasData &&
                             !myCasesSnapshot.hasError,
                         caseloadUnavailable: myCasesSnapshot.hasError,
-                        onNavigate: onNavigate,
-                        now: (clock ?? DateTime.now)(),
+                        onNavigate: widget.onNavigate,
+                        now: (widget.clock ?? DateTime.now)(),
                       ),
                     ],
                   );
@@ -789,15 +816,29 @@ class _UnifiedSchedulePanelState extends State<_UnifiedSchedulePanel> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           if (constraints.maxWidth >= 860) {
-            return IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 5, child: sevenDaySection),
-                  const VerticalDivider(width: 32),
-                  Expanded(flex: 6, child: todaySection),
-                ],
-              ),
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 16),
+                    child: sevenDaySection,
+                  ),
+                ),
+                Expanded(
+                  flex: 6,
+                  child: Container(
+                    padding: const EdgeInsets.only(left: 16),
+                    decoration: const BoxDecoration(
+                      border: Border(
+                        left: BorderSide(color: AdminColors.border),
+                      ),
+                    ),
+                    child: todaySection,
+                  ),
+                ),
+              ],
             );
           }
           return Column(

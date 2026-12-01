@@ -86,16 +86,27 @@ class _TestingServiceSchedulePanelState
   String? _requestId;
   bool _saving = false;
   String? _error;
+  Stream<PaccAvailabilityModel?>? _availabilityStream;
+
+  Stream<PaccAvailabilityModel?>? _resolveAvailabilityStream() =>
+      widget.availabilityStream ??
+      (Firebase.apps.isNotEmpty
+          ? PaccAvailabilityRepository().watchCurrent()
+          : null);
 
   @override
   void initState() {
     super.initState();
+    _availabilityStream = _resolveAvailabilityStream();
     _syncDefaultsFromInquiry();
   }
 
   @override
   void didUpdateWidget(covariant TestingServiceSchedulePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.availabilityStream != widget.availabilityStream) {
+      _availabilityStream = _resolveAvailabilityStream();
+    }
     final statusChanged =
         oldWidget.inquiry.testingSchedule?.status !=
             widget.inquiry.testingSchedule?.status ||
@@ -573,13 +584,8 @@ class _TestingServiceSchedulePanelState
 
   @override
   Widget build(BuildContext context) {
-    final availabilityStream =
-        widget.availabilityStream ??
-        (Firebase.apps.isNotEmpty
-            ? PaccAvailabilityRepository().watchCurrent()
-            : null);
     return StreamBuilder<PaccAvailabilityModel?>(
-      stream: availabilityStream,
+      stream: _availabilityStream,
       builder: (context, availSnap) {
         final availability = availSnap.data;
         final schedule =
@@ -1167,6 +1173,9 @@ class _TestingServiceSchedulePanelState
                         ? null
                         : () {
                             _action = effectiveAction;
+                            _reason = selectedReason;
+                            _selectedDate = displayDate;
+                            _selectedHour = selectedHour;
                             _sendDecision(availability);
                           },
                     icon: _saving

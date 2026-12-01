@@ -73,6 +73,31 @@ class _AdminTestingServicePageState extends State<AdminTestingServicePage> {
   _TestingClientFilter _clientFilter = _TestingClientFilter.all;
   final TextEditingController _search = TextEditingController();
   int _streamEpoch = 0;
+  late Stream<List<AdminInquiryModel>> _inquiriesStream;
+  late AccessRole _boundRole;
+  late bool _boundSuperAdmin;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindStream();
+  }
+
+  void _bindStream() {
+    _boundRole = widget.repository.currentAccessRole;
+    _boundSuperAdmin = widget.repository.isSuperAdmin;
+    _inquiriesStream = _watchForRole();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminTestingServicePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository) ||
+        _boundRole != widget.repository.currentAccessRole ||
+        _boundSuperAdmin != widget.repository.isSuperAdmin) {
+      _bindStream();
+    }
+  }
 
   @override
   void dispose() {
@@ -245,7 +270,7 @@ class _AdminTestingServicePageState extends State<AdminTestingServicePage> {
     final content = KeyedSubtree(
       key: ValueKey('testing-service-stream-$_streamEpoch'),
       child: StreamBuilder<List<AdminInquiryModel>>(
-        stream: _watchForRole(),
+        stream: _inquiriesStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return Container(
@@ -273,7 +298,10 @@ class _AdminTestingServicePageState extends State<AdminTestingServicePage> {
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
-                    onPressed: () => setState(() => _streamEpoch++),
+                    onPressed: () => setState(() {
+                      _streamEpoch++;
+                      _bindStream();
+                    }),
                     icon: const Icon(Icons.refresh),
                     label: const Text('Retry'),
                   ),

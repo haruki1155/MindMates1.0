@@ -20,7 +20,7 @@ String _lastAction(AdminInquiryModel inquiry) {
 
 /// Super-administrator view of inquiries past the response target. It is a
 /// projection of inquiries the super-admin already reads; it grants nothing.
-class InquiryOverduePanel extends StatelessWidget {
+class InquiryOverduePanel extends StatefulWidget {
   const InquiryOverduePanel({
     super.key,
     required this.repository,
@@ -35,14 +35,44 @@ class InquiryOverduePanel extends StatelessWidget {
   final DateTime Function() now;
 
   @override
+  State<InquiryOverduePanel> createState() => _InquiryOverduePanelState();
+}
+
+class _InquiryOverduePanelState extends State<InquiryOverduePanel> {
+  Stream<InquirySla>? _slaStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindStream();
+  }
+
+  void _bindStream() {
+    _slaStream = widget.repository.isSuperAdmin
+        ? widget.repository.watchInquirySla()
+        : null;
+  }
+
+  @override
+  void didUpdateWidget(covariant InquiryOverduePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository) ||
+        (_slaStream == null) == widget.repository.isSuperAdmin) {
+      _bindStream();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!repository.isSuperAdmin) return const SizedBox.shrink();
+    if (!widget.repository.isSuperAdmin || _slaStream == null) {
+      return const SizedBox.shrink();
+    }
     return StreamBuilder<InquirySla>(
-      stream: repository.watchInquirySla(),
+      stream: _slaStream,
       builder: (context, snapshot) {
         final sla = snapshot.data ?? const InquirySla(hours: null);
-        final current = now();
-        final overdue = sla.overdue(inquiries, current);
+        final current = widget.now();
+        final overdue = sla.overdue(widget.inquiries, current);
         // A Material surface (not a decorated box) so row ink is visible.
         return Material(
           color: AdminColors.surface,
@@ -67,7 +97,10 @@ class InquiryOverduePanel extends StatelessWidget {
                           : 'Unanswered inquiries',
                       style: const TextStyle(fontWeight: FontWeight.w900),
                     ),
-                    _TargetSelector(repository: repository, hours: sla.hours),
+                    _TargetSelector(
+                      repository: widget.repository,
+                      hours: sla.hours,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -86,7 +119,7 @@ class InquiryOverduePanel extends StatelessWidget {
                   for (final inquiry in overdue)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      onTap: () => onOpen(inquiry),
+                      onTap: () => widget.onOpen(inquiry),
                       title: Text(inquiry.subject),
                       subtitle: Text(
                         [

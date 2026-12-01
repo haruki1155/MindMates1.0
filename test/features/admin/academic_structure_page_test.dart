@@ -36,19 +36,41 @@ class _Repository extends AdminPortalRepository {
     this.departments = const [],
     this.courses = const [],
     this.colleges = _defaultColleges,
+    this.departmentsError,
+    this.coursesError,
   });
   final List<Department> departments;
   final List<Course> courses;
   final List<College> colleges;
+  final Object? departmentsError;
+  final Object? coursesError;
   final saved = <_SavedRecord>[];
   final archived = <String>[];
+  int watchCollegesCalls = 0;
+  int watchDepartmentsCalls = 0;
+  int watchCoursesCalls = 0;
 
   @override
-  Stream<List<College>> watchColleges() => Stream.value(colleges);
+  Stream<List<College>> watchColleges() {
+    watchCollegesCalls++;
+    return Stream.value(colleges);
+  }
+
   @override
-  Stream<List<Department>> watchDepartments() => Stream.value(departments);
+  Stream<List<Department>> watchDepartments() {
+    watchDepartmentsCalls++;
+    return departmentsError != null
+        ? Stream.error(departmentsError!)
+        : Stream.value(departments);
+  }
+
   @override
-  Stream<List<Course>> watchCourses() => Stream.value(courses);
+  Stream<List<Course>> watchCourses() {
+    watchCoursesCalls++;
+    return coursesError != null
+        ? Stream.error(coursesError!)
+        : Stream.value(courses);
+  }
 
   @override
   Future<void> archiveOrganizationRecord({
@@ -377,5 +399,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Add Course'), findsOneWidget);
     expect(find.text('Course name'), findsOneWidget);
+  });
+
+  testWidgets(
+    'shows error panel when departments or courses streams fail instead of spinning forever and retries cleanly',
+    (tester) async {
+      final deptRepo = _Repository(
+        departmentsError: Exception('permission-denied'),
+      );
+      await _pump(tester, deptRepo);
+      expect(
+        find.text("We couldn't load the academic structure."),
+        findsOneWidget,
+      );
+      expect(deptRepo.watchDepartmentsCalls, 1);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Try again'));
+      await tester.pumpAndSettle();
+      expect(deptRepo.watchDepartmentsCalls, 2);
+
+      await _pump(
+        tester,
+        _Repository(coursesError: Exception('unavailable')),
+      );
+      expect(
+        find.text("We couldn't load the academic structure."),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('caches academic structure streams across rebuilds', (
+    tester,
+  ) async {
+    final repo = _Repository(
+      departments: const [_dept],
+      courses: const [_course],
+    );
+    await _pump(tester, repo);
+    expect(repo.watchCollegesCalls, 1);
+    expect(repo.watchDepartmentsCalls, 1);
+    expect(repo.watchCoursesCalls, 1);
+
+    // Selecting a college and changing filter must not resubscribe Firestore streams.
+    await tester.tap(find.byKey(const ValueKey('college-row-col-1')));
+    await tester.pumpAndSettle();
+    await _setStatus(tester, 'All');
+    expect(repo.watchCollegesCalls, 1);
+    expect(repo.watchDepartmentsCalls, 1);
+    expect(repo.watchCoursesCalls, 1);
   });
 }

@@ -12,7 +12,7 @@ import 'student_case_history_page.dart';
 
 enum CounselorWorkflowMode { cases, followUps }
 
-class CounselorWorkflowPage extends StatelessWidget {
+class CounselorWorkflowPage extends StatefulWidget {
   const CounselorWorkflowPage({
     super.key,
     required this.repository,
@@ -29,8 +29,29 @@ class CounselorWorkflowPage extends StatelessWidget {
   final ValueChanged<CounselorWorkflowMode>? onModeChanged;
 
   @override
+  State<CounselorWorkflowPage> createState() => _CounselorWorkflowPageState();
+}
+
+class _CounselorWorkflowPageState extends State<CounselorWorkflowPage> {
+  late Stream<List<AppointmentModel>> _appointmentsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _appointmentsStream = widget.repository.watchMyAssignedAppointments();
+  }
+
+  @override
+  void didUpdateWidget(covariant CounselorWorkflowPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _appointmentsStream = widget.repository.watchMyAssignedAppointments();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => StreamBuilder<List<AppointmentModel>>(
-    stream: repository.watchMyAssignedAppointments(),
+    stream: _appointmentsStream,
     builder: (context, snapshot) {
       if (snapshot.hasError) {
         return const Center(
@@ -45,10 +66,10 @@ class CounselorWorkflowPage extends StatelessWidget {
         for (final item in allAppointments)
           if (item.id.isNotEmpty) item.id: item,
       };
-      final items = mode == CounselorWorkflowMode.cases
+      final items = widget.mode == CounselorWorkflowMode.cases
           ? _cases(allAppointments)
           : _followUps(allAppointments, appointmentsById: appointmentsById);
-      final awaitingClientCount = mode == CounselorWorkflowMode.followUps
+      final awaitingClientCount = widget.mode == CounselorWorkflowMode.followUps
           ? items
                 .where(
                   (item) => resolveFollowUpOfferStatus(
@@ -78,7 +99,7 @@ class CounselorWorkflowPage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      mode == CounselorWorkflowMode.cases
+                      widget.mode == CounselorWorkflowMode.cases
                           ? 'Continue assigned counseling work with privacy-safe student identifiers.'
                           : 'Review actual post-session follow-up offers and bookings.',
                       style: const TextStyle(color: AdminColors.muted),
@@ -90,18 +111,20 @@ class CounselorWorkflowPage extends StatelessWidget {
                       children: [
                         ChoiceChip(
                           label: const Text('Assigned Cases'),
-                          selected: mode == CounselorWorkflowMode.cases,
-                          onSelected: onModeChanged == null
+                          selected: widget.mode == CounselorWorkflowMode.cases,
+                          onSelected: widget.onModeChanged == null
                               ? null
-                              : (_) =>
-                                    onModeChanged!(CounselorWorkflowMode.cases),
+                              : (_) => widget.onModeChanged!(
+                                  CounselorWorkflowMode.cases,
+                                ),
                         ),
                         ChoiceChip(
                           label: const Text('Follow-ups'),
-                          selected: mode == CounselorWorkflowMode.followUps,
-                          onSelected: onModeChanged == null
+                          selected:
+                              widget.mode == CounselorWorkflowMode.followUps,
+                          onSelected: widget.onModeChanged == null
                               ? null
-                              : (_) => onModeChanged!(
+                              : (_) => widget.onModeChanged!(
                                   CounselorWorkflowMode.followUps,
                                 ),
                         ),
@@ -110,30 +133,34 @@ class CounselorWorkflowPage extends StatelessWidget {
                     const SizedBox(height: 24),
                     _Summary(
                       items: items,
-                      followUps: mode == CounselorWorkflowMode.followUps,
+                      followUps:
+                          widget.mode == CounselorWorkflowMode.followUps,
                       awaitingClientCount: awaitingClientCount,
                     ),
                     const SizedBox(height: 18),
                     if (items.isEmpty)
                       _EmptyState(
-                        followUps: mode == CounselorWorkflowMode.followUps,
-                        onOpenAppointments: onOpenAppointments,
+                        followUps:
+                            widget.mode == CounselorWorkflowMode.followUps,
+                        onOpenAppointments: widget.onOpenAppointments,
                       )
                     else
                       ...items.map(
                         (appointment) => _WorkCard(
-                          repository: repository,
+                          repository: widget.repository,
                           appointment: appointment,
-                          followUp: mode == CounselorWorkflowMode.followUps,
+                          followUp:
+                              widget.mode == CounselorWorkflowMode.followUps,
                           linkedAppointment: _linkedAppointment(
                             appointment,
                             appointmentsById,
                           ),
-                          onOpenAppointments: onOpenAppointments,
-                          canViewStudentInfo: repository
+                          onOpenAppointments: widget.onOpenAppointments,
+                          canViewStudentInfo: widget
+                              .repository
                               .currentAccessRole
                               .canAccessClinicalData,
-                          studentInfoLoader: studentInfoLoader,
+                          studentInfoLoader: widget.studentInfoLoader,
                         ),
                       ),
                   ],

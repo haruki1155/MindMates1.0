@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/admin/screens/admin_operations_dashboard.dart';
@@ -24,6 +25,11 @@ class _FakeDashboardRepository extends AdminPortalRepository {
   final Stream<List<AdminAssessmentRecord>> assessments;
   final Stream<List<AppointmentModel>> appointments;
 
+  int watchUsersCalls = 0;
+  int watchInquiriesCalls = 0;
+  int watchAssessmentsCalls = 0;
+  int watchAppointmentsCalls = 0;
+
   @override
   AccessRole get currentAccessRole => AccessRole.admin;
 
@@ -31,16 +37,34 @@ class _FakeDashboardRepository extends AdminPortalRepository {
   bool get isSuperAdmin => true;
 
   @override
-  Stream<List<UserModel>> watchUsers() => users;
+  User? get currentAuthUser => null;
 
   @override
-  Stream<List<AdminInquiryModel>> watchInquiries() => inquiries;
+  String? get currentUserId => 'admin-1';
 
   @override
-  Stream<List<AdminAssessmentRecord>> watchAssessments() => assessments;
+  Stream<List<UserModel>> watchUsers() {
+    watchUsersCalls++;
+    return users;
+  }
 
   @override
-  Stream<List<AppointmentModel>> watchAppointments() => appointments;
+  Stream<List<AdminInquiryModel>> watchInquiries() {
+    watchInquiriesCalls++;
+    return inquiries;
+  }
+
+  @override
+  Stream<List<AdminAssessmentRecord>> watchAssessments() {
+    watchAssessmentsCalls++;
+    return assessments;
+  }
+
+  @override
+  Stream<List<AppointmentModel>> watchAppointments() {
+    watchAppointmentsCalls++;
+    return appointments;
+  }
 }
 
 void main() {
@@ -342,4 +366,91 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'sidebar collapse and expand transitions do not resubscribe dashboard streams or overflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final usersCtrl = StreamController<List<UserModel>>.broadcast();
+      final inquiriesCtrl =
+          StreamController<List<AdminInquiryModel>>.broadcast();
+      final assessmentsCtrl =
+          StreamController<List<AdminAssessmentRecord>>.broadcast();
+      final appointmentsCtrl =
+          StreamController<List<AppointmentModel>>.broadcast();
+      addTearDown(() async {
+        await usersCtrl.close();
+        await inquiriesCtrl.close();
+        await assessmentsCtrl.close();
+        await appointmentsCtrl.close();
+      });
+
+      final repo = _FakeDashboardRepository(
+        users: usersCtrl.stream,
+        inquiries: inquiriesCtrl.stream,
+        assessments: assessmentsCtrl.stream,
+        appointments: appointmentsCtrl.stream,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AdminTheme.data,
+          home: AdminPortalHome(repository: repo),
+        ),
+      );
+      usersCtrl.add([
+        UserModel(
+          id: 'u1',
+          email: 'u1@example.com',
+          name: 'Student One',
+          firstName: 'Student',
+          lastName: 'One',
+          role: 'student',
+          accessRole: AccessRole.appUser,
+          lastActiveAt: fixedNow,
+        ),
+      ]);
+      inquiriesCtrl.add(const []);
+      assessmentsCtrl.add(const []);
+      appointmentsCtrl.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Loading live operations overview…'), findsNothing);
+      final initialUsersCalls = repo.watchUsersCalls;
+      final initialInquiriesCalls = repo.watchInquiriesCalls;
+      final initialAssessmentsCalls = repo.watchAssessmentsCalls;
+      final initialAppointmentsCalls = repo.watchAppointmentsCalls;
+      expect(initialUsersCalls, 1);
+      expect(initialAssessmentsCalls, 1);
+
+      // Collapse sidebar and step through mid-animation frames.
+      await tester.tap(find.byTooltip('Collapse workspace'));
+      for (final ms in const [20, 40, 60, 80]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(tester.takeException(), isNull);
+        expect(find.text('Loading live operations overview…'), findsNothing);
+      }
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Expand sidebar and step through mid-animation frames.
+      await tester.tap(find.byTooltip('Expand workspace'));
+      for (final ms in const [20, 40, 60, 80]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(tester.takeException(), isNull);
+        expect(find.text('Loading live operations overview…'), findsNothing);
+      }
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Stream subscriptions must remain stable across sidebar toggles.
+      expect(repo.watchUsersCalls, initialUsersCalls);
+      expect(repo.watchInquiriesCalls, initialInquiriesCalls);
+      expect(repo.watchAssessmentsCalls, initialAssessmentsCalls);
+      expect(repo.watchAppointmentsCalls, initialAppointmentsCalls);
+    },
+  );
 }
