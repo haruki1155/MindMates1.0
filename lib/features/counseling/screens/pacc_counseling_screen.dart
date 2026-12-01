@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/appointment_model.dart';
+import '../../../models/profile_roles.dart';
+import '../../../models/user_model.dart';
 import '../../../providers/appointment_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/notification_provider.dart';
@@ -62,11 +64,14 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
     _draftRestored = false;
     _draftUserId = uid;
     final before = _personalFields.map((key, value) => MapEntry(key, value.text));
+    final courseBefore = _courseController.text;
     try {
       final raw = await _draftStorage.read(key: 'appointment_personal_v2_$uid');
       if (!mounted || _currentUserId() != uid || raw == null) return;
       final saved = jsonDecode(raw) as Map<String, dynamic>;
       if (_personalFields.entries.any((entry) => entry.value.text != before[entry.key])) return;
+      final autoAssignedCourse = _isCourseAutoAssigned(_currentUser());
+      if (!autoAssignedCourse && _courseController.text != courseBefore) return;
       setState(() {
         for (final entry in _personalFields.entries) {
           if (saved[entry.key] is String) entry.value.text = saved[entry.key] as String;
@@ -75,7 +80,9 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
           if (entry.value.text.trim().isEmpty && saved[entry.key] is String) entry.value.text = saved[entry.key] as String;
         }
         _sex = saved['sex'] as String?;
-        _course = saved['course'] as String? ?? _course;
+        if (!autoAssignedCourse && saved['course'] is String) {
+          _courseController.text = saved['course'] as String;
+        }
         _yearLevel = saved['yearLevel'] as String?;
         _preferredContactMethod ??= saved['preferredContactMethod'] as String?;
         _therapyBefore ??= saved['therapyBefore'] as String?;
@@ -103,7 +110,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
     try {
       await _draftStorage.write(key: 'appointment_personal_v2_$uid', value: jsonEncode({
         for (final entry in _personalFields.entries) entry.key: entry.value.text,
-        'sex': _sex, 'course': _course, 'yearLevel': _yearLevel,
+        'sex': _sex, 'course': _courseController.text.trim(), 'yearLevel': _yearLevel,
         if (includeCounseling) ...{
           for (final entry in _counselingFields.entries) entry.key: entry.value.text,
           'preferredContactMethod': _preferredContactMethod,
@@ -127,6 +134,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
   final _contactNumberController = TextEditingController();
   final _emailController = TextEditingController();
   final _facebookController = TextEditingController();
+  final _courseController = TextEditingController();
   final _concernController = TextEditingController();
   BestContactTime _bestTime = BestContactTime.defaults;
   String? _legacyBestTime;
@@ -138,7 +146,6 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
   String? _selectedTime;
   String? _noSlotMessage;
   String? _sex;
-  String? _course;
   String? _yearLevel;
   String? _preferredContactMethod;
   String? _therapyBefore;
@@ -159,13 +166,53 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
 
   DateTime get _today => DateUtils.dateOnly(widget._nowProvider());
 
+  UserModel? _currentUser({bool listen = false}) =>
+      (listen
+              ? _watchProviderOrNull<UserProvider>()
+              : _readProviderOrNull<UserProvider>())
+          ?.user;
+
+  bool _isEmployeeUser(UserModel? user) {
+    final role = user?.effectivePopulationRole;
+    return role == PopulationRole.teaching || role == PopulationRole.nonTeaching;
+  }
+
+  String? _profileCollege(UserModel? user) {
+    final value = user?.department?.trim() ?? '';
+    return value.isEmpty ? null : value;
+  }
+
+  String? _profileDepartmentOrSector(UserModel? user) {
+    final department = user?.department?.trim() ?? '';
+    if (department.isNotEmpty) return department;
+    final sector = user?.sector?.trim() ?? '';
+    return sector.isEmpty ? null : sector;
+  }
+
+  String? _profileCourse(UserModel? user) {
+    final value = user?.course?.trim() ?? '';
+    return value.isEmpty ? null : value;
+  }
+
+  bool _isCourseAutoAssigned(UserModel? user) =>
+      !_isEmployeeUser(user) && _profileCourse(user) != null;
+
+  String _effectiveCourseValue(UserModel? user) {
+    if (_isCourseAutoAssigned(user)) return _profileCourse(user)!;
+    return _courseController.text.trim();
+  }
+
   @override
   void initState() {
     super.initState();
     _tab = _PaccAppointmentTab.myAppointments;
     final today = _today;
     _visibleMonth = DateTime(today.year, today.month);
-    for (final controller in [..._personalFields.values, ..._counselingFields.values]) {
+    for (final controller in [
+      ..._personalFields.values,
+      _courseController,
+      ..._counselingFields.values,
+    ]) {
       controller.addListener(_scheduleDraftSave);
     }
   }
@@ -173,7 +220,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final user = _readProviderOrNull<UserProvider>()?.user;
+    final user = _currentUser();
     if (user != null && _prefilledUserId != user.id) {
       _prefilledUserId = user.id;
       _lastNameController.text = user.lastName ?? '';
@@ -188,7 +235,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       _bestTime = BestContactTime.defaults;
       _legacyBestTime = null;
       _sex = null;
-      _course = user.course?.trim().isEmpty ?? true ? null : user.course;
+      _courseController.text = _profileCourse(user) ?? '';
       _yearLevel = null;
       _preferredContactMethod = null;
       _therapyBefore = null;
@@ -196,6 +243,11 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       _selectedTime = null;
       _draftSaved = null;
       _restorePersonal(user.id);
+    } else if (user != null && _isCourseAutoAssigned(user)) {
+      final assignedCourse = _profileCourse(user)!;
+      if (_courseController.text != assignedCourse) {
+        _courseController.text = assignedCourse;
+      }
     }
     final userId = _currentUserId();
     final provider = _readProviderOrNull<AppointmentProvider>();
@@ -226,6 +278,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
     _contactNumberController.dispose();
     _emailController.dispose();
     _facebookController.dispose();
+    _courseController.dispose();
     _concernController.dispose();
     super.dispose();
   }
@@ -423,77 +476,8 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
           }),
       ),
       _PaccAppointmentStep.intake || _PaccAppointmentStep.counseling =>
-          _IntakeFormView(
-        key: ValueKey(
-          _step == _PaccAppointmentStep.intake ? 'intake' : 'counselingDetails',
-        ),
-        formKey: _step == _PaccAppointmentStep.intake
-            ? _personalFormKey
-            : _counselingFormKey,
-        isPersonal: _step == _PaccAppointmentStep.intake,
-        editingFromReview: _editingFromReview,
-        lastNameController: _lastNameController,
-        firstNameController: _firstNameController,
-        middleInitialController: _middleInitialController,
-        ageController: _ageController,
-        addressController: _addressController,
-        contactNumberController: _contactNumberController,
-        emailController: _emailController,
-        facebookController: _facebookController,
-        concernController: _concernController,
-        bestTime: _bestTime,
-        onBestTimeChanged: (value) {
-          setState(() {
-            _bestTime = value;
-            _legacyBestTime = null;
-          });
-          _scheduleDraftSave();
-        },
-        sex: _sex,
-        course: _course,
-        yearLevel: _yearLevel,
-        preferredContactMethod: _preferredContactMethod,
-        therapyBefore: _therapyBefore,
-        onSexChanged: (value) { setState(() => _sex = value); _scheduleDraftSave(); },
-        onCourseChanged: (value) { setState(() => _course = value); _scheduleDraftSave(); },
-        onYearLevelChanged: (value) { setState(() => _yearLevel = value); _scheduleDraftSave(); },
-        onPreferredContactMethodChanged: (value) {
-          setState(() => _preferredContactMethod = value);
-          _scheduleDraftSave();
-        },
-        onTherapyBeforeChanged: (value) {
-          setState(() => _therapyBefore = value);
-          _scheduleDraftSave();
-        },
-        onBack: _backFromIntake,
-        onNext: _validateIntakeForm,
-      ),
-      _PaccAppointmentStep.review => _BookingReviewView(
-        key: const ValueKey('review'),
-        selectedDate: _selectedDate,
-        selectedTime: _selectedTime,
-        fullName: '${_firstNameController.text.trim()} '
-            '${_middleInitialController.text.trim()} '
-            '${_lastNameController.text.trim()}'.trim(),
-        age: _ageController.text.trim(),
-        sex: _sex,
-        address: _addressController.text.trim(),
-        contactNumber: _contactNumberController.text.trim(),
-        email: _emailController.text.trim(),
-        facebook: _facebookController.text.trim(),
-        course: _course,
-        yearLevel: _yearLevel,
-        preferredContactMethod: _preferredContactMethod,
-        therapyBefore: _therapyBefore,
-        concern: _concernController.text.trim(),
-        bestTime: _legacyBestTime ?? formatBestContactTime(_bestTime),
-        isSaving: appointmentProvider?.isSaving ?? false,
-        onBack: () => setState(() => _step = _PaccAppointmentStep.calendar),
-        onEditPersonal: () => _editReviewSection(_PaccAppointmentStep.intake),
-        onEditCounseling: () => _editReviewSection(_PaccAppointmentStep.counseling),
-        onEditSchedule: () => _editReviewSection(_PaccAppointmentStep.calendar),
-        onConfirm: _confirmAppointment,
-      ),
+          _buildIntakeFormView(),
+      _PaccAppointmentStep.review => _buildReviewView(appointmentProvider),
       _PaccAppointmentStep.confirmation => _ConfirmationView(
         key: const ValueKey('confirmation'),
         selectedDate: _selectedDate,
@@ -505,6 +489,117 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
         }),
       ),
     };
+  }
+
+  Widget _buildIntakeFormView() {
+    final user = _currentUser(listen: true);
+    final isEmployee = _isEmployeeUser(user);
+    final courseAutoAssigned = _isCourseAutoAssigned(user);
+    final assignedCollege = isEmployee ? null : _profileCollege(user);
+    final courseLabel = switch (user?.effectivePopulationRole) {
+      PopulationRole.teaching => 'Course / Department*',
+      PopulationRole.nonTeaching => 'Course / Office*',
+      _ => 'Course*',
+    };
+    final courseHint = switch (user?.effectivePopulationRole) {
+      PopulationRole.teaching => 'Enter your course or department',
+      PopulationRole.nonTeaching => 'Enter your office or department',
+      _ => 'Enter your course',
+    };
+    return _IntakeFormView(
+      key: ValueKey(
+        _step == _PaccAppointmentStep.intake ? 'intake' : 'counselingDetails',
+      ),
+      formKey: _step == _PaccAppointmentStep.intake
+          ? _personalFormKey
+          : _counselingFormKey,
+      isPersonal: _step == _PaccAppointmentStep.intake,
+      editingFromReview: _editingFromReview,
+      lastNameController: _lastNameController,
+      firstNameController: _firstNameController,
+      middleInitialController: _middleInitialController,
+      ageController: _ageController,
+      addressController: _addressController,
+      contactNumberController: _contactNumberController,
+      emailController: _emailController,
+      facebookController: _facebookController,
+      courseController: _courseController,
+      assignedCollege: assignedCollege,
+      courseAutoAssigned: courseAutoAssigned,
+      courseLabel: courseLabel,
+      courseHint: courseHint,
+      concernController: _concernController,
+      bestTime: _bestTime,
+      onBestTimeChanged: (value) {
+        setState(() {
+          _bestTime = value;
+          _legacyBestTime = null;
+        });
+        _scheduleDraftSave();
+      },
+      sex: _sex,
+      yearLevel: _yearLevel,
+      preferredContactMethod: _preferredContactMethod,
+      therapyBefore: _therapyBefore,
+      onSexChanged: (value) {
+        setState(() => _sex = value);
+        _scheduleDraftSave();
+      },
+      onYearLevelChanged: (value) {
+        setState(() => _yearLevel = value);
+        _scheduleDraftSave();
+      },
+      onPreferredContactMethodChanged: (value) {
+        setState(() => _preferredContactMethod = value);
+        _scheduleDraftSave();
+      },
+      onTherapyBeforeChanged: (value) {
+        setState(() => _therapyBefore = value);
+        _scheduleDraftSave();
+      },
+      onBack: _backFromIntake,
+      onNext: _validateIntakeForm,
+    );
+  }
+
+  Widget _buildReviewView(AppointmentProvider? appointmentProvider) {
+    final user = _currentUser(listen: true);
+    final isEmployee = _isEmployeeUser(user);
+    final assignedCollege = isEmployee ? null : _profileCollege(user);
+    final courseReviewLabel = switch (user?.effectivePopulationRole) {
+      PopulationRole.teaching => 'Course / Department',
+      PopulationRole.nonTeaching => 'Course / Office',
+      _ => 'Course',
+    };
+    return _BookingReviewView(
+      key: const ValueKey('review'),
+      selectedDate: _selectedDate,
+      selectedTime: _selectedTime,
+      fullName: '${_firstNameController.text.trim()} '
+          '${_middleInitialController.text.trim()} '
+          '${_lastNameController.text.trim()}'.trim(),
+      age: _ageController.text.trim(),
+      sex: _sex,
+      address: _addressController.text.trim(),
+      contactNumber: _contactNumberController.text.trim(),
+      email: _emailController.text.trim(),
+      facebook: _facebookController.text.trim(),
+      college: assignedCollege,
+      course: _effectiveCourseValue(user),
+      courseLabel: courseReviewLabel,
+      yearLevel: _yearLevel,
+      preferredContactMethod: _preferredContactMethod,
+      therapyBefore: _therapyBefore,
+      concern: _concernController.text.trim(),
+      bestTime: _legacyBestTime ?? formatBestContactTime(_bestTime),
+      isSaving: appointmentProvider?.isSaving ?? false,
+      onBack: () => setState(() => _step = _PaccAppointmentStep.calendar),
+      onEditPersonal: () => _editReviewSection(_PaccAppointmentStep.intake),
+      onEditCounseling: () =>
+          _editReviewSection(_PaccAppointmentStep.counseling),
+      onEditSchedule: () => _editReviewSection(_PaccAppointmentStep.calendar),
+      onConfirm: _confirmAppointment,
+    );
   }
 
   Future<void> _selectDate(DateTime date) async {
@@ -579,6 +674,12 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
           : null;
       _bookingRequestId = _newBookingRequestId();
       _legacyBestTime = null;
+      final user = _currentUser();
+      if (_isCourseAutoAssigned(user)) {
+        _courseController.text = _profileCourse(user)!;
+      } else if (priorAppointment != null) {
+        _courseController.text = priorAppointment.course ?? '';
+      }
       if (priorAppointment != null) {
         _ageController.text = priorAppointment.age?.toString() ?? '';
         _addressController.text = priorAppointment.address ?? '';
@@ -593,7 +694,6 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
           _legacyBestTime = previousBestTime;
         }
         _sex = priorAppointment.sex;
-        _course = priorAppointment.course;
         _yearLevel = priorAppointment.yearLevel;
         _preferredContactMethod = priorAppointment.preferredContactMethod;
         _therapyBefore = priorAppointment.therapyBefore;
@@ -660,7 +760,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       _emailController.text.contains('@') &&
       _facebookController.text.trim().isNotEmpty &&
       _sex != null &&
-      _course != null &&
+      _effectiveCourseValue(_currentUser()).isNotEmpty &&
       _yearLevel != null;
 
   bool get _counselingDataValid =>
@@ -676,7 +776,9 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
         : _counselingFormKey.currentState;
     final fieldValid = formState?.validate() ?? false;
     final selectionValid = personal
-        ? _sex != null && _course != null && _yearLevel != null
+        ? _sex != null &&
+            _effectiveCourseValue(_currentUser()).isNotEmpty &&
+            _yearLevel != null
         : _preferredContactMethod != null && _therapyBefore != null;
     if (!fieldValid || !selectionValid) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -737,6 +839,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
     }
     if (provider.isSaving) return;
 
+    final user = _currentUser();
     final appointment = AppointmentModel(
       id: '',
       userId: userId,
@@ -749,7 +852,8 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       email: _emailController.text.trim(),
       facebook: _facebookController.text.trim(),
       sex: _sex,
-      course: _course,
+      course: _effectiveCourseValue(user),
+      department: _profileDepartmentOrSector(user),
       yearLevel: _yearLevel,
       preferredContactMethod: _preferredContactMethod!,
       therapyBefore: _therapyBefore,
@@ -1543,16 +1647,19 @@ class _IntakeFormView extends StatelessWidget {
     required this.contactNumberController,
     required this.emailController,
     required this.facebookController,
+    required this.courseController,
+    required this.assignedCollege,
+    required this.courseAutoAssigned,
+    required this.courseLabel,
+    required this.courseHint,
     required this.concernController,
     required this.bestTime,
     required this.onBestTimeChanged,
     required this.sex,
-    required this.course,
     required this.yearLevel,
     required this.preferredContactMethod,
     required this.therapyBefore,
     required this.onSexChanged,
-    required this.onCourseChanged,
     required this.onYearLevelChanged,
     required this.onPreferredContactMethodChanged,
     required this.onTherapyBeforeChanged,
@@ -1571,16 +1678,19 @@ class _IntakeFormView extends StatelessWidget {
   final TextEditingController contactNumberController;
   final TextEditingController emailController;
   final TextEditingController facebookController;
+  final TextEditingController courseController;
+  final String? assignedCollege;
+  final bool courseAutoAssigned;
+  final String courseLabel;
+  final String courseHint;
   final TextEditingController concernController;
   final BestContactTime bestTime;
   final ValueChanged<BestContactTime> onBestTimeChanged;
   final String? sex;
-  final String? course;
   final String? yearLevel;
   final String? preferredContactMethod;
   final String? therapyBefore;
   final ValueChanged<String?> onSexChanged;
-  final ValueChanged<String?> onCourseChanged;
   final ValueChanged<String?> onYearLevelChanged;
   final ValueChanged<String?> onPreferredContactMethodChanged;
   final ValueChanged<String?> onTherapyBeforeChanged;
@@ -1687,20 +1797,44 @@ class _IntakeFormView extends StatelessWidget {
                   validator: _required,
                 ),
                 const SizedBox(height: 14),
-                const _FieldLabel('Course*'),
-                _PaccDropdown(
-                  value: course,
-                  hint: 'Select course',
-                  options: const [
-                    'BS Information Technology',
-                    'BS Computer Science',
-                    'BS Business Administration',
-                    'BS Hospitality Management',
-                    'BS Tourism Management',
-                    'BS Education',
-                    'Other',
-                  ],
-                  onChanged: onCourseChanged,
+                if (assignedCollege != null && assignedCollege!.isNotEmpty) ...[
+                  const _FieldLabel('College'),
+                  InputDecorator(
+                    key: const ValueKey('intake-college'),
+                    decoration: _PaccDecor.readOnlyInput(
+                      '',
+                      suffixIcon: const Icon(
+                        Icons.lock_outline,
+                        size: 18,
+                        color: Color(0xFF6F8185),
+                      ),
+                    ),
+                    child: Text(
+                      assignedCollege!,
+                      style: _PaccText.input.copyWith(fontSize: 14),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                _FieldLabel(courseLabel),
+                _PaccTextField(
+                  fieldKey: const ValueKey('intake-course'),
+                  controller: courseController,
+                  hint: courseHint,
+                  readOnly: courseAutoAssigned,
+                  enabled: !courseAutoAssigned,
+                  maxLines: courseAutoAssigned ? null : 1,
+                  helperText: courseAutoAssigned
+                      ? 'Automatically assigned from your profile'
+                      : null,
+                  suffixIcon: courseAutoAssigned
+                      ? const Icon(
+                          Icons.lock_outline,
+                          size: 18,
+                          color: Color(0xFF6F8185),
+                        )
+                      : null,
+                  validator: _required,
                 ),
                 const SizedBox(height: 14),
                 _RadioGroup(
@@ -1917,7 +2051,9 @@ class _BookingReviewView extends StatelessWidget {
     required this.contactNumber,
     required this.email,
     required this.facebook,
+    required this.college,
     required this.course,
+    required this.courseLabel,
     required this.yearLevel,
     required this.preferredContactMethod,
     required this.therapyBefore,
@@ -1940,7 +2076,9 @@ class _BookingReviewView extends StatelessWidget {
   final String contactNumber;
   final String email;
   final String facebook;
+  final String? college;
   final String? course;
+  final String courseLabel;
   final String? yearLevel;
   final String? preferredContactMethod;
   final String? therapyBefore;
@@ -1981,7 +2119,13 @@ class _BookingReviewView extends StatelessWidget {
             _ReviewInfoRow(Icons.phone_outlined, 'Contact', contactNumber),
             _ReviewInfoRow(Icons.email_outlined, 'Email', email),
             _ReviewInfoRow(Icons.link_outlined, 'Facebook', facebook),
-            _ReviewInfoRow(Icons.school_outlined, 'Course', course ?? 'Not provided'),
+            if (college != null && college!.isNotEmpty)
+              _ReviewInfoRow(Icons.account_balance_outlined, 'College', college!),
+            _ReviewInfoRow(
+              Icons.school_outlined,
+              courseLabel,
+              course == null || course!.isEmpty ? 'Not provided' : course!,
+            ),
             _ReviewInfoRow(Icons.layers_outlined, 'Year level', yearLevel ?? 'Not provided'),
           ],
         ),
@@ -2246,6 +2390,10 @@ class _PaccTextField extends StatelessWidget {
     this.validator,
     this.keyboardType,
     this.maxLines = 1,
+    this.readOnly = false,
+    this.enabled = true,
+    this.helperText,
+    this.suffixIcon,
   });
 
   final TextEditingController controller;
@@ -2253,58 +2401,45 @@ class _PaccTextField extends StatelessWidget {
   final Key? fieldKey;
   final String? Function(String?)? validator;
   final TextInputType? keyboardType;
-  final int maxLines;
+  final int? maxLines;
+  final bool readOnly;
+  final bool enabled;
+  final String? helperText;
+  final Widget? suffixIcon;
 
   @override
   Widget build(BuildContext context) {
+    final isLocked = readOnly || !enabled;
     return TextFormField(
       key: fieldKey,
       controller: controller,
       keyboardType: keyboardType,
+      readOnly: readOnly,
+      enabled: enabled,
+      minLines: maxLines == null ? 1 : null,
       maxLines: maxLines,
       textInputAction:
-          maxLines > 1 ? TextInputAction.newline : TextInputAction.next,
+          (maxLines == null || maxLines! > 1)
+              ? TextInputAction.newline
+              : TextInputAction.next,
       style: _PaccText.input.copyWith(fontSize: 14),
-      decoration: _PaccDecor.input(hint).copyWith(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 17,
-        ),
-      ),
-      validator: validator,
-    );
-  }
-}
-
-class _PaccDropdown extends StatelessWidget {
-  const _PaccDropdown({
-    required this.value,
-    required this.hint,
-    required this.options,
-    required this.onChanged,
-  });
-
-  final String? value;
-  final String hint;
-  final List<String> options;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return DropdownButtonFormField<String>(
-      initialValue: options.contains(value) ? value : null,
-      isExpanded: true,
-      hint: Text(hint, style: _PaccText.inputHint),
-      items: [
-        for (final option in options)
-          DropdownMenuItem(
-            value: option,
-            child: Text(option, overflow: TextOverflow.ellipsis),
+      decoration: (isLocked
+              ? _PaccDecor.readOnlyInput(
+                  hint,
+                  helperText: helperText,
+                  suffixIcon: suffixIcon,
+                )
+              : _PaccDecor.input(hint).copyWith(
+                  helperText: helperText,
+                  suffixIcon: suffixIcon,
+                ))
+          .copyWith(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 17,
+            ),
           ),
-      ],
-      onChanged: onChanged,
-      validator: (value) => value == null ? 'Required' : null,
-      decoration: _PaccDecor.input(''),
+      validator: validator,
     );
   }
 }
@@ -2710,6 +2845,32 @@ class _PaccDecor {
         borderRadius: BorderRadius.circular(10),
         borderSide: const BorderSide(color: _PaccColors.sunButton, width: 1.5),
       ),
+    );
+  }
+
+  static InputDecoration readOnlyInput(
+    String hint, {
+    String? helperText,
+    Widget? suffixIcon,
+  }) {
+    const border = OutlineInputBorder(
+      borderRadius: BorderRadius.all(Radius.circular(10)),
+      borderSide: BorderSide(color: Color(0xFFDDE2DB)),
+    );
+    return InputDecoration(
+      hintText: hint.isEmpty ? null : hint,
+      hintStyle: _PaccText.inputHint,
+      helperText: helperText,
+      helperStyle: _PaccText.muted.copyWith(fontSize: 12),
+      suffixIcon: suffixIcon,
+      isDense: true,
+      filled: true,
+      fillColor: const Color(0xFFF2F4EF),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      border: border,
+      enabledBorder: border,
+      disabledBorder: border,
+      focusedBorder: border,
     );
   }
 }
