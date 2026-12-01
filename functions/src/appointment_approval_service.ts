@@ -9,9 +9,12 @@ import {
   ApprovalError,
   ApprovalScope,
   AuthState,
+  appointmentCounselorScope,
   decideApprovalAuthority,
   decideApprovalScope,
+  hasAssignedColleges,
   isEligibleCounselor,
+  isEmployeeProfile,
 } from "./appointment_approval";
 import {canonicalAppointmentStatus} from "./appointment_lifecycle";
 
@@ -91,7 +94,19 @@ async function collegeCounselors(collegeId: string, cache?: Map<string, Promise<
   return cache.get(collegeId)!;
 }
 
-/** Scope of a student's appointments: college-approvable or administrative exception. */
+async function allCounselors(cache?: Map<string, Promise<CollegeCounselorRecord[]>>) {
+  const key = "__all_counselors__";
+  const load = async () => {
+    const snap = await db().collection("users").where("accessRole", "==", "counselor").get();
+    const auth = await authStates(snap.docs.map((d) => d.id));
+    return snap.docs.map((d) => ({uid: d.id, profile: d.data(), auth: auth.get(d.id) ?? null}));
+  };
+  if (!cache) return load();
+  if (!cache.has(key)) cache.set(key, load());
+  return cache.get(key)!;
+}
+
+/** Scope of a student's or employee's appointments: college-approvable, employee-approvable, or administrative exception. */
 export async function resolveApprovalScope(
   studentId: string,
   cache?: Map<string, Promise<CollegeCounselorRecord[]>>,
@@ -99,17 +114,21 @@ export async function resolveApprovalScope(
   const student = ID.test(studentId) ? await db().collection("users").doc(studentId).get() : null;
   const data = student?.exists ? student.data() ?? {} : null;
   const collegeId = typeof data?.collegeId === "string" ? data.collegeId.trim() : "";
+  if (data && !collegeId && isEmployeeProfile(data)) {
+    const counselors = data.verificationStatus === "verified" ? await allCounselors(cache) : [];
+    return decideApprovalScope({student: data, collegeExists: false, counselors});
+  }
   const collegeExists = ID.test(collegeId) ? (await db().collection("colleges").doc(collegeId).get()).exists : false;
   const counselors = collegeExists && data?.verificationStatus === "verified" ? await collegeCounselors(collegeId, cache) : [];
   return decideApprovalScope({student: data, collegeExists, counselors});
 }
 
 /**
- * Authorized portal notification recipients for a student's appointment:
- * eligible counselors serving the student's verified college, or the
- * configured active, verified super-administrator when the appointment is in
- * the administrative exception scope. Never returns portalStaff or other
- * colleges' counselors.
+ * Authorized portal notification recipients for a student's or employee's
+ * appointment: eligible counselors serving the verified college, eligible
+ * assigned counselors for unscoped employees, or the configured active,
+ * verified super-administrator when the appointment is in the administrative
+ * exception scope. Never returns portalStaff or other colleges' counselors.
  */
 export async function appointmentPortalRecipients(studentId: string): Promise<string[]> {
   const cache = new Map<string, Promise<Array<{uid: string; profile: Record<string, unknown>; auth: AuthState}>>>();
@@ -120,6 +139,15 @@ export async function appointmentPortalRecipients(studentId: string): Promise<st
       .filter(({profile, auth}) =>
         Array.isArray(profile.assignedCollegeIds) &&
         profile.assignedCollegeIds.includes(scope.collegeId) &&
+        isEligibleCounselor(profile, auth),
+      )
+      .map(({uid}) => uid);
+  }
+  if (scope.scope === "employee") {
+    const counselors = await allCounselors(cache);
+    return counselors
+      .filter(({profile, auth}) =>
+        hasAssignedColleges(profile.assignedCollegeIds) &&
         isEligibleCounselor(profile, auth),
       )
       .map(({uid}) => uid);
@@ -201,7 +229,8 @@ export async function authorizeAppointmentApprovalInTransaction(
 
   const studentData = studentSnap?.exists ? studentSnap.data() ?? {} : null;
   const collegeId = typeof studentData?.collegeId === "string" ? studentData.collegeId.trim() : "";
-  const verifiedCollege = ID.test(collegeId) && studentData?.verificationStatus === "verified";
+  const isUnscopedEmployee = Boolean(studentData) && !collegeId && isEmployeeProfile(studentData);
+  const verifiedCollege = !isUnscopedEmployee && ID.test(collegeId) && studentData?.verificationStatus === "verified";
   const [collegeSnap, assignedSnap] = verifiedCollege
     ? await Promise.all([
       tx.get(db().collection("colleges").doc(collegeId)),
@@ -215,7 +244,16 @@ export async function authorizeAppointmentApprovalInTransaction(
   if (!actorAuth || actorAuth.disabled || !actorAuth.emailVerified) {
     throw new HttpsError("permission-denied", "Your PACC portal access is not active.");
   }
-  const counselors = assignedDocs.map((d) => ({profile: d.data(), auth: auth.get(d.id) ?? null}));
+  if (isUnscopedEmployee && studentData?.verificationStatus === "verified" && !hasAssignedColleges(staffProfile.assignedCollegeIds)) {
+    throw new HttpsError(
+      "permission-denied",
+      "Only counselors with active college assignments can act on employee appointments.",
+      {reason: "wrong_college"},
+    );
+  }
+  const counselors = isUnscopedEmployee
+    ? [{profile: {...staffProfile, accessRole: role}, auth: actorAuth}]
+    : assignedDocs.map((d) => ({profile: d.data(), auth: auth.get(d.id) ?? null}));
   const scope = decideApprovalScope({student: studentData, collegeExists, counselors});
   const approvalAuthority = decideFromInputs(uid, role, staffProfile.assignedCollegeIds, scope, exceptionReason);
   return {...staffProfile, accessRole: role, approvalAuthority};
@@ -338,7 +376,10 @@ export async function listAppointmentApprovalsBatch(
       const studentId = String(data.userId ?? "");
       if (!scopes.has(studentId)) scopes.set(studentId, resolveApprovalScope(studentId, cache));
       const scope = await scopes.get(studentId)!;
-      const visible = role === "counselor" ? scope.scope === "college" && served.includes(scope.collegeId) : scope.scope === "exception";
+      const visible = role === "counselor"
+        ? ((scope.scope === "employee" && hasAssignedColleges(served)) ||
+          (scope.scope === "college" && served.includes(scope.collegeId)))
+        : scope.scope === "exception";
       if (!visible) continue;
       items.push({
         appointmentId: doc.id,
@@ -453,7 +494,9 @@ export async function getAuthorizedAppointmentForApproval(
   const scope = await resolveApprovalScope(studentId);
   const served = Array.isArray(actor.assignedCollegeIds) ? actor.assignedCollegeIds as string[] : [];
   if (role === "counselor") {
-    if (scope.scope !== "college" || !served.includes(scope.collegeId)) {
+    const allowed = (scope.scope === "employee" && hasAssignedColleges(served)) ||
+      (scope.scope === "college" && served.includes(scope.collegeId));
+    if (!allowed) {
       throw new HttpsError(
         "permission-denied",
         "Only counselors assigned to this student's college can access this approval record.",
@@ -554,11 +597,14 @@ function staleAppointmentScopeDocs(
   docs: FirebaseFirestore.QueryDocumentSnapshot[],
   nextCollegeId: string,
   nextVerificationStatus: string,
+  nextCounselorScope: "college" | "employee" = "college",
 ) {
   return docs.filter((doc) => {
     const data = doc.data();
+    const currentCounselorScope = data.counselorScope === "employee" ? "employee" : "college";
     return data.collegeId !== nextCollegeId ||
-      data.studentVerificationStatus !== nextVerificationStatus;
+      data.studentVerificationStatus !== nextVerificationStatus ||
+      currentCounselorScope !== nextCounselorScope;
   });
 }
 
@@ -678,20 +724,30 @@ export async function syncStudentAppointmentsCollegeScopeFromUserProfile(
       const userData = userSnap.data() ?? {};
       const {collegeId: nextCollegeId, verificationStatus: nextVerificationStatus} =
         normalizedScopePair(userData.collegeId, userData.verificationStatus);
+      const nextCounselorScope = appointmentCounselorScope(
+        userData,
+        nextCollegeId,
+        nextVerificationStatus,
+      );
       const stale = staleAppointmentScopeDocs(
         apptsSnap.docs,
         nextCollegeId,
         nextVerificationStatus,
+        nextCounselorScope,
       );
       if (stale.length === 0) {
         return {updated: 0, remainingCount: 0};
       }
       const chunk = stale.slice(0, chunkSize);
       for (const doc of chunk) {
-        tx.update(doc.ref, {
+        const update: Record<string, unknown> = {
           collegeId: nextCollegeId,
           studentVerificationStatus: nextVerificationStatus,
-        });
+        };
+        if (nextCounselorScope === "employee" || doc.data().counselorScope === "employee") {
+          update.counselorScope = nextCounselorScope;
+        }
+        tx.update(doc.ref, update);
       }
       return {
         updated: chunk.length,
@@ -754,17 +810,24 @@ export async function backfillAppointmentCollegeScopeBatch(
   const pageSize = Math.min(Math.max(Math.trunc(options.pageSize ?? 200), 1), 500);
   const maxPages = Math.min(Math.max(Math.trunc(options.maxPages ?? 5), 1), 10);
 
-  const studentScopeCache = new Map<string, Promise<{collegeId: string; verificationStatus: string}>>();
+  const studentScopeCache = new Map<string, Promise<{
+    collegeId: string;
+    verificationStatus: string;
+    counselorScope: "college" | "employee";
+  }>>();
   const loadStudentScope = (studentId: string) => {
     if (!studentScopeCache.has(studentId)) {
       studentScopeCache.set(studentId, (async () => {
         const snap = await db().collection("users").doc(studentId).get();
         const userData = snap.exists ? snap.data() ?? {} : {};
+        const collegeId = typeof userData.collegeId === "string" ? userData.collegeId.trim() : "";
+        const verificationStatus = typeof userData.verificationStatus === "string"
+          ? userData.verificationStatus.trim()
+          : "";
         return {
-          collegeId: typeof userData.collegeId === "string" ? userData.collegeId.trim() : "",
-          verificationStatus: typeof userData.verificationStatus === "string"
-            ? userData.verificationStatus.trim()
-            : "",
+          collegeId,
+          verificationStatus,
+          counselorScope: appointmentCounselorScope(userData, collegeId, verificationStatus),
         };
       })());
     }
@@ -775,6 +838,7 @@ export async function backfillAppointmentCollegeScopeBatch(
     ref: FirebaseFirestore.DocumentReference;
     collegeId: string;
     studentVerificationStatus: string;
+    counselorScope?: "college" | "employee";
   }> = [];
   let scanned = 0;
 
@@ -788,6 +852,7 @@ export async function backfillAppointmentCollegeScopeBatch(
         batch.update(item.ref, {
           collegeId: item.collegeId,
           studentVerificationStatus: item.studentVerificationStatus,
+          ...(item.counselorScope ? {counselorScope: item.counselorScope} : {}),
         });
       }
       await batch.commit();
@@ -839,21 +904,31 @@ export async function backfillAppointmentCollegeScopeBatch(
       const studentId = typeof data.userId === "string" ? data.userId.trim() : "";
       let nextCollegeId = "";
       let nextVerificationStatus = "";
+      let nextCounselorScope: "college" | "employee" = "college";
       if (ID.test(studentId)) {
         const resolved = await loadStudentScope(studentId);
         nextCollegeId = resolved.collegeId;
         nextVerificationStatus = resolved.verificationStatus;
+        nextCounselorScope = resolved.counselorScope;
       } else {
         // Walk-in or ownerless appointments retain any existing collegeId but
         // are never promoted to a verified student status.
         nextCollegeId = typeof data.collegeId === "string" ? data.collegeId.trim() : "";
         nextVerificationStatus = "";
       }
-      if (data.collegeId !== nextCollegeId || data.studentVerificationStatus !== nextVerificationStatus) {
+      const currentCounselorScope = data.counselorScope === "employee" ? "employee" : "college";
+      if (
+        data.collegeId !== nextCollegeId ||
+        data.studentVerificationStatus !== nextVerificationStatus ||
+        currentCounselorScope !== nextCounselorScope
+      ) {
         pendingUpdates.push({
           ref: doc.ref,
           collegeId: nextCollegeId,
           studentVerificationStatus: nextVerificationStatus,
+          ...(nextCounselorScope === "employee" || data.counselorScope === "employee"
+            ? {counselorScope: nextCounselorScope}
+            : {}),
         });
       }
       if (pendingUpdates.length >= limit) {

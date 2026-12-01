@@ -2,6 +2,7 @@ import {getAuth} from "firebase-admin/auth";
 import {FieldPath, FieldValue, getFirestore, Timestamp} from "firebase-admin/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 
+import {isEmployeeProfile} from "./appointment_approval";
 import {configuredSuperAdminUid, requireStaff, requireSuperAdmin, requireUid} from "./access";
 import {actorName, AUDIT_CATEGORIES, writeAudit} from "./audit";
 import {
@@ -179,6 +180,12 @@ export async function routeInquiry(inquiryId: string, actor: Actor = SYSTEM): Pr
       const assigned = await db().collection("users").where("assignedCollegeIds", "array-contains", collegeId).get();
       const auth = await authStates(assigned.docs.map((d) => d.id));
       candidates = assigned.docs.map((d) => ({uid: d.id, label: label(d.data()), profile: d.data(), auth: auth.get(d.id) ?? null}));
+    } else if (!collegeId && isEmployeeProfile(studentData) && studentData?.verificationStatus === "verified") {
+      // Verified Teaching/Non-Teaching employees without an academic collegeId
+      // route to eligible counselors holding active college assignments.
+      const counselors = await db().collection("users").where("accessRole", "==", "counselor").get();
+      const auth = await authStates(counselors.docs.map((d) => d.id));
+      candidates = counselors.docs.map((d) => ({uid: d.id, label: label(d.data()), profile: d.data(), auth: auth.get(d.id) ?? null}));
     }
     const decision = decideRouting({student: studentData, collegeExists, candidates});
     const nowTs = Timestamp.now();

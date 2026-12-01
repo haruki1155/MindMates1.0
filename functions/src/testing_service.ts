@@ -27,6 +27,7 @@ import {
   assertCanRequestTestingReschedule,
   canCounselorDecideTestingSchedule,
   resolveTestingServiceEligibility,
+  resolveTestingServiceIdNumber,
   standardizedTestingDocumentFileName,
   TESTING_DOCUMENT_MAX_BYTES,
   TESTING_DOCUMENT_MIME_BY_EXT,
@@ -374,7 +375,10 @@ export const submitTestingServiceInquiry = onCall(async (request) => {
   const email = visibleContactEmail(authUser.email) ||
     visibleContactEmail(profile.email) ||
     visibleContactEmail(submission.personalDataSheet.email);
-  const studentNumber = String(profile.schoolId ?? submission.personalDataSheet.idNumber ?? "").trim();
+  const studentNumber = resolveTestingServiceIdNumber(
+    profile,
+    submission.personalDataSheet.idNumber,
+  );
   const displayName = resolveActorName(profile, email);
   const preferredScheduleTs = submission.preferredSchedule
     ? Timestamp.fromMillis(submission.preferredSchedule.millis)

@@ -91,6 +91,31 @@ void main() {
       expect(user['updatedAt'], isNotNull);
     });
 
+    test('non-teaching isProfileComplete accepts department or sector', () {
+      const withDepartmentOnly = UserModel(
+        id: 'nt_1',
+        email: 'nt@gmail.com',
+        firstName: 'Elena',
+        lastName: 'Cruz',
+        employeeId: 'JOT1234',
+        department: 'Non-Teaching',
+        position: 'Records Officer',
+        populationRole: PopulationRole.nonTeaching,
+      );
+      const withSectorOnly = UserModel(
+        id: 'nt_2',
+        email: 'nt2@gmail.com',
+        firstName: 'Elena',
+        lastName: 'Cruz',
+        employeeId: 'ABC5678',
+        sector: 'Registrar',
+        position: 'Records Officer',
+        populationRole: PopulationRole.nonTeaching,
+      );
+      expect(withDepartmentOnly.isProfileComplete, isTrue);
+      expect(withSectorOnly.isProfileComplete, isTrue);
+    });
+
     test('roleLabel maps known categories and falls back to User', () {
       expect(
         const UserModel(

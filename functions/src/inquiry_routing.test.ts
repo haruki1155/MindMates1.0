@@ -89,6 +89,49 @@ test("a college with no eligible staff goes to triage but keeps the college", ()
   assert.deepEqual([d.routingStatus, d.routingReason, d.collegeId, d.assigneeIds], ["needs_triage", "no_eligible_staff", "cite", []]);
 });
 
+test("verified employees without collegeId route to eligible assigned counselors; college-assigned Teaching stays college-scoped", () => {
+  const nonTeaching = {populationRole: "nonTeaching", verificationStatus: "verified", collegeId: ""};
+  const routed = decideRouting({
+    student: nonTeaching,
+    collegeExists: false,
+    candidates: [
+      {uid: "c2", label: "Counselor Two", profile: counselor({assignedCollegeIds: ["cas"]}), auth: okAuth},
+      {uid: "c1", label: "Counselor One", profile: counselor({assignedCollegeIds: ["cite"]}), auth: okAuth},
+      {uid: "c-none", label: "Unassigned", profile: counselor({assignedCollegeIds: []}), auth: okAuth},
+      {uid: "s1", label: "Portal Staff", profile: portalStaff({assignedCollegeIds: ["cite"]}), auth: okAuth},
+    ],
+  });
+  assert.deepEqual(routed, {
+    routingStatus: "routed",
+    routingReason: null,
+    collegeId: "",
+    assigneeIds: ["c1", "c2"],
+    assigneeLabels: {c1: "Counselor One", c2: "Counselor Two"},
+    monitoringStaffIds: [],
+    monitoringStaffLabels: {},
+  });
+
+  const teachingWithCollege = {populationRole: "teaching", verificationStatus: "verified", collegeId: "cite"};
+  const collegeRouted = decideRouting({
+    student: teachingWithCollege,
+    collegeExists: true,
+    candidates: [
+      {uid: "c1", label: "Counselor CITE", profile: counselor({assignedCollegeIds: ["cite"]}), auth: okAuth},
+      {uid: "c2", label: "Counselor CAS", profile: counselor({assignedCollegeIds: ["cas"]}), auth: okAuth},
+    ],
+  });
+  assert.deepEqual(collegeRouted.assigneeIds, ["c1"]);
+  assert.equal(collegeRouted.collegeId, "cite");
+
+  const unverifiedEmployee = decideRouting({
+    student: {populationRole: "nonTeaching", verificationStatus: "needsReview", collegeId: ""},
+    collegeExists: false,
+    candidates: [{uid: "c1", label: "Counselor One", profile: counselor(), auth: okAuth}],
+  });
+  assert.equal(unverifiedEmployee.routingStatus, "needs_triage");
+  assert.equal(unverifiedEmployee.routingReason, "unverified_profile");
+});
+
 test("eligibility enforces counselor clinical vs portalStaff monitoring separation and lifecycle gates", () => {
   assert.equal(isEligibleCounselorAssignee(counselor(), okAuth), true);
   assert.equal(isEligibleAssignee(counselor(), okAuth), true);

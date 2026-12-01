@@ -1460,12 +1460,21 @@ class _ViewProfileSheetState extends State<_ViewProfileSheet> {
     final provider = context.watch<UserProvider>();
     final isSaving = provider.isSaving;
     final user = widget.user;
+    final isEmployee =
+        user.effectivePopulationRole == PopulationRole.teaching ||
+        user.effectivePopulationRole == PopulationRole.nonTeaching;
+    final organization = (user.department ?? '').trim().isNotEmpty
+        ? user.department
+        : user.sector;
     final fields = [
       ('First name', user.firstName),
       ('Middle name', user.middleName),
       ('Last name', user.lastName),
-      ('School ID', user.schoolId),
-      ('College or Department', user.department),
+      if (isEmployee)
+        ('Employee No.', user.employeeId)
+      else
+        ('School ID', user.schoolId),
+      ('College or Department', organization),
       ('Verified population role', user.roleLabel),
     ];
 
@@ -1525,7 +1534,9 @@ class _ViewProfileSheetState extends State<_ViewProfileSheet> {
               ],
               const SizedBox(height: 12),
               Text(
-                'Your name, School ID and college come from your official record.',
+                isEmployee
+                    ? 'Your name, Employee No., and department come from your official record.'
+                    : 'Your name, School ID and college come from your official record.',
                 style: _ProfileText.body,
               ),
               if (user.effectivePopulationRole == PopulationRole.student) ...[

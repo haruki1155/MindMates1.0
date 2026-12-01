@@ -95,6 +95,20 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'counselor'];
     }
 
+    // Mirrors functions/src/appointment_approval.ts::isEmployeeProfile.
+    // Returns true for teaching and non-teaching employee profiles while
+    // keeping explicit student profiles strictly false.
+    function isEmployeeUserProfile(profile) {
+      let pop = profile.get('populationRole', null);
+      let dec = profile.get('declaredRole', null);
+      let legacy = profile.get('role', null);
+      return pop in ['teaching', 'nonTeaching']
+        || ((pop == null || pop == '') && dec in ['teaching', 'nonTeaching'])
+        || ((pop == null || pop == '')
+          && (dec == null || dec == '')
+          && legacy in ['teaching', 'nonTeaching', 'faculty', 'staff']);
+    }
+
     match /users/{userId} {
       // New profiles must be created by the Admin SDK callable so Student ID
       // reservation and profile creation remain one atomic transaction.
@@ -427,15 +441,27 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function validCounselorThreadCollegeId(userId) {
+      let profile = get(/databases/$(database)/documents/users/$(userId)).data;
+      let rawCollegeId = profile.get('collegeId', null);
+      return request.resource.data.collegeId is string
+        && request.resource.data.collegeId.size() <= 128
+        && (
+          isEmployeeUserProfile(profile)
+            ? request.resource.data.collegeId == (rawCollegeId is string ? rawCollegeId : '')
+            : (rawCollegeId is string
+              && rawCollegeId != ''
+              && request.resource.data.collegeId == rawCollegeId)
+        );
+    }
+
     match /counselor_threads/{userId} {
       allow get, list: if isOwner(userId) || isApprovedCounselor();
       allow create: if isOwner(userId)
         && request.resource.data.keys().hasOnly(['userId', 'collegeId', 'updatedAt', 'studentName', 'lastStudentMessageAt', 'lastStudentMessageId'])
         && request.resource.data.userId == userId
         && exists(/databases/$(database)/documents/users/$(userId))
-        && get(/databases/$(database)/documents/users/$(userId)).data.collegeId is string
-        && request.resource.data.collegeId ==
-          get(/databases/$(database)/documents/users/$(userId)).data.collegeId
+        && validCounselorThreadCollegeId(userId)
         && request.resource.data.updatedAt == request.time
         && request.resource.data.lastStudentMessageAt == request.time
         && linkedCounselorMessage(userId, request.resource.data.lastStudentMessageId, userId, 'user')
@@ -848,26 +874,57 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(studentId)).data.get('collegeId', '') in portalProfile().get('assignedCollegeIds', []);
     }
 
+    function isCounselorForEmployeeAppointmentData(data) {
+      return currentAccessRole() == 'counselor'
+        && hasClinicalAccess()
+        && portalProfile().get('assignedCollegeIds', []) is list
+        && portalProfile().get('assignedCollegeIds', []).size() > 0
+        && data.studentVerificationStatus == 'verified'
+        && data.get('counselorScope', '') == 'employee';
+    }
+
+    function isVerifiedUnscopedEmployeeProfile(profile) {
+      let rawCollegeId = profile.get('collegeId', null);
+      return profile.get('verificationStatus', '') == 'verified'
+        && (rawCollegeId == null || rawCollegeId == '')
+        && isEmployeeUserProfile(profile);
+    }
+
+    function isLiveCounselorForUnscopedEmployee(userId) {
+      return currentAccessRole() == 'counselor'
+        && hasClinicalAccess()
+        && portalProfile().get('assignedCollegeIds', []) is list
+        && portalProfile().get('assignedCollegeIds', []).size() > 0
+        && userId is string
+        && userId != ''
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && isVerifiedUnscopedEmployeeProfile(get(/databases/$(database)/documents/users/$(userId)).data);
+    }
+
     match /appointments/{appointmentId} {
       // Appointment mutations are callable-only.  This prevents a student
       // from confirming/completing their own record or bypassing slot locks.
       allow create: if false;
       allow get: if isOwner(resource.data.userId)
         || isSystemAdmin()
-        || isLiveAssignedCollegeCounselorForStudent(resource.data.userId);
+        || isLiveAssignedCollegeCounselorForStudent(resource.data.userId)
+        || isLiveCounselorForUnscopedEmployee(resource.data.userId);
       allow list: if isOwner(resource.data.userId)
         || isSystemAdmin()
-        || isAssignedCollegeCounselorForAppointmentData(resource.data);
+        || isAssignedCollegeCounselorForAppointmentData(resource.data)
+        || isCounselorForEmployeeAppointmentData(resource.data);
       allow update, delete: if false;
       match /history/{historyId} {
         allow read: if isOwner(get(/databases/$(database)/documents/appointments/$(appointmentId)).data.userId)
           || isSystemAdmin()
-          || isLiveAssignedCollegeCounselorForStudent(get(/databases/$(database)/documents/appointments/$(appointmentId)).data.userId);
+          || isLiveAssignedCollegeCounselorForStudent(get(/databases/$(database)/documents/appointments/$(appointmentId)).data.userId)
+          || isLiveCounselorForUnscopedEmployee(get(/databases/$(database)/documents/appointments/$(appointmentId)).data.userId);
         allow write: if false;
       }
       match /clinical_notes/{noteId} {
         allow read: if isSystemAdmin()
-          || isLiveAssignedCollegeCounselorForStudent(get(/databases/$(database)/documents/appointments/$(appointmentId)).data.userId);
+          || isLiveAssignedCollegeCounselorForStudent(get(/databases/$(database)/documents/appointments/$(appointmentId)).data.userId)
+          || isLiveCounselorForUnscopedEmployee(get(/databases/$(database)/documents/appointments/$(appointmentId)).data.userId);
         allow write: if false;
       }
     }

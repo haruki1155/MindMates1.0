@@ -302,3 +302,205 @@ test("direct appointment revision, schedule, and reservation mutations are denie
     await assertFails(setDoc(doc(firestore, "appointment_user_locks/student"), {appointmentId: "appointment-1"}));
   }
 });
+
+async function seedEmployeeAppointmentFixtures() {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const firestore = context.firestore();
+    await Promise.all([
+      setDoc(doc(firestore, "users/emp-nonteaching"), {
+        accessRole: "appUser", populationRole: "nonTeaching", collegeId: "", verificationStatus: "verified",
+      }),
+      setDoc(doc(firestore, "users/emp-teaching-unscoped"), {
+        accessRole: "appUser", populationRole: "teaching", verificationStatus: "verified",
+      }),
+      setDoc(doc(firestore, "users/emp-teaching-cite"), {
+        accessRole: "appUser", populationRole: "teaching", collegeId: "cite", verificationStatus: "verified",
+      }),
+      setDoc(doc(firestore, "users/emp-nonteaching-unverified"), {
+        accessRole: "appUser", populationRole: "nonTeaching", collegeId: "", verificationStatus: "needsReview",
+      }),
+      setDoc(doc(firestore, "users/student-no-college"), {
+        accessRole: "appUser", populationRole: "student", collegeId: "", verificationStatus: "verified",
+      }),
+      setDoc(doc(firestore, "users/counselor-unassigned"), {
+        accessRole: "counselor", staffAccountStatus: "approved", accountStatus: "active", assignedCollegeIds: [],
+      }),
+      setDoc(doc(firestore, "users/counselor-pending"), {
+        accessRole: "counselor", staffAccountStatus: "pending", accountStatus: "active", assignedCollegeIds: ["cite"],
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-nonteaching"), {
+        userId: "emp-nonteaching",
+        collegeId: "",
+        studentVerificationStatus: "verified",
+        counselorScope: "employee",
+        concern: "Non-teaching employee concern",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-nonteaching/history/terminal"), {
+        outcome: "Employee history",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-nonteaching/clinical_notes/session"), {
+        summary: "Employee clinical note",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-teaching-unscoped"), {
+        userId: "emp-teaching-unscoped",
+        collegeId: "",
+        studentVerificationStatus: "verified",
+        counselorScope: "employee",
+        concern: "Unscoped teaching concern",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-teaching-unscoped/history/terminal"), {
+        outcome: "Unscoped teaching history",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-teaching-unscoped/clinical_notes/session"), {
+        summary: "Unscoped teaching note",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-teaching-cite"), {
+        userId: "emp-teaching-cite",
+        collegeId: "cite",
+        studentVerificationStatus: "verified",
+        counselorScope: "college",
+        concern: "CITE teaching concern",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-teaching-cite/history/terminal"), {
+        outcome: "CITE teaching history",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-teaching-cite/clinical_notes/session"), {
+        summary: "CITE teaching note",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-unverified"), {
+        userId: "emp-nonteaching-unverified",
+        collegeId: "",
+        studentVerificationStatus: "needsReview",
+        counselorScope: "college",
+        concern: "Unverified employee concern",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-unverified/history/terminal"), {
+        outcome: "Unverified employee history",
+      }),
+      setDoc(doc(firestore, "appointments/appt-emp-unverified/clinical_notes/session"), {
+        summary: "Unverified employee note",
+      }),
+      setDoc(doc(firestore, "appointments/appt-student-no-college"), {
+        userId: "student-no-college",
+        collegeId: "",
+        studentVerificationStatus: "verified",
+        counselorScope: "college",
+        concern: "Student without college concern",
+      }),
+      setDoc(doc(firestore, "appointments/appt-student-no-college/history/terminal"), {
+        outcome: "Student without college history",
+      }),
+      setDoc(doc(firestore, "appointments/appt-student-no-college/clinical_notes/session"), {
+        summary: "Student without college note",
+      }),
+    ]);
+  });
+}
+
+test("active assigned counselors can get, list, and read subcollections for verified unscoped employee appointments", async () => {
+  await seedEmployeeAppointmentFixtures();
+  const citeCounselor = environment.authenticatedContext("counselor", verified).firestore();
+  const casCounselor = environment.authenticatedContext("other-counselor", verified).firestore();
+
+  for (const counselorDb of [citeCounselor, casCounselor]) {
+    for (const apptId of ["appt-emp-nonteaching", "appt-emp-teaching-unscoped"]) {
+      await assertSucceeds(getDoc(doc(counselorDb, `appointments/${apptId}`)));
+      await assertSucceeds(getDoc(doc(counselorDb, `appointments/${apptId}/history/terminal`)));
+      await assertSucceeds(getDoc(doc(counselorDb, `appointments/${apptId}/clinical_notes/session`)));
+    }
+    const employeeList = await assertSucceeds(getDocs(query(
+      collection(counselorDb, "appointments"),
+      where("studentVerificationStatus", "==", "verified"),
+      where("counselorScope", "==", "employee"),
+    )));
+    const ids = employeeList.docs.map((d) => d.id);
+    assert.ok(ids.includes("appt-emp-nonteaching"));
+    assert.ok(ids.includes("appt-emp-teaching-unscoped"));
+    assert.ok(!ids.includes("appt-emp-teaching-cite"));
+    assert.ok(!ids.includes("appointment-1"));
+    assert.ok(!ids.includes("appt-student-no-college"));
+
+    // Query omitting studentVerificationStatus == 'verified' must fail.
+    await assertFails(getDocs(query(
+      collection(counselorDb, "appointments"),
+      where("counselorScope", "==", "employee"),
+    )));
+  }
+
+  // Employee owner reads own appointment and history, never clinical notes.
+  const empDb = environment.authenticatedContext("emp-nonteaching").firestore();
+  await assertSucceeds(getDoc(doc(empDb, "appointments/appt-emp-nonteaching")));
+  await assertSucceeds(getDoc(doc(empDb, "appointments/appt-emp-nonteaching/history/terminal")));
+  await assertFails(getDoc(doc(empDb, "appointments/appt-emp-nonteaching/clinical_notes/session")));
+});
+
+test("unassigned, suspended, pending, unverified counselors, portalStaff, and non-super admins are denied employee appointments", async () => {
+  await seedEmployeeAppointmentFixtures();
+  const deniedActors = [
+    environment.authenticatedContext("counselor-unassigned", verified).firestore(),
+    environment.authenticatedContext("counselor-suspended", verified).firestore(),
+    environment.authenticatedContext("counselor-legacy-suspended", verified).firestore(),
+    environment.authenticatedContext("counselor-pending", verified).firestore(),
+    environment.authenticatedContext("counselor", {email_verified: false}).firestore(),
+    environment.authenticatedContext("portal-staff", verified).firestore(),
+    environment.authenticatedContext("other-admin", verified).firestore(),
+  ];
+
+  for (const actorDb of deniedActors) {
+    await assertFails(getDoc(doc(actorDb, "appointments/appt-emp-nonteaching")));
+    await assertFails(getDoc(doc(actorDb, "appointments/appt-emp-nonteaching/history/terminal")));
+    await assertFails(getDoc(doc(actorDb, "appointments/appt-emp-nonteaching/clinical_notes/session")));
+    await assertFails(getDocs(query(
+      collection(actorDb, "appointments"),
+      where("studentVerificationStatus", "==", "verified"),
+      where("counselorScope", "==", "employee"),
+    )));
+  }
+});
+
+test("college-assigned teaching appointments, unverified employees, and student appointments remain strictly college-scoped", async () => {
+  await seedEmployeeAppointmentFixtures();
+  const citeCounselor = environment.authenticatedContext("counselor", verified).firestore();
+  const casCounselor = environment.authenticatedContext("other-counselor", verified).firestore();
+
+  // College-assigned teaching appointment (cite): readable by cite counselor only, never cas counselor.
+  await assertSucceeds(getDoc(doc(citeCounselor, "appointments/appt-emp-teaching-cite")));
+  await assertSucceeds(getDoc(doc(citeCounselor, "appointments/appt-emp-teaching-cite/history/terminal")));
+  await assertSucceeds(getDoc(doc(citeCounselor, "appointments/appt-emp-teaching-cite/clinical_notes/session")));
+  await assertFails(getDoc(doc(casCounselor, "appointments/appt-emp-teaching-cite")));
+  await assertFails(getDoc(doc(casCounselor, "appointments/appt-emp-teaching-cite/history/terminal")));
+  await assertFails(getDoc(doc(casCounselor, "appointments/appt-emp-teaching-cite/clinical_notes/session")));
+
+  // Unverified employee and unscoped student appointments are denied to counselors.
+  for (const apptId of ["appt-emp-unverified", "appt-student-no-college"]) {
+    await assertFails(getDoc(doc(citeCounselor, `appointments/${apptId}`)));
+    await assertFails(getDoc(doc(citeCounselor, `appointments/${apptId}/history/terminal`)));
+    await assertFails(getDoc(doc(citeCounselor, `appointments/${apptId}/clinical_notes/session`)));
+  }
+
+  // Live profile change: once an unscoped employee gets collegeId: 'cas', cite counselor loses get/subcollection access immediately.
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "users/emp-nonteaching"), {
+      accessRole: "appUser", populationRole: "teaching", collegeId: "cas", verificationStatus: "verified",
+    });
+  });
+  await assertFails(getDoc(doc(citeCounselor, "appointments/appt-emp-nonteaching")));
+  await assertFails(getDoc(doc(citeCounselor, "appointments/appt-emp-nonteaching/history/terminal")));
+  await assertFails(getDoc(doc(citeCounselor, "appointments/appt-emp-nonteaching/clinical_notes/session")));
+  await assertSucceeds(getDoc(doc(casCounselor, "appointments/appt-emp-nonteaching")));
+
+  // Losing all college assignments immediately revokes counselor access to employee appointments.
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "users/counselor"), {
+      accessRole: "counselor", staffAccountStatus: "approved", accountStatus: "active", assignedCollegeIds: [],
+    });
+  });
+  await assertFails(getDoc(doc(citeCounselor, "appointments/appt-emp-teaching-unscoped")));
+  await assertFails(getDoc(doc(citeCounselor, "appointments/appt-emp-teaching-unscoped/history/terminal")));
+  await assertFails(getDoc(doc(citeCounselor, "appointments/appt-emp-teaching-unscoped/clinical_notes/session")));
+  await assertFails(getDocs(query(
+    collection(citeCounselor, "appointments"),
+    where("studentVerificationStatus", "==", "verified"),
+    where("counselorScope", "==", "employee"),
+  )));
+});

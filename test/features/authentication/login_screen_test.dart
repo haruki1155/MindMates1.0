@@ -112,7 +112,7 @@ void main() {
     expect(find.text('home target'), findsNothing);
   });
 
-  testWidgets('Google sign-in sends a student owing information to the gate', (
+  testWidgets('Google sign-in blocks Student accounts and signs them out', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
@@ -122,7 +122,69 @@ void main() {
     await tester.pumpWidget(
       _LoginHarness(
         authProvider: authProvider,
-        userRepository: _FakeUserRepository(gated: true),
+        userRepository: _FakeUserRepository(
+          role: PopulationRole.student,
+          gated: true,
+        ),
+      ),
+    );
+
+    expect(find.text('For Teaching & Non-Teaching employees only'), findsOneWidget);
+    await tester.ensureVisible(find.text('Continue with Google'));
+    await tester.tap(find.text('Continue with Google'));
+    await tester.pumpAndSettle();
+
+    expect(authProvider.googleCalls, 1);
+    expect(authProvider.signOutCalls, 1);
+    expect(
+      find.text(
+        'Google sign-in is for Teaching and Non-Teaching employees only. Students must sign in with their Student ID.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('student information target'), findsNothing);
+    expect(find.text('home target'), findsNothing);
+  });
+
+  testWidgets('Google sign-in lets Teaching and Non-Teaching employees reach home', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    for (final role in [PopulationRole.teaching, PopulationRole.nonTeaching]) {
+      final authProvider = _FakeAuthProvider();
+      await tester.pumpWidget(
+        _LoginHarness(
+          authProvider: authProvider,
+          userRepository: _FakeUserRepository(role: role),
+        ),
+      );
+
+      await tester.ensureVisible(find.text('Continue with Google'));
+      await tester.tap(find.text('Continue with Google'));
+      await tester.pumpAndSettle();
+
+      expect(authProvider.googleCalls, 1, reason: role.name);
+      expect(authProvider.signOutCalls, 0, reason: role.name);
+      expect(find.text('home target'), findsOneWidget, reason: role.name);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('Google sign-in routes a new employee without a profile to signup', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final authProvider = _FakeAuthProvider();
+    await tester.pumpWidget(
+      _LoginHarness(
+        authProvider: authProvider,
+        userRepository: _FakeUserRepository(missingProfile: true),
       ),
     );
 
@@ -131,28 +193,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(authProvider.googleCalls, 1);
-    expect(find.text('student information target'), findsOneWidget);
-    expect(find.text('home target'), findsNothing);
+    expect(authProvider.signOutCalls, 0);
+    expect(find.text('signup target'), findsOneWidget);
   });
 
-  testWidgets('Google sign-in with nothing pending still reaches home', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(900, 1200));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    final authProvider = _FakeAuthProvider();
-    await tester.pumpWidget(_LoginHarness(authProvider: authProvider));
-
-    await tester.ensureVisible(find.text('Continue with Google'));
-    await tester.tap(find.text('Continue with Google'));
-    await tester.pumpAndSettle();
-
-    expect(authProvider.googleCalls, 1);
-    expect(find.text('home target'), findsOneWidget);
-  });
-
-  testWidgets('employees and older accounts choose the School ID path explicitly', (
+  testWidgets('employees and older accounts choose the Email or School ID path explicitly', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
@@ -164,21 +209,24 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('login-path-toggle')));
     await tester.tap(find.byKey(const Key('login-path-toggle')));
     await tester.pumpAndSettle();
-    expect(find.text('School ID'), findsOneWidget);
+    expect(find.text('Email or School ID'), findsOneWidget);
     expect(find.text('Student ID'), findsNothing);
 
-    await tester.enterText(find.widgetWithText(TextField, 'School ID'), 'EMP-001');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Email or School ID'),
+      'employee@gmail.com',
+    );
     await tester.enterText(find.widgetWithText(TextField, 'Password'), 'password123');
     await tester.ensureVisible(find.text('Sign in'));
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
 
     expect(authProvider.signInCalls, 1);
-    expect(authProvider.schoolId, 'EMP-001');
+    expect(authProvider.schoolId, 'employee@gmail.com');
     expect(authProvider.studentIdCalls, 0);
   });
 
-  testWidgets('the School ID path has its own validation copy and can be left again', (
+  testWidgets('the Email or School ID path has its own validation copy and can be left again', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(900, 1200));
@@ -191,7 +239,10 @@ void main() {
     await tester.ensureVisible(find.text('Sign in'));
     await tester.tap(find.text('Sign in'));
     await tester.pump();
-    expect(find.text('Enter your School ID and password.'), findsOneWidget);
+    expect(
+      find.text('Enter your email or School ID and password.'),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('login-path-toggle')));
     await tester.pumpAndSettle();
     expect(find.text('Student ID'), findsOneWidget);
@@ -310,6 +361,7 @@ class _FakeAuthProvider extends AuthProvider {
   int signInCalls = 0;
   int studentIdCalls = 0;
   int googleCalls = 0;
+  int signOutCalls = 0;
   String? schoolId;
   String? studentId;
   bool failStudentId = false;
@@ -319,6 +371,11 @@ class _FakeAuthProvider extends AuthProvider {
 
   @override
   String? get errorMessage => _error;
+
+  @override
+  Future<void> signOut() async {
+    signOutCalls += 1;
+  }
 
   @override
   Future<String?> signInWithStudentId({
@@ -362,17 +419,24 @@ class _FakeAuthRepository extends AuthRepository {
 }
 
 class _FakeUserRepository extends UserRepository {
-  _FakeUserRepository({this.gated = false});
+  _FakeUserRepository({
+    this.gated = false,
+    this.role,
+    this.missingProfile = false,
+  });
 
   /// A legacy student who still owes the mandatory Student Information form.
   final bool gated;
+  final PopulationRole? role;
+  final bool missingProfile;
 
   @override
   Future<UserModel?> fetchUserProfile(String uid) async {
+    if (missingProfile) return null;
     return UserModel(
       id: uid,
       email: 'user@mindmate.local',
-      populationRole: gated ? PopulationRole.student : null,
+      populationRole: role ?? (gated ? PopulationRole.student : null),
       personalInfoRequired: gated,
     );
   }

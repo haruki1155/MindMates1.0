@@ -112,7 +112,7 @@ void main() {
     final emissions = <List<AppointmentModel>>[];
     final sub = repo.watchAppointments().listen(emissions.add);
 
-    // 1. Counselor has ['cite'] assigned -> structured query must include verification + collegeId whereIn.
+    // 1. Counselor has ['cite'] assigned -> queries verified college appointments + employee-scoped appointments.
     fs.userProfileStream.add({
       'accessRole': 'counselor',
       'staffAccountStatus': 'approved',
@@ -121,10 +121,16 @@ void main() {
     });
     await Future<void>.delayed(Duration.zero);
 
-    expect(fs.calls.length, 1);
-    expect(fs.calls.last.collection, 'appointments');
-    expect(fs.calls.last.whereEquals, {'studentVerificationStatus': 'verified'});
-    expect(fs.calls.last.whereIn, {'collegeId': ['cite']});
+    expect(fs.calls.length, 2);
+    expect(fs.calls[0].collection, 'appointments');
+    expect(fs.calls[0].whereEquals, {'studentVerificationStatus': 'verified'});
+    expect(fs.calls[0].whereIn, {'collegeId': ['cite']});
+    expect(fs.calls[1].collection, 'appointments');
+    expect(fs.calls[1].whereEquals, {
+      'studentVerificationStatus': 'verified',
+      'counselorScope': 'employee',
+    });
+    expect(fs.calls[1].whereIn, isEmpty);
 
     fs.appointmentsStream.add([
       {
@@ -185,13 +191,18 @@ void main() {
       });
       await Future<void>.delayed(Duration.zero);
 
-      expect(fs.calls.length, 1);
-      expect(fs.calls.last.collection, 'appointments');
-      expect(fs.calls.last.whereEquals, {
+      expect(fs.calls.length, 2);
+      expect(fs.calls[0].collection, 'appointments');
+      expect(fs.calls[0].whereEquals, {
         'studentVerificationStatus': 'verified',
       });
-      expect(fs.calls.last.whereIn, {
+      expect(fs.calls[0].whereIn, {
         'collegeId': ['cas', 'cite'],
+      });
+      expect(fs.calls[1].collection, 'appointments');
+      expect(fs.calls[1].whereEquals, {
+        'studentVerificationStatus': 'verified',
+        'counselorScope': 'employee',
       });
 
       // Synthetic appointment without assignedStaffId must appear in My Cases.
@@ -305,7 +316,7 @@ void main() {
       final emissions = <List<AppointmentModel>>[];
       final sub = repo.watchMyAssignedAppointments().listen(emissions.add);
 
-      // 1. Start with ['cite'] and emit a matching synthetic appointment.
+      // 1. Start with ['cite'] and emit both a college appointment and an employee-scoped appointment.
       fs.userProfileStream.add({
         'accessRole': 'counselor',
         'staffAccountStatus': 'approved',
@@ -313,9 +324,10 @@ void main() {
         'assignedCollegeIds': ['cite'],
       });
       await Future<void>.delayed(Duration.zero);
-      expect(fs.calls, hasLength(1));
-      expect(fs.queryControllers, hasLength(1));
+      expect(fs.calls, hasLength(2));
+      expect(fs.queryControllers, hasLength(2));
       expect(fs.queryControllers[0].hasListener, isTrue);
+      expect(fs.queryControllers[1].hasListener, isTrue);
 
       fs.queryControllers[0].add([
         {
@@ -335,10 +347,32 @@ void main() {
           'createdAt': DateTime.utc(2026, 11, 18, 9),
         },
       ]);
+      fs.queryControllers[1].add([
+        {
+          'id': 'appt-employee',
+          'userId': 'staff-1',
+          'fullName': 'Elena Cruz',
+          'collegeId': '',
+          'counselorScope': 'employee',
+          'studentVerificationStatus': 'verified',
+          'scheduledAt': DateTime.utc(2026, 11, 20, 8),
+          'scheduledTime': '8:00 AM',
+          'location': 'PACC',
+          'status': 'requested',
+          'concern': 'Workload',
+          'contactNumber': '',
+          'email': '',
+          'preferredContactMethod': 'email',
+          'createdAt': DateTime.utc(2026, 11, 18, 8),
+        },
+      ]);
       await Future<void>.delayed(Duration.zero);
-      expect(emissions.last.map((a) => a.id).toList(), ['appt-cite']);
+      expect(
+        emissions.last.map((a) => a.id).toList(),
+        ['appt-cite', 'appt-employee'],
+      );
 
-      // 2. Switch to ['cas'] while new query has not emitted -> old 'cite' case cleared immediately.
+      // 2. Switch to ['cas'] while new queries have not emitted -> old cases cleared immediately.
       fs.userProfileStream.add({
         'accessRole': 'counselor',
         'staffAccountStatus': 'approved',
@@ -346,15 +380,21 @@ void main() {
         'assignedCollegeIds': ['cas'],
       });
       await Future<void>.delayed(Duration.zero);
-      expect(fs.calls, hasLength(2));
-      expect(fs.calls.last.whereEquals, {'studentVerificationStatus': 'verified'});
-      expect(fs.calls.last.whereIn, {'collegeId': ['cas']});
+      expect(fs.calls, hasLength(4));
+      expect(fs.calls[2].whereEquals, {'studentVerificationStatus': 'verified'});
+      expect(fs.calls[2].whereIn, {'collegeId': ['cas']});
+      expect(fs.calls[3].whereEquals, {
+        'studentVerificationStatus': 'verified',
+        'counselorScope': 'employee',
+      });
       expect(fs.queryControllers[0].hasListener, isFalse);
-      expect(fs.queryControllers[1].hasListener, isTrue);
+      expect(fs.queryControllers[1].hasListener, isFalse);
+      expect(fs.queryControllers[2].hasListener, isTrue);
+      expect(fs.queryControllers[3].hasListener, isTrue);
       expect(emissions.last, isEmpty);
 
       // Emit a 'cas' appointment, then revoke all assignments ([]).
-      fs.queryControllers[1].add([
+      fs.queryControllers[2].add([
         {
           'id': 'appt-cas',
           'userId': 'student-cas',
@@ -372,6 +412,7 @@ void main() {
           'createdAt': DateTime.utc(2026, 11, 19, 9),
         },
       ]);
+      fs.queryControllers[3].add(const []);
       await Future<void>.delayed(Duration.zero);
       expect(emissions.last.map((a) => a.id).toList(), ['appt-cas']);
 
@@ -385,10 +426,11 @@ void main() {
       });
       await Future<void>.delayed(Duration.zero);
       expect(fs.calls.length, callsBeforeEmpty);
-      expect(fs.queryControllers[1].hasListener, isFalse);
+      expect(fs.queryControllers[2].hasListener, isFalse);
+      expect(fs.queryControllers[3].hasListener, isFalse);
       expect(emissions.last, isEmpty);
 
-      // 4. Re-assign ['cite'], emit, then suspend -> clears result and cancels listener.
+      // 4. Re-assign ['cite'], emit, then suspend -> clears result and cancels listeners.
       fs.userProfileStream.add({
         'accessRole': 'counselor',
         'staffAccountStatus': 'approved',
@@ -396,7 +438,7 @@ void main() {
         'assignedCollegeIds': ['cite'],
       });
       await Future<void>.delayed(Duration.zero);
-      fs.queryControllers[2].add([
+      fs.queryControllers[4].add([
         {
           'id': 'appt-cite-2',
           'userId': 'student-cite',
@@ -414,6 +456,7 @@ void main() {
           'createdAt': DateTime.utc(2026, 11, 20, 9),
         },
       ]);
+      fs.queryControllers[5].add(const []);
       await Future<void>.delayed(Duration.zero);
       expect(emissions.last.map((a) => a.id).toList(), ['appt-cite-2']);
 
@@ -426,7 +469,8 @@ void main() {
       });
       await Future<void>.delayed(Duration.zero);
       expect(fs.calls.length, callsBeforeSuspend);
-      expect(fs.queryControllers[2].hasListener, isFalse);
+      expect(fs.queryControllers[4].hasListener, isFalse);
+      expect(fs.queryControllers[5].hasListener, isFalse);
       expect(emissions.last, isEmpty);
 
       await sub.cancel();

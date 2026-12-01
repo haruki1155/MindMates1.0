@@ -887,3 +887,19 @@ export function canCounselorDecideTestingSchedule(
   const assignees = Array.isArray(inquiry.assigneeIds) ? inquiry.assigneeIds : [];
   return actor.role === "counselor" && assignees.includes(actor.uid);
 }
+
+/**
+ * Resolves the requester's student ID or Employee No. without letting an empty
+ * string `schoolId` on employee profiles mask `employeeId` or PDS input.
+ */
+export function resolveTestingServiceIdNumber(
+  profile: Record<string, unknown>,
+  submittedIdNumber: unknown,
+): string {
+  for (const candidate of [profile.schoolId, profile.employeeId, submittedIdNumber]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return "";
+}

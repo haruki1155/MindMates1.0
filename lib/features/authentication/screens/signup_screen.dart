@@ -46,13 +46,10 @@ class _SignupBodyState extends State<_SignupBody> {
   final _middleNameController = TextEditingController();
   final _lastNameController = TextEditingController();
   final _schoolIdController = TextEditingController();
-  final _yearLevelController = TextEditingController();
   final _positionController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   String? _selectedDepartment;
-  String? _selectedCourse;
-  String? _selectedSector;
   String? _selectedGender;
   bool _acceptedTerms = false;
   DateTime? _dateOfBirth;
@@ -60,21 +57,15 @@ class _SignupBodyState extends State<_SignupBody> {
 
   bool get _isGoogleProfileSetup {
     final email = context.read<AuthProvider>().currentUserEmail ?? '';
-    return email.isNotEmpty && !email.endsWith('@mindmate.local');
+    return email.isNotEmpty && !AuthRepository.isSyntheticAuthEmail(email);
   }
+
+  bool get _isNonTeaching =>
+      _selectedDepartment == nonTeachingDepartmentOption;
 
   /// Sign up is employee-only; students activate through the roster.
-  AssessmentRole get _registrationRole => AssessmentRole.faculty;
-
-  @override
-  void initState() {
-    super.initState();
-    _emailController.addListener(_handleEmailChanged);
-  }
-
-  void _handleEmailChanged() {
-    if (mounted) setState(() {});
-  }
+  AssessmentRole get _registrationRole =>
+      _isNonTeaching ? AssessmentRole.staff : AssessmentRole.faculty;
 
   Future<void> _handleTermsChanged() async {
     if (_acceptedTerms) {
@@ -120,13 +111,11 @@ class _SignupBodyState extends State<_SignupBody> {
 
   @override
   void dispose() {
-    _emailController.removeListener(_handleEmailChanged);
     _emailController.dispose();
     _firstNameController.dispose();
     _middleNameController.dispose();
     _lastNameController.dispose();
     _schoolIdController.dispose();
-    _yearLevelController.dispose();
     _positionController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
@@ -136,6 +125,17 @@ class _SignupBodyState extends State<_SignupBody> {
   String? _requiredValidator(String? value, String field) {
     if (value == null || value.trim().isEmpty) {
       return '$field is required';
+    }
+    return null;
+  }
+
+  String? _employeeNumberValidator(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) {
+      return 'Employee No. is required';
+    }
+    if (!AuthRepository.isValidEmployeeNumber(text)) {
+      return 'Enter a 7-character Employee No. (3 letters and 4 numbers, e.g. JOT1234)';
     }
     return null;
   }
@@ -180,22 +180,27 @@ class _SignupBodyState extends State<_SignupBody> {
     }
     if (!_isGoogleProfileSetup) {
       final normalizedEmail = _emailController.text.trim().toLowerCase();
-      final confirmed = await _confirmRegistrationEmail(normalizedEmail);
+      final confirmed = await _confirmRegistrationEmail(normalizedEmail, role);
       if (!confirmed || !mounted) return;
       _emailController.text = normalizedEmail;
       authProvider.setRegistrationEmail(normalizedEmail);
     }
+    final employeeNo = AuthRepository.normalizeEmployeeNumber(
+      _schoolIdController.text,
+    );
+    final sector = _isNonTeaching ? nonTeachingDepartmentOption : null;
     final userId = _isGoogleProfileSetup
         ? await authProvider.completeGoogleProfile(
             firstName: _firstNameController.text,
             lastName: _lastNameController.text,
-            schoolId: _schoolIdController.text,
+            schoolId: employeeNo,
             department: _selectedDepartment ?? '',
             course: '',
             yearLevel: '',
             dateOfBirth: birthDate,
             middleName: _middleNameController.text,
-            employeeId: _schoolIdController.text,
+            sector: sector,
+            employeeId: employeeNo,
             position: _positionController.text,
             role: role,
             gender: _selectedGender,
@@ -204,12 +209,13 @@ class _SignupBodyState extends State<_SignupBody> {
             password: _passwordController.text,
             firstName: _firstNameController.text,
             lastName: _lastNameController.text,
-            schoolId: _schoolIdController.text,
+            schoolId: employeeNo,
             department: _selectedDepartment ?? '',
             course: '',
+            sector: sector,
             yearLevel: '',
             middleName: _middleNameController.text,
-            employeeId: _schoolIdController.text,
+            employeeId: employeeNo,
             position: _positionController.text,
             role: role,
             dateOfBirth: birthDate,
@@ -288,9 +294,13 @@ class _SignupBodyState extends State<_SignupBody> {
     navigator.pushNamed(RouteNames.studentLoginRequest);
   }
 
-  Future<bool> _confirmRegistrationEmail(String normalizedEmail) async {
-    const roleLabel =
-        'This email identifies your account as an employee account.';
+  Future<bool> _confirmRegistrationEmail(
+    String normalizedEmail,
+    AssessmentRole role,
+  ) async {
+    final roleLabel = role == AssessmentRole.staff
+        ? 'This account will be registered as a Non-Teaching employee.'
+        : 'This account will be registered as a Teaching employee.';
     return await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
@@ -317,20 +327,23 @@ class _SignupBodyState extends State<_SignupBody> {
     required String userId,
     required AssessmentRole? role,
   }) {
-    final usesSector = role == AssessmentRole.staff;
+    final isNonTeaching = role == AssessmentRole.staff;
     final populationRole = role?.populationRole;
+    final employeeNo = AuthRepository.normalizeEmployeeNumber(
+      _schoolIdController.text,
+    );
     return UserModel(
       id: userId,
       email:
           context.read<AuthProvider>().currentUserEmail ??
-          AuthRepository.authEmailForSchoolId(_schoolIdController.text),
+          _emailController.text.trim().toLowerCase(),
       firstName: _firstNameController.text.trim(),
       middleName: _middleNameController.text.trim(),
       lastName: _lastNameController.text.trim(),
-      schoolId: _schoolIdController.text.trim(),
-      employeeId: _schoolIdController.text.trim(),
-      department: usesSector ? null : _selectedDepartment?.trim(),
-      sector: usesSector ? _selectedSector?.trim() : null,
+      schoolId: '',
+      employeeId: employeeNo,
+      department: _selectedDepartment?.trim(),
+      sector: isNonTeaching ? nonTeachingDepartmentOption : null,
       position: _positionController.text.trim(),
       role: role?.name,
       populationRole: populationRole,
@@ -365,7 +378,6 @@ class _SignupBodyState extends State<_SignupBody> {
                 builder: (context, authProvider, _) {
                   return _SignupFormCard(
                     formKey: _formKey,
-                    role: _registrationRole,
                     isGoogleProfileSetup: _isGoogleProfileSetup,
                     dateOfBirth: _dateOfBirth,
                     onPickDateOfBirth: _pickDateOfBirth,
@@ -373,28 +385,16 @@ class _SignupBodyState extends State<_SignupBody> {
                     firstNameController: _firstNameController,
                     middleNameController: _middleNameController,
                     lastNameController: _lastNameController,
-                    schoolIdController: _schoolIdController,
-                    yearLevelController: _yearLevelController,
+                    employeeNoController: _schoolIdController,
                     positionController: _positionController,
                     passwordController: _passwordController,
                     confirmPasswordController: _confirmPasswordController,
                     selectedDepartment: _selectedDepartment,
-                    selectedCourse: _selectedCourse,
-                    selectedSector: _selectedSector,
                     selectedGender: _selectedGender,
                     acceptedTerms: _acceptedTerms,
                     isLoading: authProvider.isLoading,
                     onDepartmentChanged: (value) {
-                      setState(() {
-                        _selectedDepartment = value;
-                        _selectedCourse = null;
-                      });
-                    },
-                    onCourseChanged: (value) {
-                      setState(() => _selectedCourse = value);
-                    },
-                    onSectorChanged: (value) {
-                      setState(() => _selectedSector = value);
+                      setState(() => _selectedDepartment = value);
                     },
                     onGenderChanged: (value) {
                       setState(() => _selectedGender = value);
@@ -404,6 +404,7 @@ class _SignupBodyState extends State<_SignupBody> {
                     onActivateStudent: _openStudentActivation,
                     onBackToSignIn: _backToSignIn,
                     requiredValidator: _requiredValidator,
+                    employeeNumberValidator: _employeeNumberValidator,
                     confirmPasswordValidator: _confirmPasswordValidator,
                   );
                 },
@@ -430,28 +431,23 @@ class _LogoHeader extends StatelessWidget {
 class _SignupFormCard extends StatelessWidget {
   const _SignupFormCard({
     required this.formKey,
-    required this.role,
     required this.firstNameController,
     required this.middleNameController,
     required this.lastNameController,
-    required this.schoolIdController,
-    required this.yearLevelController,
+    required this.employeeNoController,
     required this.positionController,
     required this.passwordController,
     required this.confirmPasswordController,
     required this.selectedDepartment,
-    required this.selectedCourse,
-    required this.selectedSector,
     required this.selectedGender,
     required this.acceptedTerms,
     required this.isLoading,
     required this.onDepartmentChanged,
-    required this.onCourseChanged,
-    required this.onSectorChanged,
     required this.onGenderChanged,
     required this.onTermsTap,
     required this.onSignUp,
     required this.requiredValidator,
+    required this.employeeNumberValidator,
     required this.confirmPasswordValidator,
     required this.isGoogleProfileSetup,
     required this.dateOfBirth,
@@ -462,28 +458,23 @@ class _SignupFormCard extends StatelessWidget {
   });
 
   final GlobalKey<FormState> formKey;
-  final AssessmentRole? role;
   final TextEditingController firstNameController;
   final TextEditingController middleNameController;
   final TextEditingController lastNameController;
-  final TextEditingController schoolIdController;
-  final TextEditingController yearLevelController;
+  final TextEditingController employeeNoController;
   final TextEditingController positionController;
   final TextEditingController passwordController;
   final TextEditingController confirmPasswordController;
   final String? selectedDepartment;
-  final String? selectedCourse;
-  final String? selectedSector;
   final String? selectedGender;
   final bool acceptedTerms;
   final bool isLoading;
   final ValueChanged<String?> onDepartmentChanged;
-  final ValueChanged<String?> onCourseChanged;
-  final ValueChanged<String?> onSectorChanged;
   final ValueChanged<String?> onGenderChanged;
   final VoidCallback onTermsTap;
   final Future<void> Function() onSignUp;
   final String? Function(String?, String) requiredValidator;
+  final String? Function(String?) employeeNumberValidator;
   final String? Function(String?) confirmPasswordValidator;
   final bool isGoogleProfileSetup;
   final DateTime? dateOfBirth;
@@ -494,8 +485,6 @@ class _SignupFormCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final usesSector = role == AssessmentRole.staff;
-
     return Container(
       width: 346,
       padding: const EdgeInsets.fromLTRB(20, 25, 19, 56),
@@ -525,20 +514,15 @@ class _SignupFormCard extends StatelessWidget {
               validator: (value) {
                 final text = value?.trim() ?? '';
                 if (text.isEmpty) return 'Email address is required';
-                if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
+                if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text) ||
+                    AuthRepository.isSyntheticAuthEmail(text)) {
                   return 'Enter a valid email address';
-                }
-                if (!AuthRepository.isInstitutionalEmployeeEmail(text)) {
-                  return 'Use your @ucu.edu.ph employee email address';
                 }
                 return null;
               },
             ),
             const SizedBox(height: 7),
-            _EmailGuide(
-              kind: _emailKindFor(emailController.text),
-              onActivateStudent: onActivateStudent,
-            ),
+            _EmailGuide(onActivateStudent: onActivateStudent),
             const SizedBox(height: 7),
             _SignupField(
               controller: firstNameController,
@@ -562,12 +546,16 @@ class _SignupFormCard extends StatelessWidget {
             ),
             const SizedBox(height: 7),
             _SignupField(
-              controller: schoolIdController,
-              label: 'Employee ID',
+              fieldKey: const Key('signup-employee-no'),
+              controller: employeeNoController,
+              label: 'Employee No.',
+              hintText: 'e.g. JOT1234',
+              helperText: '7 characters: 3 letters and 4 numbers (e.g. JOT1234)',
               icon: Icons.badge_outlined,
               keyboardType: TextInputType.text,
+              textCapitalization: TextCapitalization.characters,
               textInputAction: TextInputAction.next,
-              validator: (value) => requiredValidator(value, 'Employee ID'),
+              validator: employeeNumberValidator,
             ),
             const SizedBox(height: 7),
             InkWell(
@@ -586,28 +574,15 @@ class _SignupFormCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 7),
-            if (usesSector) ...[
-              _SignupDropdownField(
-                label: 'Sector',
-                icon: Icons.business_center_outlined,
-                value: selectedSector,
-                items: staffDepartmentOptions,
-                onChanged: onSectorChanged,
-                validator: (value) => requiredValidator(value, 'Sector'),
-              ),
-            ] else ...[
-              _SignupDropdownField(
-                label: 'College or Department',
-                icon: Icons.account_balance_outlined,
-                value: selectedDepartment,
-                items: registrationCollegeCourseOptions
-                    .map((option) => option.department)
-                    .toList(growable: false),
-                onChanged: onDepartmentChanged,
-                validator: (value) =>
-                    requiredValidator(value, 'College or department'),
-              ),
-            ],
+            _SignupDropdownField(
+              label: 'College or Department',
+              icon: Icons.account_balance_outlined,
+              value: selectedDepartment,
+              items: employeeDepartmentOptions,
+              onChanged: onDepartmentChanged,
+              validator: (value) =>
+                  requiredValidator(value, 'College or department'),
+            ),
             const SizedBox(height: 7),
             _SignupField(
               controller: positionController,
@@ -676,31 +651,14 @@ class _SignupFormCard extends StatelessWidget {
   }
 }
 
-enum _EmailKind { empty, personal, institutional }
-
-_EmailKind _emailKindFor(String email) {
-  if (email.trim().isEmpty) return _EmailKind.empty;
-  return AuthRepository.isInstitutionalEmployeeEmail(email)
-      ? _EmailKind.institutional
-      : _EmailKind.personal;
-}
-
-/// Guide under the Email Address field; its line follows the typed email.
+/// Guide under the Email Address field for Teaching and Non-Teaching employees.
 class _EmailGuide extends StatelessWidget {
-  const _EmailGuide({required this.kind, required this.onActivateStudent});
+  const _EmailGuide({required this.onActivateStudent});
 
-  final _EmailKind kind;
   final VoidCallback onActivateStudent;
 
   @override
   Widget build(BuildContext context) {
-    const title = 'Email guide';
-    final message = switch (kind) {
-      _EmailKind.empty => 'Use your @ucu.edu.ph employee email.',
-      _EmailKind.personal =>
-        "Students get their login by email. Tap 'Email me my login'.",
-      _EmailKind.institutional => 'Institutional email detected.',
-    };
     return Container(
       key: const Key('signup-email-guide'),
       padding: const EdgeInsets.all(11),
@@ -722,7 +680,7 @@ class _EmailGuide extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  title,
+                  'Employee registration',
                   style: TextStyle(
                     color: _SignupColors.text,
                     fontSize: 11,
@@ -730,30 +688,29 @@ class _EmailGuide extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  message,
-                  style: const TextStyle(
+                const Text(
+                  'Teaching and Non-Teaching employees can use any valid email address. Your account is validated with your 7-character Employee No. (e.g. JOT1234).',
+                  style: TextStyle(
                     color: _SignupColors.text,
                     fontSize: 10,
                     height: 1.3,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (kind == _EmailKind.personal)
-                  TextButton(
-                    onPressed: onActivateStudent,
-                    style: TextButton.styleFrom(
-                      foregroundColor: _SignupColors.text,
-                      minimumSize: const Size(0, 32),
-                      padding: EdgeInsets.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                      ),
+                TextButton(
+                  onPressed: onActivateStudent,
+                  style: TextButton.styleFrom(
+                    foregroundColor: _SignupColors.text,
+                    minimumSize: const Size(0, 32),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
                     ),
-                    child: const Text('Email me my login'),
                   ),
+                  child: const Text('Student? Email me my login'),
+                ),
               ],
             ),
           ),
@@ -767,8 +724,12 @@ class _SignupField extends StatelessWidget {
   const _SignupField({
     required this.controller,
     required this.label,
+    this.fieldKey,
+    this.hintText,
+    this.helperText,
     this.icon,
     this.keyboardType,
+    this.textCapitalization = TextCapitalization.none,
     this.textInputAction,
     this.obscureText = false,
     this.validator,
@@ -777,8 +738,12 @@ class _SignupField extends StatelessWidget {
 
   final TextEditingController controller;
   final String label;
+  final Key? fieldKey;
+  final String? hintText;
+  final String? helperText;
   final IconData? icon;
   final TextInputType? keyboardType;
+  final TextCapitalization textCapitalization;
   final TextInputAction? textInputAction;
   final bool obscureText;
   final String? Function(String?)? validator;
@@ -803,8 +768,10 @@ class _SignupField extends StatelessWidget {
           ),
         ),
         TextFormField(
+          key: fieldKey,
           controller: controller,
           keyboardType: keyboardType,
+          textCapitalization: textCapitalization,
           textInputAction: textInputAction,
           obscureText: obscureText,
           readOnly: readOnly,
@@ -820,11 +787,18 @@ class _SignupField extends StatelessWidget {
             isDense: true,
             filled: true,
             fillColor: Colors.white,
-            hintText: label,
+            hintText: hintText ?? label,
             hintStyle: const TextStyle(
               color: _SignupColors.hintText,
               fontSize: 14,
               fontWeight: FontWeight.w600,
+            ),
+            helperText: helperText,
+            helperStyle: const TextStyle(
+              fontSize: 10,
+              height: 1.2,
+              fontWeight: FontWeight.w600,
+              color: _SignupColors.hintText,
             ),
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 12,
@@ -837,9 +811,10 @@ class _SignupField extends StatelessWidget {
               minWidth: 44,
               minHeight: 44,
             ),
+            errorMaxLines: 2,
             errorStyle: const TextStyle(
-              fontSize: 9,
-              height: 0.9,
+              fontSize: 10,
+              height: 1.2,
               fontWeight: FontWeight.w700,
               color: _SignupColors.error,
             ),

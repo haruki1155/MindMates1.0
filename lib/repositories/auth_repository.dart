@@ -67,6 +67,19 @@ class AuthRepository {
 
   static const _authEmailDomain = 'mindmate.local';
   static const institutionalEmailDomain = 'ucu.edu.ph';
+  static final RegExp employeeNumberPattern = RegExp(r'^[A-Z]{3}[0-9]{4}$');
+
+  static String normalizeEmployeeNumber(String value) =>
+      value.trim().toUpperCase();
+
+  static bool isValidEmployeeNumber(String value) =>
+      employeeNumberPattern.hasMatch(normalizeEmployeeNumber(value));
+
+  static bool isSyntheticAuthEmail(String email) {
+    final normalized = email.trim().toLowerCase();
+    return normalized.endsWith('@$_authEmailDomain') ||
+        normalized.endsWith('@$studentAuthAliasDomain');
+  }
 
   /// Roster-activated students sign in with their Student ID. Their Firebase
   /// Auth email is this deterministic alias (never shown to the student, never
@@ -173,7 +186,18 @@ class AuthRepository {
     required String schoolId,
     required String password,
   }) async {
-    final email = await resolveAuthEmailForSchoolId(schoolId);
+    final identifier = schoolId.trim();
+    final String email;
+    if (identifier.contains('@')) {
+      final normalized = identifier.toLowerCase();
+      if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(normalized) ||
+          isSyntheticAuthEmail(normalized)) {
+        throw FirebaseAuthException(code: 'invalid-credential');
+      }
+      email = normalized;
+    } else {
+      email = await resolveAuthEmailForSchoolId(identifier);
+    }
     return runBoundedCallable<UserCredential>(
       operation: 'firebase_auth_sign_in',
       timeout: signInTimeout,
@@ -231,7 +255,17 @@ class AuthRepository {
   }
 
   Future<void> sendPasswordResetForSchoolId(String schoolId) async {
-    final email = await resolveAuthEmailForSchoolId(schoolId);
+    final identifier = schoolId.trim();
+    if (identifier.contains('@')) {
+      final normalized = identifier.toLowerCase();
+      if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(normalized) ||
+          isSyntheticAuthEmail(normalized)) {
+        throw FirebaseAuthException(code: 'invalid-email');
+      }
+      await _authService.sendPasswordResetEmail(normalized);
+      return;
+    }
+    final email = await resolveAuthEmailForSchoolId(identifier);
     if (email.toLowerCase().endsWith('@$_authEmailDomain')) {
       throw FirebaseAuthException(
         code: 'password-reset-unavailable',
@@ -505,15 +539,16 @@ class AuthRepository {
     required String yearLevel,
     required DateTime dateOfBirth,
     String? middleName,
+    String? sector,
     String? employeeId,
     String? position,
-    AssessmentRole role = AssessmentRole.student,
+    AssessmentRole role = AssessmentRole.faculty,
     String? gender,
   }) async {
     final user = _authService.currentUser;
     if (user == null ||
         user.email == null ||
-        user.email!.endsWith('@mindmate.local')) {
+        isSyntheticAuthEmail(user.email!)) {
       throw StateError('A Google-authenticated session is required.');
     }
     await _saveProfile(
@@ -524,6 +559,7 @@ class AuthRepository {
       schoolId: schoolId,
       department: department,
       course: course,
+      sector: sector,
       yearLevel: yearLevel,
       middleName: middleName,
       employeeId: employeeId,
@@ -573,7 +609,9 @@ class AuthRepository {
             if ((middleName ?? '').trim().isNotEmpty) middleName!.trim(),
             lastName.trim(),
           ].join(' '),
-          'employeeId': employeeId?.trim() ?? '',
+          'employeeId': (employeeId ?? '').trim().isEmpty
+              ? ''
+              : normalizeEmployeeNumber(employeeId!),
           'department': department.trim(),
           'course': course.trim(),
           'yearLevel': yearLevel?.trim() ?? '',

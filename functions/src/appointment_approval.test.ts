@@ -82,3 +82,51 @@ test("administrators are read-only for appointments and cannot approve or overri
     code("admin_read_only"),
   );
 });
+
+test("verified Teaching and Non-Teaching employees without collegeId use employee scope for active assigned counselors", () => {
+  const nonTeaching = {populationRole: "nonTeaching", verificationStatus: "verified", collegeId: ""};
+  const teachingNoCollege = {populationRole: "teaching", verificationStatus: "verified"};
+  const teachingWithCollege = {populationRole: "teaching", verificationStatus: "verified", collegeId: "cite"};
+  const unverifiedNonTeaching = {populationRole: "nonTeaching", verificationStatus: "needsReview", collegeId: ""};
+
+  assert.deepEqual(
+    decideApprovalScope({student: nonTeaching, collegeExists: false, counselors: [{profile: counselor(), auth: okAuth}]}),
+    {scope: "employee", collegeId: "", reason: null},
+  );
+  assert.deepEqual(
+    decideApprovalScope({student: teachingNoCollege, collegeExists: false, counselors: [{profile: counselor(), auth: okAuth}]}),
+    {scope: "employee", collegeId: "", reason: null},
+  );
+  // Teaching employee with a resolved collegeId stays strictly college-scoped.
+  assert.deepEqual(
+    decideApprovalScope({student: teachingWithCollege, collegeExists: true, counselors: [{profile: counselor(), auth: okAuth}]}),
+    {scope: "college", collegeId: "cite", reason: null},
+  );
+  assert.equal(
+    decideApprovalScope({student: unverifiedNonTeaching, collegeExists: false, counselors: [{profile: counselor(), auth: okAuth}]}).reason,
+    "unverified_profile",
+  );
+  // Unassigned counselor (assignedCollegeIds: []) does not unlock employee scope.
+  assert.equal(
+    decideApprovalScope({
+      student: nonTeaching,
+      collegeExists: false,
+      counselors: [{profile: counselor({assignedCollegeIds: []}), auth: okAuth}],
+    }).reason,
+    "no_eligible_counselor",
+  );
+
+  const employeeScope = {scope: "employee" as const, collegeId: "", reason: null};
+  assert.deepEqual(
+    decideApprovalAuthority({actor: {role: "counselor", isSuperAdmin: false, assignedCollegeIds: ["cas"]}, scope: employeeScope}),
+    {mode: "employee", collegeId: "", scopeReason: null, exceptionReason: null},
+  );
+  assert.throws(
+    () => decideApprovalAuthority({actor: {role: "counselor", isSuperAdmin: false, assignedCollegeIds: []}, scope: employeeScope}),
+    code("wrong_college"),
+  );
+  assert.throws(
+    () => decideApprovalAuthority({actor: {role: "admin", isSuperAdmin: true, assignedCollegeIds: ["cite"]}, scope: employeeScope}),
+    code("admin_read_only"),
+  );
+});

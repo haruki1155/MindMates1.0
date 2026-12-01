@@ -539,6 +539,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       },
       sex: _sex,
       yearLevel: _yearLevel,
+      showYearLevel: !isEmployee,
       preferredContactMethod: _preferredContactMethod,
       therapyBefore: _therapyBefore,
       onSexChanged: (value) {
@@ -587,7 +588,8 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       college: assignedCollege,
       course: _effectiveCourseValue(user),
       courseLabel: courseReviewLabel,
-      yearLevel: _yearLevel,
+      yearLevel: isEmployee ? null : _yearLevel,
+      showYearLevel: !isEmployee,
       preferredContactMethod: _preferredContactMethod,
       therapyBefore: _therapyBefore,
       concern: _concernController.text.trim(),
@@ -761,7 +763,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       _facebookController.text.trim().isNotEmpty &&
       _sex != null &&
       _effectiveCourseValue(_currentUser()).isNotEmpty &&
-      _yearLevel != null;
+      (_isEmployeeUser(_currentUser()) || _yearLevel != null);
 
   bool get _counselingDataValid =>
       _preferredContactMethod != null &&
@@ -775,10 +777,11 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
         ? _personalFormKey.currentState
         : _counselingFormKey.currentState;
     final fieldValid = formState?.validate() ?? false;
+    final currentUser = _currentUser();
     final selectionValid = personal
         ? _sex != null &&
-            _effectiveCourseValue(_currentUser()).isNotEmpty &&
-            _yearLevel != null
+            _effectiveCourseValue(currentUser).isNotEmpty &&
+            (_isEmployeeUser(currentUser) || _yearLevel != null)
         : _preferredContactMethod != null && _therapyBefore != null;
     if (!fieldValid || !selectionValid) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -854,7 +857,7 @@ class _PaccCounselingScreenState extends State<PaccCounselingScreen> {
       sex: _sex,
       course: _effectiveCourseValue(user),
       department: _profileDepartmentOrSector(user),
-      yearLevel: _yearLevel,
+      yearLevel: _isEmployeeUser(user) ? null : _yearLevel,
       preferredContactMethod: _preferredContactMethod!,
       therapyBefore: _therapyBefore,
       concern: _concernController.text.trim(),
@@ -1657,6 +1660,7 @@ class _IntakeFormView extends StatelessWidget {
     required this.onBestTimeChanged,
     required this.sex,
     required this.yearLevel,
+    required this.showYearLevel,
     required this.preferredContactMethod,
     required this.therapyBefore,
     required this.onSexChanged,
@@ -1688,6 +1692,7 @@ class _IntakeFormView extends StatelessWidget {
   final ValueChanged<BestContactTime> onBestTimeChanged;
   final String? sex;
   final String? yearLevel;
+  final bool showYearLevel;
   final String? preferredContactMethod;
   final String? therapyBefore;
   final ValueChanged<String?> onSexChanged;
@@ -1836,20 +1841,22 @@ class _IntakeFormView extends StatelessWidget {
                       : null,
                   validator: _required,
                 ),
-                const SizedBox(height: 14),
-                _RadioGroup(
-                  label: 'Year Level*',
-                  value: yearLevel,
-                  options: const [
-                    'First Year',
-                    'Second Year',
-                    'Third Year',
-                    'Fourth Year',
-                    'Fifth Year',
-                    'Irregular',
-                  ],
-                  onChanged: onYearLevelChanged,
-                ),
+                if (showYearLevel) ...[
+                  const SizedBox(height: 14),
+                  _RadioGroup(
+                    label: 'Year Level*',
+                    value: yearLevel,
+                    options: const [
+                      'First Year',
+                      'Second Year',
+                      'Third Year',
+                      'Fourth Year',
+                      'Fifth Year',
+                      'Irregular',
+                    ],
+                    onChanged: onYearLevelChanged,
+                  ),
+                ],
               ],
             ),
           ),
@@ -2055,6 +2062,7 @@ class _BookingReviewView extends StatelessWidget {
     required this.course,
     required this.courseLabel,
     required this.yearLevel,
+    required this.showYearLevel,
     required this.preferredContactMethod,
     required this.therapyBefore,
     required this.concern,
@@ -2080,6 +2088,7 @@ class _BookingReviewView extends StatelessWidget {
   final String? course;
   final String courseLabel;
   final String? yearLevel;
+  final bool showYearLevel;
   final String? preferredContactMethod;
   final String? therapyBefore;
   final String concern;
@@ -2126,7 +2135,12 @@ class _BookingReviewView extends StatelessWidget {
               courseLabel,
               course == null || course!.isEmpty ? 'Not provided' : course!,
             ),
-            _ReviewInfoRow(Icons.layers_outlined, 'Year level', yearLevel ?? 'Not provided'),
+            if (showYearLevel)
+              _ReviewInfoRow(
+                Icons.layers_outlined,
+                'Year level',
+                yearLevel ?? 'Not provided',
+              ),
           ],
         ),
         const SizedBox(height: 16),

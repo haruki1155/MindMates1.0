@@ -177,7 +177,10 @@ class UserModel {
             _present(department) &&
             _present(position),
       PopulationRole.nonTeaching =>
-        base && _present(employeeId) && _present(sector) && _present(position),
+        base &&
+            _present(employeeId) &&
+            (_present(department) || _present(sector)) &&
+            _present(position),
       null => false,
     };
   }

@@ -20,6 +20,9 @@ type PopulationRole = typeof POPULATION_ROLES[number];
 const GENDERS = ["Male", "Female", "Non-binary", "Prefer not to say"] as const;
 // Source allowlist contains every ID in these five year blocks, 0001-9999.
 const STUDENT_ID_PATTERN = /^(2022|2023|2024|2025|2026)[0-9]{4}$/;
+// University Employee No. format: 3 ASCII letters followed by 4 digits (e.g. JOT1234).
+const EMPLOYEE_NO_PATTERN = /^[A-Z]{3}[0-9]{4}$/;
+const NON_TEACHING_DEPARTMENT = "non-teaching";
 
 function safeErrorCode(error: unknown): string {
   if (error instanceof HttpsError) return error.code;
@@ -62,30 +65,40 @@ function populationRole(value: unknown): PopulationRole {
   return value as PopulationRole;
 }
 
-function schoolIdFromAccount(email: string | undefined, data: Record<string, unknown>): string {
-  const normalized = String(email ?? "").trim().toLowerCase();
-  if (!normalized.endsWith("@mindmate.local")) {
-    return requiredText(data, "schoolId", "School ID", 40);
+export function canonicalEmployeeNo(value: string): string {
+  const employeeNo = value.trim().toUpperCase();
+  if (!EMPLOYEE_NO_PATTERN.test(employeeNo)) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Enter a valid 7-character Employee No. (3 letters and 4 numbers, e.g. JOT1234).",
+    );
   }
-  const schoolId = normalized.slice(0, -"@mindmate.local".length);
-  if (!schoolId) throw new HttpsError("failed-precondition", "The School ID is unavailable.");
-  return schoolId;
+  return employeeNo;
 }
 
-export function registrationRoleForEmail(email: string | undefined): "student" | "teaching" {
-  const normalized = String(email ?? "").trim().toLowerCase();
-  const parts = normalized.split("@");
-  return parts.length === 2 && parts[0].length > 0 && parts[1] === "ucu.edu.ph"
-    ? "teaching"
-    : "student";
-}
-
-function canonicalEmployeeId(value: string): string {
+function legacyEmployeeReservationKey(value: string): string {
   const employeeId = value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (employeeId.length < 3) {
-    throw new HttpsError("invalid-argument", "Enter a valid employee ID.");
+    throw new HttpsError("invalid-argument", "Enter a valid Employee No.");
   }
   return employeeId;
+}
+
+export function assertValidEmployeeAuthEmail(email: string | undefined): string {
+  const normalized = String(email ?? "").trim().toLowerCase();
+  if (
+    !normalized ||
+    normalized.length > 254 ||
+    !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalized) ||
+    normalized.endsWith("@mindmate.local") ||
+    normalized.endsWith("@students.mindmate.local")
+  ) {
+    throw new HttpsError(
+      "failed-precondition",
+      "A valid email address is required for employee registration.",
+    );
+  }
+  return normalized;
 }
 
 export const STUDENT_SELF_PROVISIONING_BLOCKED =
@@ -130,14 +143,47 @@ export function validatedProfileInput(raw: unknown): Record<string, string> {
   if (role === "student" && (!department || !course || !yearLevel)) {
     throw new HttpsError("invalid-argument", "Students must provide college, course, and year level.");
   }
-  if (role === "teaching" && (!employeeId || !department || !position)) {
-    throw new HttpsError("invalid-argument", "Faculty must provide employee ID, department, and position.");
+  let normalizedEmployeeId = employeeId;
+  let normalizedDepartment = department;
+  let normalizedSector = sector;
+  if (role === "teaching") {
+    normalizedEmployeeId = canonicalEmployeeNo(employeeId);
+    if (!normalizedDepartment || normalizedDepartment.toLowerCase() === NON_TEACHING_DEPARTMENT || !position) {
+      throw new HttpsError(
+        "invalid-argument",
+        "Teaching employees must provide a valid Employee No., college or department, and position.",
+      );
+    }
   }
-  if (role === "nonTeaching" && (!employeeId || !sector || !position)) {
-    throw new HttpsError("invalid-argument", "Staff must provide employee ID, sector, and position.");
+  if (role === "nonTeaching") {
+    normalizedEmployeeId = canonicalEmployeeNo(employeeId);
+    if ((!normalizedDepartment && !normalizedSector) || !position) {
+      throw new HttpsError(
+        "invalid-argument",
+        "Non-Teaching employees must provide a valid Employee No., department, and position.",
+      );
+    }
+    if (!normalizedSector && normalizedDepartment) {
+      normalizedSector = normalizedDepartment;
+    }
+    if (!normalizedDepartment && normalizedSector) {
+      normalizedDepartment = "Non-Teaching";
+    }
   }
-  return {firstName, middleName, lastName, populationRole: role, department, course,
-    yearLevel, sector, position, employeeId, gender, dateOfBirth: dateOfBirth.toISOString()};
+  return {
+    firstName,
+    middleName,
+    lastName,
+    populationRole: role,
+    department: normalizedDepartment,
+    course,
+    yearLevel,
+    sector: normalizedSector,
+    position,
+    employeeId: normalizedEmployeeId,
+    gender,
+    dateOfBirth: dateOfBirth.toISOString(),
+  };
 }
 
 function legacyRole(role: PopulationRole): string {
@@ -150,7 +196,7 @@ function profileIsReady(profile: FirebaseFirestore.DocumentData): boolean {
   if (!present(profile.firstName) || !present(profile.lastName) || !present(profile.gender) || !POPULATION_ROLES.includes(role)) return false;
   if (role === "student") return present(profile.schoolId) && present(profile.department) && present(profile.course) && present(profile.yearLevel) && profile.dateOfBirth instanceof Timestamp;
   if (role === "teaching") return present(profile.employeeId) && present(profile.department) && present(profile.position);
-  return present(profile.employeeId) && present(profile.sector) && present(profile.position);
+  return present(profile.employeeId) && (present(profile.department) || present(profile.sector)) && present(profile.position);
 }
 
 const CANCELLATION_REASON = "wrong_email_registration_cancellation";
@@ -164,7 +210,9 @@ function pendingStandardRegistration(profile: FirebaseFirestore.DocumentData): b
     profile.staffAccountStatus == null &&
     profile.profileSetupCompleted === false &&
     profile.quickAssessmentCompleted === false &&
-    (profile.populationRole === "student" || profile.populationRole === "teaching");
+    (profile.populationRole === "student" ||
+      profile.populationRole === "teaching" ||
+      profile.populationRole === "nonTeaching");
 }
 
 function pendingStaffRegistration(profile: FirebaseFirestore.DocumentData): boolean {
@@ -224,8 +272,10 @@ async function cancelPendingRegistrationHandler(request: CallableRequest) {
     const rosterKeyed = rosterActivated || rosterLinkedLegacy;
     const rosterKey = rosterKeyed ? canonicalLoginId(String(profileData.schoolId ?? "")) : "";
     const rosterRef = rosterKeyed ? db.collection("student_roster").doc(rosterKey) : null;
-    const reservationRef = registrationType === "staff" || profileData.populationRole === "teaching"
-      ? db.collection("employee_id_reservations").doc(canonicalEmployeeId(String(profileData.employeeId ?? "")))
+    const reservationRef = registrationType === "staff" ||
+      profileData.populationRole === "teaching" ||
+      profileData.populationRole === "nonTeaching"
+      ? db.collection("employee_id_reservations").doc(legacyEmployeeReservationKey(String(profileData.employeeId ?? "")))
       : db.collection("student_id_reservations").doc(rosterKeyed
         ? rosterKey
         : canonicalStudentId(String(profileData.schoolId ?? "")));
@@ -334,28 +384,18 @@ function collegeDocumentId(name: string): string {
     .replace(/^-|-$/g, "")}`;
 }
 
-async function resolveRegisteredCollege(
-  department: string,
-): Promise<string> {
+const COLLEGE_ALIASES: Record<string, string> = {
+  "college of criminology": "College of Criminal Justice Education",
+  "college of information and technology education / college of computer studies":
+    "College of Information and Technology Education",
+};
+
+async function findUniqueActiveCollegeId(department: string): Promise<string | null> {
   const registeredName = department.trim();
-
-  if (!registeredName) {
-    throw new HttpsError(
-      "failed-precondition",
-      "Your registered college is missing.",
-    );
-  }
-
-  // Verified legacy registration alias.
-  // Do not accept a college ID supplied by the client.
-  const collegeAliases: Record<string, string> = {
-    "college of criminology": "College of Criminal Justice Education",
-    "college of information and technology education / college of computer studies":
-      "College of Information and Technology Education",
-  };
+  if (!registeredName) return null;
 
   const officialName =
-    collegeAliases[registeredName.toLowerCase()] ?? registeredName;
+    COLLEGE_ALIASES[registeredName.toLowerCase()] ?? registeredName;
 
   // Resolve against the existing admin-managed academic directory.
   const snapshot = await db.collection("colleges")
@@ -368,14 +408,28 @@ async function resolveRegisteredCollege(
     return data.name === officialName && data.active === true;
   });
 
-  if (matches.length !== 1) {
+  return matches.length === 1 ? matches[0].id : null;
+}
+
+async function resolveRegisteredCollege(
+  department: string,
+): Promise<string> {
+  if (!department.trim()) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Your registered college is missing.",
+    );
+  }
+
+  const collegeId = await findUniqueActiveCollegeId(department);
+  if (!collegeId) {
     throw new HttpsError(
       "failed-precondition",
       "Your registered college is not uniquely configured in the active academic directory. Contact the administrator.",
     );
   }
 
-  return matches[0].id;
+  return collegeId;
 }
 
 export const repairMyStudentCollege = onCall(
@@ -504,27 +558,14 @@ async function provisionAppUserProfileHandler(request: CallableRequest) {
   try {
     const authUser = await getAuth().getUser(uid);
     const input = validatedProfileInput(request.data);
-    const assignedRole = registrationRoleForEmail(authUser.email);
-    assertSelfProvisioningAllowed(assignedRole);
-    if (input.populationRole !== assignedRole) {
-      throw new HttpsError(
-        "failed-precondition",
-        assignedRole === "teaching"
-          ? "Official UCU email accounts must register as Teaching personnel."
-          : "Teaching personnel must verify an official @ucu.edu.ph email address.",
-      );
-    }
-    const schoolId = assignedRole === "student"
-      ? schoolIdFromAccount(authUser.email, objectData(request.data))
+    assertSelfProvisioningAllowed(input.populationRole);
+    const email = assertValidEmployeeAuthEmail(authUser.email);
+    const employeeNo = canonicalEmployeeNo(input.employeeId);
+    const collegeId = input.populationRole === "teaching"
+      ? (await findUniqueActiveCollegeId(input.department)) ?? ""
       : "";
-    if (assignedRole === "student") canonicalStudentId(schoolId);
     const profileRef = db.collection("users").doc(uid);
-    const reservationRef = assignedRole === "student"
-      ? db.collection("student_id_reservations").doc(canonicalStudentId(schoolId))
-      : db.collection("employee_id_reservations").doc(canonicalEmployeeId(input.employeeId));
-    const collegeId = assignedRole === "student"
-      ? await resolveRegisteredCollege(input.department)
-      : "";
+    const reservationRef = db.collection("employee_id_reservations").doc(employeeNo);
 
     let created = false;
     await db.runTransaction(async (transaction) => {
@@ -536,37 +577,38 @@ async function provisionAppUserProfileHandler(request: CallableRequest) {
         }
         return;
       }
-      if (reservationRef) {
-        const reservation = await transaction.get(reservationRef);
-        if (reservation.exists && reservation.data()?.userId !== uid) {
-          throw new HttpsError(
-            "already-exists",
-            assignedRole === "student"
-              ? "That student ID is already registered."
-              : "That employee ID is already registered.",
-          );
-        }
-        if (!reservation.exists) {
-          transaction.create(reservationRef, {
-            userId: uid,
-            ...(assignedRole === "student"
-              ? {studentId: schoolId}
-              : {employeeId: input.employeeId}),
-            createdAt: FieldValue.serverTimestamp(),
-          });
-        }
+      const reservation = await transaction.get(reservationRef);
+      if (reservation.exists && reservation.data()?.userId !== uid) {
+        throw new HttpsError(
+          "already-exists",
+          "That Employee No. is already registered.",
+        );
+      }
+      if (!reservation.exists) {
+        transaction.create(reservationRef, {
+          userId: uid,
+          employeeId: employeeNo,
+          createdAt: FieldValue.serverTimestamp(),
+        });
       }
       created = true;
       transaction.create(profileRef, {
-        id: uid, email: authUser.email ?? "", emailVerified: authUser.emailVerified === true, schoolId,
+        id: uid,
+        email,
+        emailVerified: authUser.emailVerified === true,
+        schoolId: "",
+        collegeId,
         ...input,
-        ...(assignedRole === "student" ? {collegeId} : {}),
+        employeeId: employeeNo,
         dateOfBirth: Timestamp.fromDate(new Date(input.dateOfBirth)),
         name: [input.firstName, input.middleName, input.lastName].filter(Boolean).join(" "),
         role: legacyRole(input.populationRole as PopulationRole),
         declaredRole: input.populationRole,
-        accessRole: "appUser", verificationStatus: "verified", profileVersion: 3,
-        verifiedAt: FieldValue.serverTimestamp(), verifiedBy: "automatic-registration",
+        accessRole: "appUser",
+        verificationStatus: "verified",
+        profileVersion: 3,
+        verifiedAt: FieldValue.serverTimestamp(),
+        verifiedBy: "automatic-registration",
         ...defaultActivityFields(),
       });
     });
