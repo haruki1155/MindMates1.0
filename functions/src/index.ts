@@ -109,7 +109,13 @@ import {
 } from "./appointment_reminders";
 import {createSelfCareReminderIfDue} from "./self_care_reminders";
 import {appointmentBookingPolicy, bookingPolicyViolation} from "./appointment_policy";
-import {appointmentEmail, appointmentPhone, boundedText} from "./appointment_intake";
+import {
+  appointmentEmail,
+  appointmentPhone,
+  boundedText,
+  resolveAppointmentCourse,
+  resolveAppointmentDepartment,
+} from "./appointment_intake";
 import {canBookFollowUpFromParent, isEligibleFollowUpParentStatus, validateCompletionInput, validateFollowUpOfferInput, validateRescheduleReason} from "./appointment_follow_up";
 import {
   downloadSessionEvidenceFile,
@@ -2635,9 +2641,9 @@ export const createAppointmentRequest = onCall(async (request) => {
       preferredContactMethod: boundedText(input.preferredContactMethod, "Preferred contact method", 64), concern,
       bestTime: boundedText(input.bestTime, "Preferred time", 120), location: boundedText(input.location ?? "PACC Office, 2nd Floor, Main Building", "Location", 200),
       scheduledAt, scheduledTime: schedule.scheduledTime, scheduleRevision: 0, status: "requested", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
-      department: boundedText(source.department ?? input.department, "Department", 160), academicYearId: boundedText(input.academicYearId, "Academic year", 80),
+      department: resolveAppointmentDepartment(source, input.department), academicYearId: boundedText(input.academicYearId, "Academic year", 80),
       ...(parentAppointmentId ? {parentAppointmentId} : {}),
-      age: input.age ?? null, address: boundedText(input.address, "Address", 300), facebook: boundedText(input.facebook, "Social contact", 120), sex: boundedText(input.sex, "Sex", 32), course: boundedText(source.course ?? input.course, "Course", 160), yearLevel: boundedText(input.yearLevel, "Year level", 64), therapyBefore: boundedText(input.therapyBefore, "Counseling history", 500),
+      age: input.age ?? null, address: boundedText(input.address, "Address", 300), facebook: boundedText(input.facebook, "Social contact", 120), sex: boundedText(input.sex, "Sex", 32), course: resolveAppointmentCourse(source, input.course), yearLevel: boundedText(input.yearLevel, "Year level", 64), therapyBefore: boundedText(input.therapyBefore, "Counseling history", 500),
     });
     if (parent) {
       transaction.update(parent, {

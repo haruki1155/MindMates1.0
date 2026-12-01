@@ -26,3 +26,44 @@ export function appointmentPhone(value: unknown): string {
   }
   return phone;
 }
+
+function firstNonEmptyString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+function isEmployeePopulationRole(source: Record<string, unknown>): boolean {
+  const role = firstNonEmptyString(
+    source.populationRole,
+    source.declaredRole,
+    source.role,
+  ).toLowerCase().replace(/[\s_-]+/g, "");
+  return role === "teaching" || role === "faculty" || role === "teachingpersonnel" ||
+    role === "nonteaching" || role === "staff" || role === "nonteachingpersonnel";
+}
+
+export function resolveAppointmentCourse(
+  source: Record<string, unknown>,
+  inputCourse: unknown,
+): string {
+  const profileCourse = boundedText(source.course, "Course", 160);
+  const submittedCourse = boundedText(inputCourse, "Course", 160);
+  // Teaching and non-teaching users provide a free-text course/department/office.
+  if (isEmployeePopulationRole(source)) {
+    return submittedCourse || profileCourse;
+  }
+  // Student profiles are authoritative for their assigned course.
+  return profileCourse || submittedCourse;
+}
+
+export function resolveAppointmentDepartment(
+  source: Record<string, unknown>,
+  inputDepartment: unknown,
+): string {
+  const profileDepartment = boundedText(source.department, "Department", 160);
+  const profileSector = boundedText(source.sector, "Department", 160);
+  const submittedDepartment = boundedText(inputDepartment, "Department", 160);
+  return profileDepartment || profileSector || submittedDepartment;
+}
