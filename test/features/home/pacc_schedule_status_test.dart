@@ -10,6 +10,7 @@ void main() {
     await _pump(tester, _schedule(), manilaMondayMorning);
 
     expect(find.text('OPEN — APPOINTMENTS AVAILABLE'), findsOneWidget);
+    expect(find.text('Hours today: 8:00 AM – 5:00 PM PHT'), findsOneWidget);
     expect(find.textContaining('Office is open.'), findsOneWidget);
     expect(find.textContaining('Appointments are available.'), findsOneWidget);
     expect(find.textContaining('Walk-ins are accepted.'), findsOneWidget);
@@ -18,6 +19,7 @@ void main() {
   testWidgets('Home gives explicit closed, appointments-disabled, override, and counselor wording', (tester) async {
     await _pump(tester, _schedule(day: _day(enabled: false)), manilaMondayMorning);
     expect(find.text('CLOSED'), findsOneWidget);
+    expect(find.text('Hours today: Closed'), findsOneWidget);
     expect(find.textContaining('Office is closed.'), findsOneWidget);
 
     await _pump(tester, _schedule(day: _day(appointmentsEnabled: false)), manilaMondayMorning);

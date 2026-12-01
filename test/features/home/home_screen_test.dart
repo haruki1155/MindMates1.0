@@ -1101,6 +1101,14 @@ void main() {
 
       await tester.tap(find.text('Start Assessment'));
       await tester.pumpAndSettle();
+      expect(
+        find.textContaining('non-clinical well-being reflection'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Generative AI is not used to decide your result.'),
+        findsOneWidget,
+      );
       await tester.tap(find.widgetWithText(FilledButton, 'Start'));
       await tester.pumpAndSettle();
 

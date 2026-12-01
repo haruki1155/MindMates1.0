@@ -47,7 +47,55 @@ void main() {
     expect(find.textContaining('Live appointments could not be loaded'),
         findsOneWidget);
     expect(find.textContaining('Testing schedules not yet connected'),
-        findsOneWidget);
+        findsNothing);
+  });
+
+  testWidgets('dashboard calendar plots both counseling and testing queue items',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final today = DateTime.now();
+    final scheduled = DateTime(today.year, today.month, today.day, 10);
+    final repo = _StaffDashboardRepository(
+      Stream.value([
+        AppointmentQueueItem(
+          id: 'appt-1',
+          kind: 'counseling',
+          studentDisplayName: 'Student Counseling',
+          scheduledAt: scheduled,
+          scheduledTime: '10:00 AM',
+          status: 'confirmed',
+          isArchived: false,
+          assignedCounselor: 'Counselor Rivera',
+          collegeId: 'college-eng',
+        ),
+        AppointmentQueueItem(
+          id: 'testing_inq-1',
+          kind: 'testing',
+          studentDisplayName: 'Student Testing',
+          scheduledAt: scheduled.add(const Duration(hours: 2)),
+          scheduledTime: '12:00 PM',
+          status: 'confirmed',
+          isArchived: false,
+          assignedCounselor: 'Counselor Silva',
+          collegeId: 'college-eng',
+        ),
+      ]),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StaffOperationsDashboardPage(
+          repository: repo,
+          onNavigate: (AdminPortalPage _) {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 counseling'), findsOneWidget);
+    expect(find.text('1 testing'), findsOneWidget);
   });
 
   testWidgets('dashboard calendar renders with no appointments',

@@ -110,7 +110,7 @@ import {
 import {createSelfCareReminderIfDue} from "./self_care_reminders";
 import {appointmentBookingPolicy, bookingPolicyViolation} from "./appointment_policy";
 import {appointmentEmail, appointmentPhone, boundedText} from "./appointment_intake";
-import {canBookFollowUpFromParent, validateCompletionInput, validateRescheduleReason} from "./appointment_follow_up";
+import {canBookFollowUpFromParent, isEligibleFollowUpParentStatus, validateCompletionInput, validateFollowUpOfferInput, validateRescheduleReason} from "./appointment_follow_up";
 import {
   downloadSessionEvidenceFile,
   parseSessionEvidenceUpload,
@@ -2030,6 +2030,7 @@ export const syncInquiryStatusOnWrite = onDocumentWritten(
   {document: "inquiries/{inquiryId}", region: "asia-east1", retry: true},
   async (event) => {
     await syncInquiryStatusProjection(event.params.inquiryId);
+    await projectCurrentTestingInquiry(event.params.inquiryId);
   },
 );
 
@@ -2197,6 +2198,7 @@ export function portalAppointmentQueueProjection(
 ): FirebaseFirestore.DocumentData {
   return {
     appointmentId,
+    kind: "counseling",
     // Derived from the student's verified user profile, never from arbitrary
     // client appointment fields. No student UID or care details are exposed.
     collegeId,
@@ -2215,6 +2217,85 @@ export function portalAppointmentQueueProjection(
     sourceUpdatedAt: appointment.updatedAt ?? appointment.createdAt ?? Timestamp.now(),
     projectedAt: FieldValue.serverTimestamp(),
   };
+}
+
+/**
+ * Staff-safe scheduling projection for Testing Service inquiries so the Staff
+ * dashboard calendar plots both counseling and testing schedules with time and
+ * assigned counselor, without exposing messages, emails, or uploaded documents.
+ */
+export function portalTestingQueueProjection(
+  inquiryId: string,
+  inquiry: FirebaseFirestore.DocumentData,
+  collegeId = "",
+): FirebaseFirestore.DocumentData | null {
+  if (String(inquiry.formType ?? "").trim() !== "testing_service") return null;
+  const schedule = inquiry.testingSchedule && typeof inquiry.testingSchedule === "object"
+    ? inquiry.testingSchedule as Record<string, unknown>
+    : null;
+  if (!schedule || !(schedule.scheduledAt instanceof Timestamp)) return null;
+  const rawStatus = String(schedule.status ?? "").trim().toLowerCase();
+  const status = rawStatus === "proposed"
+    ? "requested"
+    : rawStatus === "confirmed" || rawStatus === "completed" || rawStatus === "cancelled"
+      ? rawStatus
+      : "requested";
+  const assigneeLabels = inquiry.assigneeLabels && typeof inquiry.assigneeLabels === "object"
+    ? inquiry.assigneeLabels as Record<string, unknown>
+    : {};
+  const ownerId = typeof inquiry.ownerId === "string" ? inquiry.ownerId.trim() : "";
+  const firstAssigneeLabel = Object.values(assigneeLabels)
+    .map((v) => String(v ?? "").trim())
+    .find(Boolean) ?? "";
+  const assignedCounselor =
+    String(schedule.confirmedByName ?? "").trim() ||
+    String(schedule.proposedByName ?? "").trim() ||
+    (ownerId ? String(assigneeLabels[ownerId] ?? "").trim() : "") ||
+    firstAssigneeLabel;
+  const resolvedCollege = collegeId ||
+    (typeof inquiry.collegeId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(inquiry.collegeId.trim())
+      ? inquiry.collegeId.trim()
+      : "");
+  return {
+    appointmentId: `testing_${inquiryId}`,
+    kind: "testing",
+    collegeId: resolvedCollege,
+    studentDisplayName: String(inquiry.name ?? "").trim(),
+    scheduledAt: schedule.scheduledAt,
+    scheduledTime: String(schedule.scheduledTime ?? "").trim(),
+    status,
+    assignedCounselor,
+    isArchived: rawStatus === "cancelled",
+    sourceUpdatedAt: inquiry.updatedAt ?? inquiry.createdAt ?? Timestamp.now(),
+    projectedAt: FieldValue.serverTimestamp(),
+  };
+}
+
+async function projectCurrentTestingInquiry(inquiryId: string): Promise<void> {
+  const queueDoc = portalAppointmentQueue.doc(`testing_${inquiryId}`);
+  const snap = await db.doc(`inquiries/${inquiryId}`).get();
+  const data = snap.data();
+  if (!data || String(data.formType ?? "").trim() !== "testing_service") {
+    await queueDoc.delete();
+    return;
+  }
+  let collegeId = typeof data.collegeId === "string" &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(data.collegeId.trim())
+    ? data.collegeId.trim()
+    : "";
+  if (!collegeId) {
+    const userId = typeof data.userId === "string" ? data.userId.trim() : "";
+    if (/^[A-Za-z0-9_-]{1,128}$/.test(userId)) {
+      const profile = await db.collection("users").doc(userId).get();
+      const userCollege = profile.data()?.collegeId;
+      if (typeof userCollege === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(userCollege.trim())) {
+        collegeId = userCollege.trim();
+      }
+    }
+  }
+  const projection = portalTestingQueueProjection(inquiryId, data, collegeId);
+  if (projection) await queueDoc.set(projection);
+  else await queueDoc.delete();
 }
 
 async function projectCurrentAppointment(id: string): Promise<void> {
@@ -2266,9 +2347,15 @@ export const refreshPortalAppointmentQueue = onCall(async (request) => {
     throw new HttpsError("permission-denied", "PACC staff access is required.");
   }
 
-  const appointments = await db.collection("appointments").get();
-  await Promise.all(appointments.docs.map((appointment) => projectCurrentAppointment(appointment.id)));
-  return {refreshed: appointments.size};
+  const [appointments, testingInquiries] = await Promise.all([
+    db.collection("appointments").get(),
+    db.collection("inquiries").where("formType", "==", "testing_service").get(),
+  ]);
+  await Promise.all([
+    ...appointments.docs.map((appointment) => projectCurrentAppointment(appointment.id)),
+    ...testingInquiries.docs.map((inquiry) => projectCurrentTestingInquiry(inquiry.id)),
+  ]);
+  return {refreshed: appointments.size + testingInquiries.size};
 });
 
 export const savePaccAvailability = onCall(async (request) => {
@@ -2840,6 +2927,125 @@ export const reviewAppointment = onCall(async (request) => {
     });
   });
   return {ok: true};
+});
+
+export const offerAppointmentFollowUp = onCall(async (request) => {
+  assertNotFirstLogin(request);
+  const staffId = request.auth?.uid;
+  if (!staffId) throw new HttpsError("unauthenticated", "Sign in is required.");
+  await requireClinicalAppointmentStaff(staffId);
+  const input = (request.data ?? {}) as Record<string, unknown>;
+  const appointmentId = String(input.appointmentId ?? "").trim();
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(appointmentId)) {
+    throw new HttpsError("invalid-argument", "A valid appointment ID is required.");
+  }
+  const validated = validateFollowUpOfferInput({
+    followUpMessage: input.followUpMessage,
+    followUpSuggestedAt: input.followUpSuggestedAt,
+  });
+
+  const appointmentRef = db.collection("appointments").doc(appointmentId);
+  const existing = await appointmentRef.get();
+  if (!existing.exists) throw new HttpsError("not-found", "Appointment not found.");
+  await authorizeAppointmentApproval(staffId, existing.data()!, input.exceptionReason);
+
+  const availabilityDoc = db.collection("pacc_availability").doc("current");
+  const notificationRef = db.collection("notifications").doc();
+  const historyRef = appointmentRef.collection("history").doc();
+
+  await db.runTransaction(async (transaction) => {
+    const [current, availabilitySnapshot] = await Promise.all([
+      transaction.get(appointmentRef),
+      transaction.get(availabilityDoc),
+    ]);
+    if (!current.exists) throw new HttpsError("not-found", "Appointment not found.");
+    const data = current.data()!;
+    if (!isEligibleFollowUpParentStatus(data.status)) {
+      throw new HttpsError("failed-precondition", "Follow-ups can only be offered for completed counseling sessions.");
+    }
+    if (String(data.followUpAppointmentId ?? "").trim()) {
+      throw new HttpsError("failed-precondition", "A follow-up appointment has already been booked for this session.");
+    }
+    const userId = String(data.userId ?? "").trim();
+    if (!userId) throw new HttpsError("failed-precondition", "Appointment has no student.");
+    const verifiedStaff = await authorizeAppointmentApprovalInTransaction(transaction, staffId, userId, input.exceptionReason);
+    const staffName = String(verifiedStaff.name ?? verifiedStaff.email ?? "Counseling staff");
+
+    try {
+      validatePaccAppointmentAvailability(
+        validated.scheduledMillis,
+        availabilitySnapshot.exists ? availabilitySnapshot.data() : null,
+      );
+    } catch (error: unknown) {
+      if (error instanceof AppointmentAvailabilityValidationError) {
+        throw new HttpsError("failed-precondition", error.message);
+      }
+      throw error;
+    }
+
+    const suggestedTimestamp = Timestamp.fromMillis(validated.scheduledMillis);
+    transaction.update(appointmentRef, {
+      followUpRecommended: true,
+      followUpStatus: "offered",
+      followUpMessage: validated.followUpMessage,
+      followUpSuggestedAt: suggestedTimestamp,
+      followUpSuggestedTime: validated.scheduledTime,
+      followUpRecommendedAt: FieldValue.serverTimestamp(),
+      followUpRecommendedBy: staffId,
+      followUpRecommendedByName: staffName,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    transaction.create(historyRef, {
+      type: "appointment_follow_up_offered",
+      performedBy: staffId,
+      performedByRole: "staff",
+      previousStatus: canonicalAppointmentStatus(data.status),
+      newStatus: canonicalAppointmentStatus(data.status),
+      followUpMessage: validated.followUpMessage,
+      followUpSuggestedAt: suggestedTimestamp,
+      followUpSuggestedTime: validated.scheduledTime,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    writeAudit(transaction, db, {
+      actorId: staffId,
+      actorNameSnapshot: staffName,
+      actorRoleSnapshot: String(verifiedStaff.accessRole ?? "counselor"),
+      action: "APPOINTMENT_FOLLOW_UP_OFFERED",
+      category: AUDIT_CATEGORIES.appointments,
+      targetType: "appointment",
+      targetId: appointmentId,
+      metadata: {
+        followUpSuggestedAt: suggestedTimestamp.toDate().toISOString(),
+        followUpSuggestedTime: validated.scheduledTime,
+      },
+    });
+
+    const formattedDate = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Manila",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }).format(new Date(validated.scheduledMillis));
+    transaction.create(notificationRef, {
+      userId,
+      appointmentId,
+      audience: "app",
+      type: "appointment_follow_up_offered",
+      title: "Follow-up session offered",
+      body: `Your counselor offered a follow-up session for ${formattedDate} at ${validated.scheduledTime} PHT.`,
+      scheduledAt: suggestedTimestamp,
+      createdAt: FieldValue.serverTimestamp(),
+      readAt: null,
+    });
+  });
+
+  return {
+    ok: true,
+    followUpSuggestedAt: validated.scheduledMillis,
+    followUpSuggestedTime: validated.scheduledTime,
+  };
 });
 
 export const uploadClinicalSessionEvidence = onCall({concurrency: 4, memory: "512MiB"}, async (request) => {

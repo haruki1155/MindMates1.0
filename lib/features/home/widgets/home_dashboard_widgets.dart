@@ -549,6 +549,7 @@ class HomeAnnouncementCard extends StatelessWidget {
     this.badge = 'LIVE',
     this.message =
         'Join our mental health talk live on Facebook at 6:00 AM today',
+    this.hoursLabel,
     this.isOpen,
     this.sectionTitle = 'Announcement',
   });
@@ -557,11 +558,19 @@ class HomeAnnouncementCard extends StatelessWidget {
   final VoidCallback onViewDetail;
   final String badge;
   final String message;
+  final String? hoursLabel;
   final bool? isOpen;
   final String sectionTitle;
 
   @override
   Widget build(BuildContext context) {
+    final open = isOpen == true;
+    final accentColor = open
+        ? const Color(0xFF2E7D32)
+        : const Color(0xFFC62828);
+    final accentTint = open
+        ? const Color(0xFFE8F5E9)
+        : const Color(0xFFFDECEA);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -579,14 +588,33 @@ class HomeAnnouncementCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(HomeMetrics.radius),
             child: Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
               decoration: HomeDecor.card(
-                borderColor: const Color(0x99FFC414),
+                borderColor: open
+                    ? const Color(0x662E7D32)
+                    : const Color(0x99FFC414),
                 radius: HomeMetrics.radius,
               ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('📣', style: TextStyle(fontSize: 30)),
+                  hoursLabel != null
+                      ? Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: accentTint,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            open
+                                ? Icons.storefront_rounded
+                                : Icons.schedule_rounded,
+                            color: accentColor,
+                            size: 22,
+                          ),
+                        )
+                      : const Text('📣', style: TextStyle(fontSize: 30)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -594,7 +622,7 @@ class HomeAnnouncementCard extends StatelessWidget {
                       children: [
                         DecoratedBox(
                           decoration: BoxDecoration(
-                            color: isOpen == true
+                            color: open
                                 ? const Color(0xFF2E7D32)
                                 : const Color(0xFFFF102B),
                             borderRadius: const BorderRadius.all(
@@ -602,13 +630,13 @@ class HomeAnnouncementCard extends StatelessWidget {
                             ),
                           ),
                           child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 18,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
                               vertical: 3,
                             ),
                             child: Text(
                               badge,
-                              style: TextStyle(
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 11,
                                 fontWeight: FontWeight.w900,
@@ -616,7 +644,31 @@ class HomeAnnouncementCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        SizedBox(height: 8),
+                        if (hoursLabel != null &&
+                            hoursLabel!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 7),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.access_time_rounded,
+                                size: 14,
+                                color: HomePalette.text,
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  hoursLabel!,
+                                  style: const TextStyle(
+                                    color: HomePalette.text,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 6),
                         Text(message, style: HomeTextStyles.bodyMuted),
                       ],
                     ),

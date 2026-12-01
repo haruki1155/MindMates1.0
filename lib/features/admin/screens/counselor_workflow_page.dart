@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../models/appointment_model.dart';
 import '../../../repositories/admin_portal_repository.dart';
+import '../../../repositories/appointment_repository.dart';
+import '../../../services/firebase/firebase_error_message.dart';
 import '../../counseling/widgets/student_personal_info_sheet.dart';
 import '../domain/admin_status_presentation.dart';
 import '../theme/admin_theme.dart';
@@ -340,6 +342,23 @@ class _WorkCard extends StatelessWidget {
         : null;
     final isPendingOffer = followUpState?.isAwaitingClientResponse ?? false;
     final offerNote = (appointment.followUpMessage ?? '').trim();
+    final hasBookedFollowUp =
+        (appointment.followUpAppointmentId ?? '').trim().isNotEmpty;
+    final hasActiveOffer =
+        appointment.followUpRecommended &&
+        appointment.followUpStatus.toLowerCase().trim() == 'offered' &&
+        !hasBookedFollowUp;
+    final canOfferFollowUp =
+        canViewStudentInfo &&
+        appointment.lifecycleStatus == AppointmentStatus.completed &&
+        !hasBookedFollowUp;
+    final suggestedAt = appointment.followUpSuggestedAt;
+    final suggestedTimeLabel =
+        (appointment.followUpSuggestedTime ?? '').trim().isNotEmpty
+        ? appointment.followUpSuggestedTime!.trim()
+        : suggestedAt == null
+        ? ''
+        : _time(suggestedAt);
 
     final avatar = CircleAvatar(
       backgroundColor: isPendingOffer
@@ -396,6 +415,18 @@ class _WorkCard extends StatelessWidget {
               fontWeight: isPendingOffer ? FontWeight.w600 : FontWeight.w400,
             ),
           ),
+          if (suggestedAt != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Suggested follow-up: ${_date(suggestedAt)} · $suggestedTimeLabel PHT',
+              style: const TextStyle(
+                color: AdminColors.ink,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                height: 1.35,
+              ),
+            ),
+          ],
           if (isPendingOffer && offerNote.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
@@ -407,11 +438,24 @@ class _WorkCard extends StatelessWidget {
               ),
             ),
           ],
-        ] else
+        ] else ...[
           const Text(
             'Assigned counseling case',
             style: TextStyle(color: AdminColors.muted, fontSize: 12),
           ),
+          if (hasActiveOffer && suggestedAt != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Suggested follow-up: ${_date(suggestedAt)} · $suggestedTimeLabel PHT',
+              style: const TextStyle(
+                color: AdminColors.amberFg,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                height: 1.35,
+              ),
+            ),
+          ],
+        ],
       ],
     );
 
@@ -447,6 +491,19 @@ class _WorkCard extends StatelessWidget {
                   repository: repository,
                   studentId: id,
                   studentName: displayName,
+                ),
+              if (canOfferFollowUp)
+                OutlinedButton.icon(
+                  onPressed: () => _showOfferFollowUpDialog(
+                    context,
+                    repository: repository,
+                    appointment: appointment,
+                    studentDisplayName: displayName,
+                  ),
+                  icon: const Icon(Icons.event_available_outlined, size: 17),
+                  label: Text(
+                    hasActiveOffer ? 'Edit follow-up' : 'Offer follow-up',
+                  ),
                 ),
               TextButton(
                 onPressed: onOpenAppointments,
@@ -526,6 +583,355 @@ class _EmptyState extends StatelessWidget {
       ],
     ),
   );
+}
+
+Future<void> _showOfferFollowUpDialog(
+  BuildContext context, {
+  required AdminPortalRepository repository,
+  required AppointmentModel appointment,
+  required String studentDisplayName,
+}) {
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _OfferFollowUpDialog(
+      repository: repository,
+      appointment: appointment,
+      studentDisplayName: studentDisplayName,
+    ),
+  );
+}
+
+class _OfferFollowUpDialog extends StatefulWidget {
+  const _OfferFollowUpDialog({
+    required this.repository,
+    required this.appointment,
+    required this.studentDisplayName,
+  });
+
+  final AdminPortalRepository repository;
+  final AppointmentModel appointment;
+  final String studentDisplayName;
+
+  @override
+  State<_OfferFollowUpDialog> createState() => _OfferFollowUpDialogState();
+}
+
+class _OfferFollowUpDialogState extends State<_OfferFollowUpDialog> {
+  late final TextEditingController _messageController;
+  late final TextEditingController _exceptionReasonController;
+  DateTime? _selectedDate;
+  List<AppointmentSlot> _availableSlots = const [];
+  AppointmentSlot? _selectedSlot;
+  bool _loadingSlots = false;
+  bool _submitting = false;
+  String? _slotsNotice;
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    _messageController = TextEditingController(
+      text: (widget.appointment.followUpMessage ?? '').trim(),
+    );
+    _exceptionReasonController = TextEditingController();
+    final existingSuggested = widget.appointment.followUpSuggestedAt;
+    if (existingSuggested != null && existingSuggested.isAfter(DateTime.now())) {
+      final manilaSuggested = existingSuggested.toUtc().add(
+        const Duration(hours: 8),
+      );
+      _selectedDate = DateTime(
+        manilaSuggested.year,
+        manilaSuggested.month,
+        manilaSuggested.day,
+      );
+      _loadSlotsForDate(_selectedDate!, preferredStart: existingSuggested);
+    }
+  }
+
+  @override
+  void dispose() {
+    _messageController.dispose();
+    _exceptionReasonController.dispose();
+    super.dispose();
+  }
+
+  DateTime _manilaToday() {
+    final manilaNow = DateTime.now().toUtc().add(const Duration(hours: 8));
+    return DateTime(manilaNow.year, manilaNow.month, manilaNow.day);
+  }
+
+  DateTime _nextWeekday(DateTime date) {
+    var candidate = date.add(const Duration(days: 1));
+    while (candidate.weekday == DateTime.saturday ||
+        candidate.weekday == DateTime.sunday) {
+      candidate = candidate.add(const Duration(days: 1));
+    }
+    return candidate;
+  }
+
+  Future<void> _loadSlotsForDate(
+    DateTime picked, {
+    DateTime? preferredStart,
+  }) async {
+    setState(() {
+      _selectedDate = picked;
+      _selectedSlot = null;
+      _availableSlots = const [];
+      _slotsNotice = null;
+      _validationError = null;
+      _loadingSlots = true;
+    });
+    try {
+      final slots = await widget.repository.getAvailableAppointmentSlots(picked);
+      if (!mounted) return;
+      AppointmentSlot? matched;
+      if (preferredStart != null) {
+        for (final slot in slots) {
+          if (slot.start.millisecondsSinceEpoch ==
+              preferredStart.millisecondsSinceEpoch) {
+            matched = slot;
+            break;
+          }
+        }
+      }
+      setState(() {
+        _availableSlots = slots;
+        _selectedSlot = matched;
+        _loadingSlots = false;
+        _slotsNotice = slots.isEmpty
+            ? 'No available appointment times for this date.'
+            : null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingSlots = false;
+        _slotsNotice = 'Unable to load available appointment times.';
+      });
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final today = _manilaToday();
+    final initial = _selectedDate != null && !_selectedDate!.isBefore(today)
+        ? _selectedDate!
+        : _nextWeekday(today);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: today,
+      lastDate: today.add(const Duration(days: 365)),
+    );
+    if (picked == null || !mounted) return;
+    await _loadSlotsForDate(picked);
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final message = _messageController.text.trim();
+    if (_selectedDate == null || _selectedSlot == null) {
+      setState(() {
+        _validationError =
+            'Choose a suggested follow-up date and available time slot.';
+      });
+      return;
+    }
+    if (message.isEmpty) {
+      setState(() {
+        _validationError = 'Enter a client follow-up message.';
+      });
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _validationError = null;
+    });
+    final messenger = ScaffoldMessenger.of(context);
+    final exceptionReason = widget.repository.isSuperAdmin
+        ? _exceptionReasonController.text.trim()
+        : '';
+    try {
+      await widget.repository.offerFollowUp(
+        appointmentId: widget.appointment.id,
+        followUpMessage: message,
+        followUpSuggestedAt: _selectedSlot!.start,
+        exceptionReason: exceptionReason.isEmpty ? null : exceptionReason,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Follow-up offer sent with suggested date and time.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            FirebaseErrorMessage.describe(
+              error,
+              fallback: 'Unable to send this follow-up offer right now.',
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEdit =
+        widget.appointment.followUpRecommended &&
+        widget.appointment.followUpStatus.toLowerCase().trim() == 'offered';
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      title: Text(isEdit ? 'Edit follow-up offer' : 'Offer follow-up session'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${widget.studentDisplayName} · ${_date(widget.appointment.scheduledAt)}',
+                style: const TextStyle(
+                  color: AdminColors.muted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Suggested follow-up schedule (PHT)',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _submitting ? null : _pickDate,
+                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    label: Text(
+                      _selectedDate == null
+                          ? 'Select date'
+                          : _date(_selectedDate!),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 240,
+                    child: DropdownButtonFormField<AppointmentSlot>(
+                      key: ValueKey(
+                        '${_selectedDate?.toIso8601String()}_${_selectedSlot?.start.millisecondsSinceEpoch}',
+                      ),
+                      initialValue: _selectedSlot,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Suggested time',
+                      ),
+                      hint: Text(
+                        _selectedDate == null
+                            ? 'Select a date first'
+                            : _loadingSlots
+                            ? 'Loading available times...'
+                            : 'Select a time',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      items: _availableSlots
+                          .map(
+                            (slot) => DropdownMenuItem<AppointmentSlot>(
+                              value: slot,
+                              child: Text(slot.label),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _submitting || _loadingSlots
+                          ? null
+                          : (slot) => setState(() {
+                              _selectedSlot = slot;
+                              _validationError = null;
+                            }),
+                    ),
+                  ),
+                ],
+              ),
+              if (_slotsNotice != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _slotsNotice!,
+                  style: const TextStyle(
+                    color: AdminColors.amberFg,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              TextField(
+                controller: _messageController,
+                enabled: !_submitting,
+                minLines: 2,
+                maxLines: 5,
+                maxLength: 1000,
+                decoration: const InputDecoration(
+                  labelText: 'Client message',
+                  hintText:
+                      'Share why a follow-up is recommended and any preparation notes.',
+                ),
+                onChanged: (_) {
+                  if (_validationError != null) {
+                    setState(() => _validationError = null);
+                  }
+                },
+              ),
+              if (widget.repository.isSuperAdmin) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _exceptionReasonController,
+                  enabled: !_submitting,
+                  maxLength: 300,
+                  decoration: const InputDecoration(
+                    labelText: 'Super-admin exception reason (if required)',
+                  ),
+                ),
+              ],
+              if (_validationError != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _validationError!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submitting ? null : _submit,
+          child: Text(
+            _submitting
+                ? 'Sending...'
+                : isEdit
+                ? 'Update follow-up'
+                : 'Send follow-up offer',
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 String _date(DateTime value) =>

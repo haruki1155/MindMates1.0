@@ -3918,7 +3918,6 @@ class _AppointmentCard extends StatelessWidget {
     final sessionSummary = TextEditingController();
     final selectedClinicalFiles = <PendingSessionEvidenceFile>[];
     List<SessionEvidenceAttachment>? uploadedClinicalFiles;
-    final followUpMessage = TextEditingController();
     // Required by the server when the super-admin acts on an appointment that
     // a college counselor is assigned to (college-scoped approval).
     final exceptionReason = TextEditingController();
@@ -3927,7 +3926,6 @@ class _AppointmentCard extends StatelessWidget {
       return repository.isSuperAdmin && text.isNotEmpty ? text : null;
     }
 
-    var offerFollowUp = false;
     DateTime? proposedDate;
     List<AppointmentSlot> proposedSlots = const [];
     AppointmentSlot? proposedSlot;
@@ -3940,7 +3938,6 @@ class _AppointmentCard extends StatelessWidget {
         controllers: [
           customReason,
           sessionSummary,
-          followUpMessage,
           exceptionReason,
         ],
         child: StatefulBuilder(
@@ -4402,26 +4399,17 @@ class _AppointmentCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          value: offerFollowUp,
-                          onChanged: submitting
-                              ? null
-                              : (value) => setDialogState(
-                                  () => offerFollowUp = value ?? false,
-                                ),
-                          title: const Text('Offer a follow-up session'),
-                        ),
-                        if (offerFollowUp)
-                          TextField(
-                            controller: followUpMessage,
-                            minLines: 2,
-                            maxLines: 5,
-                            maxLength: 1000,
-                            decoration: const InputDecoration(
-                              labelText: 'Client message',
+                        const Padding(
+                          padding: EdgeInsets.only(top: 12),
+                          child: Text(
+                            'Need to offer a follow-up session? You can offer a follow-up with a suggested date and time from My Cases after completing this session.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AdminColors.muted,
+                              height: 1.4,
                             ),
                           ),
+                        ),
                       ],
                     ],
                   ],
@@ -4465,18 +4453,6 @@ class _AppointmentCard extends StatelessWidget {
                               const SnackBar(
                                 content: Text(
                                   'Enter an internal session summary of at least 3 characters.',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          if (action == 'completed' &&
-                              offerFollowUp &&
-                              followUpMessage.text.trim().isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Enter a client follow-up message.',
                                 ),
                               ),
                             );
@@ -4555,12 +4531,6 @@ class _AppointmentCard extends StatelessWidget {
                                         canUploadClinicalAttachments
                                     ? uploadedClinicalFiles ?? const []
                                     : const [],
-                                offerFollowUp:
-                                    action == 'completed' && offerFollowUp,
-                                followUpMessage:
-                                    action == 'completed' && offerFollowUp
-                                    ? followUpMessage.text.trim()
-                                    : null,
                                 exceptionReason: exceptionReasonValue(),
                               );
                             }

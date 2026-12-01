@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 
-import {canBookFollowUpFromParent, isEligibleFollowUpParentStatus, validateCompletionInput, validateRescheduleReason} from "./appointment_follow_up";
+import {
+  canBookFollowUpFromParent,
+  isEligibleFollowUpParentStatus,
+  validateCompletionInput,
+  validateFollowUpOfferInput,
+  validateRescheduleReason,
+} from "./appointment_follow_up";
 
 test("reschedule reason requires meaningful client-safe text", () => {
   assert.throws(
@@ -46,5 +52,42 @@ test("completion requires an internal summary and a client message only for foll
   assert.deepEqual(
     validateCompletionInput({summary: "Private summary", offerFollowUp: true, followUpMessage: "Please book when ready."}),
     {summary: "Private summary", offerFollowUp: true, followUpMessage: "Please book when ready."},
+  );
+});
+
+test("follow-up offer validates message and future hourly suggested schedule", () => {
+  const now = new Date("2026-11-10T00:00:00.000Z"); // 8:00 AM PHT
+  const validSlot = Date.parse("2026-11-12T01:00:00.000Z"); // 9:00 AM PHT
+  assert.throws(
+    () => validateFollowUpOfferInput({followUpMessage: "   ", followUpSuggestedAt: validSlot, now}),
+    /Client message is required/,
+  );
+  assert.throws(
+    () => validateFollowUpOfferInput({
+      followUpMessage: "Let us follow up next week.",
+      followUpSuggestedAt: Date.parse("2026-11-09T01:00:00.000Z"),
+      now,
+    }),
+    /future appointment time/,
+  );
+  assert.throws(
+    () => validateFollowUpOfferInput({
+      followUpMessage: "Let us follow up next week.",
+      followUpSuggestedAt: Date.parse("2026-11-12T01:30:00.000Z"),
+      now,
+    }),
+    /supported appointment time slot/,
+  );
+  assert.deepEqual(
+    validateFollowUpOfferInput({
+      followUpMessage: "  Let us check in on your study routine.  ",
+      followUpSuggestedAt: validSlot,
+      now,
+    }),
+    {
+      followUpMessage: "Let us check in on your study routine.",
+      scheduledMillis: validSlot,
+      scheduledTime: "09:00 AM",
+    },
   );
 });

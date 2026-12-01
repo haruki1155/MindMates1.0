@@ -78,7 +78,9 @@ class _StaffAppointmentsPageState extends State<StaffAppointmentsPage> {
         // or fabricated appointments as confirmed data.
         final records = snapshot.hasError
             ? const <AppointmentQueueItem>[]
-            : snapshot.data ?? const <AppointmentQueueItem>[];
+            : (snapshot.data ?? const <AppointmentQueueItem>[])
+                  .where((item) => !item.isTesting)
+                  .toList(growable: false);
         return StreamBuilder<List<College>>(
           stream: _colleges,
           builder: (context, collegeSnapshot) {

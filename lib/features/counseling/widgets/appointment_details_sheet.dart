@@ -184,7 +184,26 @@ Future<void> showAppointmentDetailsSheet(
               ],
               if (current.followUpRecommended && (current.followUpMessage ?? '').trim().isNotEmpty) ...[
                 const SizedBox(height: 20),
-                Container(padding: const EdgeInsets.all(20), decoration: AppointmentVisuals.card, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Follow-up offered', style: AppointmentVisuals.section), const SizedBox(height: 8), Text(current.followUpMessage!.trim(), style: AppointmentVisuals.body)])),
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: AppointmentVisuals.card,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Follow-up offered', style: AppointmentVisuals.section),
+                      if (current.followUpSuggestedAt != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Suggested schedule: ${_weekdayDate(current.followUpSuggestedAt!)}'
+                          '${(current.followUpSuggestedTime ?? '').trim().isNotEmpty ? ' \u00b7 ${current.followUpSuggestedTime!.trim()} PHT' : ''}',
+                          style: const TextStyle(fontWeight: FontWeight.w700, color: AppointmentVisuals.ink),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(current.followUpMessage!.trim(), style: AppointmentVisuals.body),
+                    ],
+                  ),
+                ),
               ],
               const SizedBox(height: 16),
               const Text('Appointment details are private to you and authorized PACC staff.', style: AppointmentVisuals.body),

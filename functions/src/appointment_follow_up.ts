@@ -1,4 +1,5 @@
 import {HttpsError} from "firebase-functions/v2/https";
+import {AppointmentSchedulingValidationError, validateAppointmentTimestamp} from "./appointment_scheduling";
 
 /** Validates text that is safe to display to the appointment client. */
 export function validateRescheduleReason(value: unknown): string {
@@ -39,6 +40,37 @@ export function validateCompletionInput(input: {
     throw new HttpsError("invalid-argument", "Client message is too long.");
   }
   return {summary, offerFollowUp, followUpMessage};
+}
+
+export function validateFollowUpOfferInput(input: {
+  followUpMessage: unknown;
+  followUpSuggestedAt: unknown;
+  now?: Date;
+}): {followUpMessage: string; scheduledMillis: number; scheduledTime: string} {
+  const followUpMessage = typeof input.followUpMessage === "string" ? input.followUpMessage.trim() : "";
+  if (!followUpMessage) {
+    throw new HttpsError("invalid-argument", "Client message is required when offering a follow-up.");
+  }
+  if (followUpMessage.length > 1_000) {
+    throw new HttpsError("invalid-argument", "Client message is too long.");
+  }
+  let validated: ReturnType<typeof validateAppointmentTimestamp>;
+  try {
+    validated = validateAppointmentTimestamp(
+      input.followUpSuggestedAt,
+      input.now?.getTime(),
+    );
+  } catch (error: unknown) {
+    if (error instanceof AppointmentSchedulingValidationError) {
+      throw new HttpsError("invalid-argument", error.message);
+    }
+    throw error;
+  }
+  return {
+    followUpMessage,
+    scheduledMillis: validated.millis,
+    scheduledTime: validated.scheduledTime,
+  };
 }
 
 export function isEligibleFollowUpParentStatus(value: unknown): boolean {

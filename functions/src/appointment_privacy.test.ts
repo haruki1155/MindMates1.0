@@ -24,6 +24,7 @@ test("portal queue projection excludes clinical and personal appointment fields"
     "assignedCounselor",
     "collegeId",
     "isArchived",
+    "kind",
     "projectedAt",
     "proposalRevision",
     "proposalStatus",
@@ -37,6 +38,7 @@ test("portal queue projection excludes clinical and personal appointment fields"
     "status",
     "studentDisplayName",
   ]);
+  assert.equal(projection.kind, "counseling");
   assert.equal(projection.studentDisplayName, "Student Name");
   assert.equal(projection.appointmentId, "appointment-1");
   assert.equal(projection.collegeId, "");

@@ -7,13 +7,36 @@ import 'package:mind_mates/models/appointment_model.dart';
 import 'package:mind_mates/models/profile_roles.dart';
 import 'package:mind_mates/models/user_model.dart';
 import 'package:mind_mates/repositories/admin_portal_repository.dart';
+import 'package:mind_mates/repositories/appointment_repository.dart';
 
 class _FakeCaseloadRepository extends AdminPortalRepository {
-  _FakeCaseloadRepository(this.appointments);
+  _FakeCaseloadRepository(this.appointments, {this.availableSlots = const []});
 
   final List<AppointmentModel> appointments;
+  final List<AppointmentSlot> availableSlots;
   int watchUsersCalls = 0;
   int watchAppointmentsCalls = 0;
+  final List<Map<String, Object?>> followUpOffers = [];
+
+  @override
+  Future<List<AppointmentSlot>> getAvailableAppointmentSlots(
+    DateTime date,
+  ) async => availableSlots;
+
+  @override
+  Future<void> offerFollowUp({
+    required String appointmentId,
+    required String followUpMessage,
+    required DateTime followUpSuggestedAt,
+    String? exceptionReason,
+  }) async {
+    followUpOffers.add({
+      'appointmentId': appointmentId,
+      'followUpMessage': followUpMessage,
+      'followUpSuggestedAt': followUpSuggestedAt,
+      'exceptionReason': exceptionReason,
+    });
+  }
 
   @override
   AccessRole get currentAccessRole => AccessRole.counselor;
@@ -48,6 +71,8 @@ AppointmentModel _syntheticAppointment({
   bool followUpRecommended = false,
   String followUpStatus = 'none',
   String? followUpMessage,
+  DateTime? followUpSuggestedAt,
+  String? followUpSuggestedTime,
   String? followUpAppointmentId,
 }) => AppointmentModel(
   id: id,
@@ -65,6 +90,8 @@ AppointmentModel _syntheticAppointment({
   followUpRecommended: followUpRecommended,
   followUpStatus: followUpStatus,
   followUpMessage: followUpMessage,
+  followUpSuggestedAt: followUpSuggestedAt,
+  followUpSuggestedTime: followUpSuggestedTime,
   followUpAppointmentId: followUpAppointmentId,
 );
 
@@ -445,6 +472,107 @@ void main() {
         find.text('No counseling cases were found for your assigned colleges.'),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'My Cases offers follow-up with suggested date, time slot, and message for completed cases',
+    (tester) async {
+      final slotStart = DateTime.now()
+          .toUtc()
+          .add(const Duration(days: 3))
+          .copyWith(hour: 1, minute: 0, second: 0, millisecond: 0, microsecond: 0);
+      final repo = _FakeCaseloadRepository(
+        [
+          _syntheticAppointment(
+            id: 'appt-completed',
+            userId: 'student-1',
+            fullName: 'Ana Cruz',
+            scheduledAt: DateTime(2026, 11, 18, 10),
+            scheduledTime: '10:00 AM',
+            status: 'completed',
+          ),
+          _syntheticAppointment(
+            id: 'appt-confirmed',
+            userId: 'student-2',
+            fullName: 'Ben Santos',
+            scheduledAt: DateTime(2026, 11, 20, 14),
+            scheduledTime: '2:00 PM',
+            status: 'confirmed',
+          ),
+        ],
+        availableSlots: [
+          AppointmentSlot(start: slotStart, label: '9:00 AM'),
+        ],
+      );
+
+      await _pumpWorkflow(tester, repo, CounselorWorkflowMode.cases);
+
+      // Only the completed case shows the Offer follow-up action.
+      expect(find.text('Offer follow-up'), findsOneWidget);
+
+      await tester.tap(find.text('Offer follow-up'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Offer follow-up session'), findsOneWidget);
+      expect(find.text('Suggested follow-up schedule (PHT)'), findsOneWidget);
+
+      // Pick date using the Material date picker.
+      await tester.tap(find.text('Select date'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      // Choose the loaded time slot.
+      await tester.tap(find.byType(DropdownButtonFormField<AppointmentSlot>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('9:00 AM').last);
+      await tester.pumpAndSettle();
+
+      // Enter the client follow-up message and submit.
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Client message'),
+        'Let us check in on your coping plan.',
+      );
+      await tester.tap(find.text('Send follow-up offer'));
+      await tester.pumpAndSettle();
+
+      expect(repo.followUpOffers, hasLength(1));
+      expect(repo.followUpOffers.first['appointmentId'], 'appt-completed');
+      expect(
+        repo.followUpOffers.first['followUpMessage'],
+        'Let us check in on your coping plan.',
+      );
+      expect(repo.followUpOffers.first['followUpSuggestedAt'], slotStart);
+    },
+  );
+
+  testWidgets(
+    'Follow-ups displays counselor suggested follow-up date and time',
+    (tester) async {
+      final repo = _FakeCaseloadRepository([
+        _syntheticAppointment(
+          id: 'appt-offered-dated',
+          userId: 'student-1',
+          fullName: 'Ana Cruz',
+          scheduledAt: DateTime(2026, 11, 18, 9),
+          scheduledTime: '9:00 AM',
+          status: 'completed',
+          followUpRecommended: true,
+          followUpStatus: 'offered',
+          followUpMessage: 'Please book this follow-up slot.',
+          followUpSuggestedAt: DateTime(2026, 11, 25, 10),
+          followUpSuggestedTime: '10:00 AM',
+        ),
+      ]);
+
+      await _pumpWorkflow(tester, repo, CounselorWorkflowMode.followUps);
+
+      expect(
+        find.text('Suggested follow-up: 2026-11-25 · 10:00 AM PHT'),
+        findsOneWidget,
+      );
+      expect(find.text('Edit follow-up'), findsOneWidget);
     },
   );
 }

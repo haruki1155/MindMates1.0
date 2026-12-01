@@ -12,6 +12,7 @@ class AppointmentQueueItem {
     required this.isArchived,
     this.assignedCounselor,
     this.collegeId = '',
+    this.kind = 'counseling',
   });
 
   final String id;
@@ -24,6 +25,9 @@ class AppointmentQueueItem {
   /// Staff-safe academic filter; populated from the student's verified profile.
   /// Empty means that a validated college could not be resolved.
   final String collegeId;
+  /// Either `'counseling'` or `'testing'`.
+  final String kind;
+  bool get isTesting => kind == 'testing';
 
   factory AppointmentQueueItem.fromJson(
     Map<String, dynamic> json, {
@@ -37,6 +41,9 @@ class AppointmentQueueItem {
     isArchived: json['isArchived'] == true,
     assignedCounselor: _optionalString(json['assignedCounselor']),
     collegeId: _optionalString(json['collegeId']) ?? '',
+    kind: json['kind']?.toString().trim().toLowerCase() == 'testing'
+        ? 'testing'
+        : 'counseling',
   );
 
   static String? _optionalString(Object? value) {

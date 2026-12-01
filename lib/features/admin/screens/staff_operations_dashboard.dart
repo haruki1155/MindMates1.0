@@ -247,10 +247,36 @@ class _DashboardContent extends StatelessWidget {
   final Map<String, String> collegeNames;
   final ValueChanged<AdminPortalPage> onNavigate;
 
+  static const _activeTestingStatuses = {
+    'confirmed',
+    'completed',
+    'complete',
+    'requested',
+    'pending',
+    'proposed',
+    'upcoming',
+    'reschedule_proposed',
+  };
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final metrics = PortalAppointmentMetrics.fromQueue(appointments, now);
+    final counselingAppointments = appointments
+        .where((item) => !item.isTesting)
+        .toList(growable: false);
+    final testingEntries = appointments
+        .where(
+          (item) =>
+              item.isTesting &&
+              !item.isArchived &&
+              _activeTestingStatuses.contains(item.status.trim().toLowerCase()),
+        )
+        .map(StaffScheduleEntry.fromTesting)
+        .toList(growable: false);
+    final metrics = PortalAppointmentMetrics.fromQueue(
+      counselingAppointments,
+      now,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -332,7 +358,9 @@ class _DashboardContent extends StatelessWidget {
             label: const Text('View appointment table'),
           ),
           child: StaffScheduleCalendar(
-            counselingAppointments: appointments,
+            counselingAppointments: counselingAppointments,
+            testingAppointments: testingEntries,
+            testingSchedulesConnected: true,
             collegeNames: collegeNames,
             availability: availability,
             onOpenAppointments: () => onNavigate(AdminPortalPage.appointments),

@@ -403,4 +403,86 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'calendar maps projected testing queue items via StaffScheduleEntry.fromTesting and shows details on hover',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final testingQueueItem = AppointmentQueueItem.fromJson({
+        'id': 'testing_inq-42',
+        'kind': 'testing',
+        'studentDisplayName': 'Student testing record',
+        'scheduledAt': DateTime(2026, 11, 16, 13, 30),
+        'scheduledTime': '1:30 PM',
+        'status': 'confirmed',
+        'isArchived': false,
+        'assignedCounselor': 'Counselor Mendoza',
+        'collegeId': 'college-eng',
+      });
+      expect(testingQueueItem.isTesting, isTrue);
+
+      final counselingQueueItem = AppointmentQueueItem.fromJson({
+        'id': 'appt-1',
+        'studentDisplayName': 'Student counseling record',
+        'scheduledAt': DateTime(2026, 11, 16, 9),
+        'scheduledTime': '9:00 AM',
+        'status': 'confirmed',
+        'isArchived': false,
+        'assignedCounselor': 'Counselor Rivera',
+        'collegeId': 'college-eng',
+      });
+      expect(counselingQueueItem.isTesting, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: StaffScheduleCalendar(
+                counselingAppointments: [counselingQueueItem],
+                testingSchedulesConnected: true,
+                testingAppointments: [
+                  StaffScheduleEntry.fromTesting(testingQueueItem),
+                ],
+                collegeNames: const {'college-eng': 'College of Engineering'},
+                initialMonth: DateTime(2026, 11, 1),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 counseling'), findsOneWidget);
+      expect(find.text('1 testing'), findsOneWidget);
+
+      final day = find.byKey(const Key('staff-day-2026-11-16'));
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+      await gesture.moveTo(tester.getCenter(day));
+      await tester.pumpAndSettle();
+
+      final hoverCard = find.byKey(
+        const Key('staff-day-hover-card-2026-11-16'),
+      );
+      expect(hoverCard, findsOneWidget);
+      expect(
+        find.descendant(
+          of: hoverCard,
+          matching: find.text('1:30 PM · Testing · Counselor Mendoza'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: hoverCard,
+          matching: find.text('9:00 AM · Counseling · Counselor Rivera'),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 }

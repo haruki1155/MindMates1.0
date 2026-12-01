@@ -149,6 +149,7 @@ String auditActionLabel(String action) {
     'APPOINTMENT_CONFIRMED' => 'Appointment confirmed',
     'APPOINTMENT_RESCHEDULED' => 'Appointment rescheduled',
     'APPOINTMENT_COMPLETED' => 'Appointment completed',
+    'APPOINTMENT_FOLLOW_UP_OFFERED' => 'Follow-up session offered',
     'APPOINTMENT_MARKED_NO_SHOW' => 'Appointment marked no-show',
     'APPOINTMENT_CANCELLED' => 'Appointment cancelled',
     'APPOINTMENTS_ARCHIVED' => 'Appointments archived',
