@@ -1782,16 +1782,31 @@ async function cmdClearHeavy(db, projectId, {dryRun}) {
     const toDeleteMap = new Map();
     for (const doc of taggedSnap.docs) toDeleteMap.set(doc.id, doc.ref);
 
-    // Also catch any trigger-created notifications referencing demo_sim_ records.
-    if (col.id === "notifications" || col.id === "users" || col.id === "student_roster" || col.id === "user_public_ids") {
-      const allSnap = await col.select("demoSeed", "userId", "announcementId", "postId").get();
+    // Also catch any trigger-created/overwritten docs referencing demo_sim_ records.
+    if (
+      col.id === "notifications" ||
+      col.id === "users" ||
+      col.id === "student_roster" ||
+      col.id === "user_public_ids" ||
+      col.id === "appointment_queue" ||
+      col.id === "inquiry_statuses"
+    ) {
+      const allSnap = await col
+        .select("demoSeed", "userId", "studentId", "announcementId", "postId", "appointmentId", "inquiryId", "threadId", "targetId")
+        .get();
       for (const doc of allSnap.docs) {
         const d = doc.data() ?? {};
         if (
           isDemoSeedRecord(doc.id, d) ||
+          doc.id.includes(DEMO_SEED_PREFIX) ||
           isDemoSeedRecord(String(d.userId ?? "")) ||
+          isDemoSeedRecord(String(d.studentId ?? "")) ||
           isDemoSeedRecord(String(d.announcementId ?? "")) ||
-          isDemoSeedRecord(String(d.postId ?? ""))
+          isDemoSeedRecord(String(d.postId ?? "")) ||
+          isDemoSeedRecord(String(d.appointmentId ?? "")) ||
+          isDemoSeedRecord(String(d.inquiryId ?? "")) ||
+          isDemoSeedRecord(String(d.threadId ?? "")) ||
+          isDemoSeedRecord(String(d.targetId ?? ""))
         ) {
           toDeleteMap.set(doc.id, doc.ref);
         }
