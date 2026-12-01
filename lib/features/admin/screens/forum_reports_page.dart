@@ -104,13 +104,15 @@ class _ForumReportsPageState extends State<ForumReportsPage> {
   }
 
   Future<void> _decide(ForumReportItem item, {required bool restore}) async {
-    if (!restore && !await _confirmRemove(item)) return;
-    if (!mounted) return;
     final key = _key(item);
+    if (_busy.contains(key)) return;
+    if (!restore && !await _confirmRemove(item)) return;
+    if (!mounted || _busy.contains(key)) return;
     setState(() => _busy.add(key));
     final messenger = ScaffoldMessenger.of(context);
     try {
       await _source.moderate(item, restore: restore);
+      if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
           content: Text(
@@ -120,11 +122,19 @@ class _ForumReportsPageState extends State<ForumReportsPage> {
       );
       _reload();
     } on FirebaseFunctionsException catch (error) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(error.message ?? 'Unable to save this decision.'),
-        ),
-      );
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(error.message ?? 'Unable to save this decision.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Unable to save this decision.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy.remove(key));
     }

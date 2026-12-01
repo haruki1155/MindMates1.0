@@ -28,9 +28,32 @@ class _AcademicStructurePageState extends State<AcademicStructurePage> {
   String status = 'Active';
   bool _initializingCatalog = false;
   final Set<String> _updatingStructureIds = <String>{};
+  late Stream<List<College>> _collegesStream;
+  late Stream<List<Department>> _departmentsStream;
+  late Stream<List<Course>> _coursesStream;
   // Editor dialog controllers live as long as the page, so they can never be
   // disposed while a dialog is still animating out.
   final List<TextEditingController> _editorControllers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _bindStreams();
+  }
+
+  void _bindStreams() {
+    _collegesStream = widget.repository.watchColleges();
+    _departmentsStream = widget.repository.watchDepartments();
+    _coursesStream = widget.repository.watchCourses();
+  }
+
+  @override
+  void didUpdateWidget(covariant AcademicStructurePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _bindStreams();
+    }
+  }
 
   @override
   void dispose() {
@@ -205,19 +228,21 @@ class _AcademicStructurePageState extends State<AcademicStructurePage> {
     Widget wrap(Widget child) =>
         wide ? SingleChildScrollView(child: child) : child;
     return StreamBuilder<List<College>>(
-      stream: widget.repository.watchColleges(),
+      stream: _collegesStream,
       builder: (context, collegeSnapshot) {
         if (collegeSnapshot.hasError) return wrap(_error());
         if (!collegeSnapshot.hasData) return wrap(const _StructureSkeleton());
         return StreamBuilder<List<Department>>(
-          stream: widget.repository.watchDepartments(),
+          stream: _departmentsStream,
           builder: (context, departmentSnapshot) {
+            if (departmentSnapshot.hasError) return wrap(_error());
             if (!departmentSnapshot.hasData) {
               return wrap(const _StructureSkeleton());
             }
             return StreamBuilder<List<Course>>(
-              stream: widget.repository.watchCourses(),
+              stream: _coursesStream,
               builder: (context, courseSnapshot) {
+                if (courseSnapshot.hasError) return wrap(_error());
                 if (!courseSnapshot.hasData) {
                   return wrap(const _StructureSkeleton());
                 }
@@ -797,7 +822,7 @@ class _AcademicStructurePageState extends State<AcademicStructurePage> {
           const Text("We couldn't load the academic structure."),
           const SizedBox(height: 12),
           OutlinedButton(
-            onPressed: () => setState(() {}),
+            onPressed: () => setState(_bindStreams),
             child: const Text('Try again'),
           ),
         ],

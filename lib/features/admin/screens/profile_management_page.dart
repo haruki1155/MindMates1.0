@@ -32,6 +32,7 @@ class ProfileManagementPage extends StatefulWidget {
 
 class _ProfileManagementPageState extends State<ProfileManagementPage> {
   final _searchController = TextEditingController();
+  late Stream<List<UserModel>> _usersStream;
   PopulationRole _category = PopulationRole.student;
   String? _department;
   String? _course;
@@ -39,6 +40,20 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
   String? _position;
   ProfileSort _sort = ProfileSort.name;
   bool _ascending = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _usersStream = widget.repository.watchUsers();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfileManagementPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _usersStream = widget.repository.watchUsers();
+    }
+  }
 
   @override
   void dispose() {
@@ -49,7 +64,7 @@ class _ProfileManagementPageState extends State<ProfileManagementPage> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<UserModel>>(
-      stream: widget.repository.watchUsers(),
+      stream: _usersStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {

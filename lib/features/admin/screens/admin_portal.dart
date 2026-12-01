@@ -513,6 +513,7 @@ class _AdminPortalHomeState extends State<AdminPortalHome> {
       CounselorInquirySection.messages;
   final _rosterLeaveGuard = StudentRosterLeaveGuard();
   bool _navCollapsed = false;
+  bool _navigating = false;
   final ValueNotifier<int> _appointmentsBadgeNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> _inquiriesBadgeNotifier = ValueNotifier<int>(0);
   late final Stream<int> _appointmentsBadgeCount = _replayCountStream(
@@ -725,6 +726,10 @@ class _AdminPortalHomeState extends State<AdminPortalHome> {
     final body = LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 760;
+        final expandedNavWidth = constraints.maxWidth < 1120 ? 224.0 : 252.0;
+        final sidebarWidth = _navCollapsed ? 76.0 : expandedNavWidth;
+        final reducedMotion =
+            MediaQuery.maybeDisableAnimationsOf(context) ?? false;
         return Scaffold(
           backgroundColor: _cream,
           drawer: compact
@@ -743,23 +748,26 @@ class _AdminPortalHomeState extends State<AdminPortalHome> {
           body: Row(
             children: [
               if (!compact)
-                SizedBox(
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOut,
-                    width: _navCollapsed
-                        ? 76
-                        : constraints.maxWidth < 1120
-                        ? 224
-                        : 252,
-                    child: PortalWorkspaceNavigation(
-                      page: _page,
-                      onChanged: _setPage,
-                      collapsed: _navCollapsed,
-                      accessRole: _repository.currentAccessRole,
-                      isSuperAdmin: _repository.isSuperAdmin,
-                      appointmentsBadgeStream: _appointmentsBadgeCount,
-                      inquiriesBadgeStream: _inquiriesActionableCount,
+                AnimatedContainer(
+                  duration: reducedMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  width: sidebarWidth,
+                  child: ClipRect(
+                    child: OverflowBox(
+                      alignment: AlignmentDirectional.topStart,
+                      minWidth: sidebarWidth,
+                      maxWidth: sidebarWidth,
+                      child: PortalWorkspaceNavigation(
+                        page: _page,
+                        onChanged: _setPage,
+                        collapsed: _navCollapsed,
+                        accessRole: _repository.currentAccessRole,
+                        isSuperAdmin: _repository.isSuperAdmin,
+                        appointmentsBadgeStream: _appointmentsBadgeCount,
+                        inquiriesBadgeStream: _inquiriesActionableCount,
+                      ),
                     ),
                   ),
                 ),
@@ -777,7 +785,7 @@ class _AdminPortalHomeState extends State<AdminPortalHome> {
                       repository: _repository,
                       confirmLeave: _rosterLeaveGuard.confirmLeave,
                     ),
-                    Expanded(child: _buildPage()),
+                    Expanded(child: RepaintBoundary(child: _buildPage())),
                   ],
                 ),
               ),
@@ -796,33 +804,39 @@ class _AdminPortalHomeState extends State<AdminPortalHome> {
     AdminPortalPage page, {
     CounselorInquirySection inquirySection = CounselorInquirySection.messages,
   }) async {
-    if (_page == AdminPortalPage.availability &&
-        page != AdminPortalPage.availability &&
-        !await _scheduleController.confirmLeave(context)) {
-      return;
-    }
-    if (!mounted) return;
-    if (_page == AdminPortalPage.studentRoster &&
-        page != AdminPortalPage.studentRoster &&
-        !await _rosterLeaveGuard.confirmLeave(context)) {
-      return;
-    }
-    if (!mounted) {
-      return;
-    }
-    Navigator.of(context).maybePop();
-    if (mounted) {
-      setState(() {
-        _page = page;
-        if (page == AdminPortalPage.inquiries) {
-          _initialInquirySection = inquirySection;
-        }
-      });
-      if (page == AdminPortalPage.appointments &&
-          _isReadOnlyAppointmentsViewer) {
-        _seenController?.markAppointmentsSeen(_latestAppointments);
-        _seenController?.markQueueAppointmentsSeen(_latestQueueAppointments);
+    if (_navigating) return;
+    _navigating = true;
+    try {
+      if (_page == AdminPortalPage.availability &&
+          page != AdminPortalPage.availability &&
+          !await _scheduleController.confirmLeave(context)) {
+        return;
       }
+      if (!mounted) return;
+      if (_page == AdminPortalPage.studentRoster &&
+          page != AdminPortalPage.studentRoster &&
+          !await _rosterLeaveGuard.confirmLeave(context)) {
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      Navigator.of(context).maybePop();
+      if (mounted) {
+        setState(() {
+          _page = page;
+          if (page == AdminPortalPage.inquiries) {
+            _initialInquirySection = inquirySection;
+          }
+        });
+        if (page == AdminPortalPage.appointments &&
+            _isReadOnlyAppointmentsViewer) {
+          _seenController?.markAppointmentsSeen(_latestAppointments);
+          _seenController?.markQueueAppointmentsSeen(_latestQueueAppointments);
+        }
+      }
+    } finally {
+      _navigating = false;
     }
   }
 
@@ -1079,6 +1093,9 @@ class PortalWorkspaceNavigation extends StatelessWidget {
                         children: [
                           Text(
                             'MindMate',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w900,
@@ -1086,6 +1103,9 @@ class PortalWorkspaceNavigation extends StatelessWidget {
                           ),
                           Text(
                             'ADMIN PORTAL',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: AdminColors.muted,
                               fontSize: 10,
@@ -1111,6 +1131,9 @@ class PortalWorkspaceNavigation extends StatelessWidget {
                 padding: EdgeInsets.fromLTRB(20, 22, 20, 8),
                 child: Text(
                   'WORKSPACE',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: AdminColors.muted,
                     fontSize: 10,
@@ -1133,6 +1156,9 @@ class PortalWorkspaceNavigation extends StatelessWidget {
                             padding: const EdgeInsets.fromLTRB(20, 16, 20, 5),
                             child: Text(
                               section.title.toUpperCase(),
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: AdminColors.muted,
                                 fontSize: 10,
@@ -1234,6 +1260,9 @@ class PortalWorkspaceNavigation extends StatelessWidget {
                                     : null,
                                 title: Text(
                                   item.workspaceLabel,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                     color: AdminColors.ink,
@@ -1258,6 +1287,9 @@ class PortalWorkspaceNavigation extends StatelessWidget {
                 padding: EdgeInsets.all(20),
                 child: Text(
                   'Counseling Management System',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: AdminColors.muted, fontSize: 11),
                 ),
               ),
@@ -1497,16 +1529,51 @@ class _HeaderSignOutButtonState extends State<_HeaderSignOutButton> {
   }
 }
 
-class _HeaderIdentity extends StatelessWidget {
+class _HeaderIdentity extends StatefulWidget {
   const _HeaderIdentity({required this.repository});
   final AdminPortalRepository repository;
 
   @override
+  State<_HeaderIdentity> createState() => _HeaderIdentityState();
+}
+
+class _HeaderIdentityState extends State<_HeaderIdentity> {
+  String? _boundUid;
+  Stream<Map<String, dynamic>?>? _profileStream;
+
+  void _syncProfileStream() {
+    final uid = widget.repository.currentAuthUser?.uid;
+    if (_boundUid == uid && _profileStream != null) return;
+    _boundUid = uid;
+    _profileStream = uid == null
+        ? null
+        : widget.repository.watchOwnProfile(uid);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncProfileStream();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HeaderIdentity oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository) ||
+        _boundUid != widget.repository.currentAuthUser?.uid) {
+      _boundUid = null;
+      _profileStream = null;
+      _syncProfileStream();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final user = repository.currentAuthUser;
+    final user = widget.repository.currentAuthUser;
     if (user == null) return const SizedBox.shrink();
+    _syncProfileStream();
     return StreamBuilder<Map<String, dynamic>?>(
-      stream: repository.watchOwnProfile(user.uid),
+      stream: _profileStream,
       builder: (context, snapshot) {
         final data = snapshot.data ?? const <String, dynamic>{};
         final first = data['firstName']?.toString().trim() ?? '';
@@ -1528,7 +1595,7 @@ class _HeaderIdentity extends StatelessWidget {
           children: [
             Text(name, style: const TextStyle(fontWeight: FontWeight.w900)),
             Text(
-              _headerRoleLabel(repository.currentAccessRole),
+              _headerRoleLabel(widget.repository.currentAccessRole),
               style: const TextStyle(fontSize: 11, color: AdminColors.muted),
             ),
           ],
@@ -1582,12 +1649,28 @@ class _UsersPage extends StatefulWidget {
 class _UsersPageState extends State<_UsersPage> {
   String query = '';
   VerificationStatus? verificationFilter;
+  late Stream<List<UserModel>> _usersStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _usersStream = widget.repository.watchUsers();
+  }
+
+  @override
+  void didUpdateWidget(covariant _UsersPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _usersStream = widget.repository.watchUsers();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => _Page(
     title: 'User Management',
     subtitle: 'Manage system users and staff accounts',
     child: StreamBuilder<List<UserModel>>(
-      stream: widget.repository.watchUsers(),
+      stream: _usersStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) return const _AccessPanel();
         final users = (snapshot.data ?? const <UserModel>[])
@@ -1873,14 +1956,30 @@ class _UsersPageState extends State<_UsersPage> {
         ),
       ),
     );
-    if (confirmed == true && reason.text.trim().length >= 3) {
-      await widget.repository.assignAccessRole(
-        userId: user.id,
-        accessRole: access,
-        reason: reason.text,
-      );
+    try {
+      if (confirmed == true && reason.text.trim().length >= 3) {
+        await widget.repository.assignAccessRole(
+          userId: user.id,
+          accessRole: access,
+          reason: reason.text,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              FirebaseErrorMessage.describe(
+                error,
+                fallback: 'Unable to update role. Try again.',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      reason.dispose();
     }
-    reason.dispose();
   }
 
   Future<void> _reviewStaff(UserModel user) async {
@@ -1936,15 +2035,31 @@ class _UsersPageState extends State<_UsersPage> {
         ),
       ),
     );
-    if (confirmed == true) {
-      await widget.repository.reviewStaffRegistration(
-        userId: user.id,
-        approve: approve,
-        accessRole: role,
-        reason: reason.text,
-      );
+    try {
+      if (confirmed == true) {
+        await widget.repository.reviewStaffRegistration(
+          userId: user.id,
+          approve: approve,
+          accessRole: role,
+          reason: reason.text,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              FirebaseErrorMessage.describe(
+                error,
+                fallback: 'Unable to save staff review. Try again.',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      reason.dispose();
     }
-    reason.dispose();
   }
 
   Future<void> _toggleStaff(UserModel user) async {
@@ -1970,60 +2085,113 @@ class _UsersPageState extends State<_UsersPage> {
         ],
       ),
     );
-    if (confirmed == true && reason.text.trim().length >= 3) {
-      await widget.repository.setStaffAccountEnabled(
-        userId: user.id,
-        enabled: enable,
-        reason: reason.text,
-      );
+    try {
+      if (confirmed == true && reason.text.trim().length >= 3) {
+        await widget.repository.setStaffAccountEnabled(
+          userId: user.id,
+          enabled: enable,
+          reason: reason.text,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              FirebaseErrorMessage.describe(
+                error,
+                fallback: 'Unable to update staff account status. Try again.',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      reason.dispose();
     }
-    reason.dispose();
   }
 
-  Future<void> _showAudit(UserModel user) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text('Audit history — ${user.displayName}'),
-      content: SizedBox(
-        width: 560,
-        child: StreamBuilder<List<AdminAuditEvent>>(
-          stream: widget.repository.watchAdminAudit(user.id),
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return const Text('Unable to load audit history.');
-            }
-            final events = snapshot.data ?? const [];
-            if (events.isEmpty) {
-              return const Text('No privileged changes recorded.');
-            }
-            return ListView.builder(
-              shrinkWrap: true,
-              itemCount: events.length,
-              itemBuilder: (_, index) {
-                final event = events[index];
-                return ListTile(
-                  title: Text(event.action),
-                  subtitle: Text('${event.reason}\nActor: ${event.actorId}'),
-                  trailing: Text(_date(event.createdAt)),
-                );
-              },
-            );
-          },
+  Future<void> _showAudit(UserModel user) {
+    final auditStream = widget.repository.watchAdminAudit(user.id);
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Audit history — ${user.displayName}'),
+        content: SizedBox(
+          width: 560,
+          child: StreamBuilder<List<AdminAuditEvent>>(
+            stream: auditStream,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return const Text('Unable to load audit history.');
+              }
+              final events = snapshot.data ?? const [];
+              if (events.isEmpty) {
+                return const Text('No privileged changes recorded.');
+              }
+              return ListView.builder(
+                shrinkWrap: true,
+                itemCount: events.length,
+                itemBuilder: (_, index) {
+                  final event = events[index];
+                  return ListTile(
+                    title: Text(event.action),
+                    subtitle: Text('${event.reason}\nActor: ${event.actorId}'),
+                    trailing: Text(_date(event.createdAt)),
+                  );
+                },
+              );
+            },
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 }
 
-class _OrganizationDirectoryPanel extends StatelessWidget {
+class _OrganizationDirectoryPanel extends StatefulWidget {
   const _OrganizationDirectoryPanel({required this.repository});
   final AdminPortalRepository repository;
+
+  @override
+  State<_OrganizationDirectoryPanel> createState() =>
+      _OrganizationDirectoryPanelState();
+}
+
+class _OrganizationDirectoryPanelState
+    extends State<_OrganizationDirectoryPanel> {
+  late Stream<List<College>> _collegesStream;
+  late Stream<List<Department>> _departmentsStream;
+  late Stream<List<Course>> _coursesStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindStreams();
+  }
+
+  void _bindStreams() {
+    _collegesStream = widget.repository.watchColleges();
+    _departmentsStream = widget.repository.watchDepartments();
+    _coursesStream = widget.repository.watchCourses();
+  }
+
+  @override
+  void didUpdateWidget(covariant _OrganizationDirectoryPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.repository, widget.repository)) {
+      _bindStreams();
+    }
+  }
+
+  AdminPortalRepository get repository => widget.repository;
+
   @override
   Widget build(BuildContext context) => ExpansionTile(
     title: const Text(
@@ -2034,11 +2202,11 @@ class _OrganizationDirectoryPanel extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.all(16),
         child: StreamBuilder<List<College>>(
-          stream: repository.watchColleges(),
+          stream: _collegesStream,
           builder: (context, colleges) => StreamBuilder<List<Department>>(
-            stream: repository.watchDepartments(),
+            stream: _departmentsStream,
             builder: (context, departments) => StreamBuilder<List<Course>>(
-              stream: repository.watchCourses(),
+              stream: _coursesStream,
               builder: (context, courses) => Column(
                 children: [
                   _directoryRow(
@@ -2253,12 +2421,27 @@ class _RoleCorrectionQueue extends StatefulWidget {
 
 class _RoleCorrectionQueueState extends State<_RoleCorrectionQueue> {
   final Set<String> _reviewingIds = <String>{};
+  late Stream<List<AdminRoleCorrectionRequest>> _requestsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _requestsStream = widget.repository.watchRoleCorrectionRequests();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RoleCorrectionQueue oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _requestsStream = widget.repository.watchRoleCorrectionRequests();
+    }
+  }
 
   @override
   Widget build(
     BuildContext context,
   ) => StreamBuilder<List<AdminRoleCorrectionRequest>>(
-    stream: widget.repository.watchRoleCorrectionRequests(),
+    stream: _requestsStream,
     builder: (context, snapshot) {
       final requests = snapshot.data ?? const <AdminRoleCorrectionRequest>[];
       if (requests.isEmpty) return const SizedBox.shrink();
@@ -2389,6 +2572,21 @@ class _AppointmentsPageState extends State<AdminAppointmentsPage> {
   final Set<String> _archivingIds = <String>{};
   bool archiving = false;
   final _search = TextEditingController();
+  late Stream<List<AppointmentModel>> _appointmentsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _appointmentsStream = widget.repository.watchAppointments();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminAppointmentsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _appointmentsStream = widget.repository.watchAppointments();
+    }
+  }
 
   @override
   void dispose() {
@@ -2405,7 +2603,7 @@ class _AppointmentsPageState extends State<AdminAppointmentsPage> {
         ? 'Manage today’s PACC appointments and scheduling.'
         : 'Review, schedule, and manage counseling appointments.',
     child: StreamBuilder<List<AppointmentModel>>(
-      stream: widget.repository.watchAppointments(),
+      stream: _appointmentsStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) return const _AccessPanel();
         if (snapshot.connectionState == ConnectionState.waiting &&
@@ -3029,7 +3227,7 @@ class _AppointmentsPageState extends State<AdminAppointmentsPage> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     if (_archivingIds.contains(appointment.id)) return;
     setState(() => _archivingIds.add(appointment.id));
     try {
@@ -3058,6 +3256,7 @@ class _AppointmentsPageState extends State<AdminAppointmentsPage> {
   }
 
   Future<void> _bulkArchive() async {
+    if (archiving || selectedIds.isEmpty) return;
     final ids = selectedIds.toList();
     final confirmed = await showDialog<bool>(
       context: context,
@@ -3078,7 +3277,7 @@ class _AppointmentsPageState extends State<AdminAppointmentsPage> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted || archiving) return;
     setState(() => archiving = true);
     try {
       final count = await widget.repository.archiveAppointments(
@@ -3941,7 +4140,9 @@ class _AppointmentCard extends StatelessWidget {
           exceptionReason,
         ],
         child: StatefulBuilder(
-          builder: (dialogContext, setDialogState) => AlertDialog(
+          builder: (dialogContext, setDialogState) => PopScope(
+            canPop: !submitting,
+            child: AlertDialog(
             insetPadding: const EdgeInsets.symmetric(
               horizontal: 16,
               vertical: 24,
@@ -4479,15 +4680,18 @@ class _AppointmentCard extends StatelessWidget {
                                     status: item.lifecycleStatus.value,
                                     exceptionReason: exceptionReasonValue(),
                                   );
-                              if (!context.mounted) return;
-                              Navigator.of(context).pop();
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Appointment prepared. Refresh and review it before confirming.',
+                              if (dialogContext.mounted) {
+                                Navigator.pop(dialogContext);
+                              }
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Appointment prepared. Refresh and review it before confirming.',
+                                    ),
                                   ),
-                                ),
-                              );
+                                );
+                              }
                               return;
                             }
                             if (action == 'accept') {
@@ -4572,6 +4776,7 @@ class _AppointmentCard extends StatelessWidget {
                       : const Text('Send decision'),
                 ),
             ],
+          ),
           ),
         ),
       ),
@@ -6142,14 +6347,33 @@ class _AvailabilityPage extends StatefulWidget {
 }
 
 class _AvailabilityPageState extends State<_AvailabilityPage> {
+  late Stream<PaccAvailabilityModel?> _availabilityStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _availabilityStream = widget.repository.watchPaccAvailability();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AvailabilityPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _availabilityStream = widget.repository.watchPaccAvailability();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => _Page(
     title: 'Schedule',
     subtitle:
         'Set office hours, counselor availability, appointments, and walk-ins.',
     child: StreamBuilder<PaccAvailabilityModel?>(
-      stream: widget.repository.watchPaccAvailability(),
+      stream: _availabilityStream,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const _AccessPanel();
+        }
         final value =
             snapshot.data ??
             const PaccAvailabilityModel(
@@ -6312,9 +6536,12 @@ class _AdminInquiriesPageState extends State<AdminInquiriesPage> {
       widget.repository.isSuperAdmin ||
       widget.repository.currentAccessRole == AccessRole.admin;
 
+  late Stream<List<AdminInquiryModel>> _serviceInquiriesStream;
+
   @override
   void initState() {
     super.initState();
+    _serviceInquiriesStream = _watchForRole();
     _initInquiryBadgeStream();
   }
 
@@ -6323,6 +6550,7 @@ class _AdminInquiriesPageState extends State<AdminInquiriesPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository ||
         oldWidget.seenController != widget.seenController) {
+      _serviceInquiriesStream = _watchForRole();
       _initInquiryBadgeStream();
     }
   }
@@ -6562,7 +6790,7 @@ class _AdminInquiriesPageState extends State<AdminInquiriesPage> {
   Widget _buildServiceInquiries() => KeyedSubtree(
     key: ValueKey(_streamEpoch),
     child: StreamBuilder<List<AdminInquiryModel>>(
-      stream: _watchForRole(),
+      stream: _serviceInquiriesStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           if (_isUnauthorizedError(snapshot.error)) {
@@ -6574,7 +6802,10 @@ class _AdminInquiriesPageState extends State<AdminInquiriesPage> {
               snapshot.error!,
               fallback: 'Unable to load inquiry statuses right now.',
             ),
-            onRetry: () => setState(() => _streamEpoch++),
+            onRetry: () => setState(() {
+              _streamEpoch++;
+              _serviceInquiriesStream = _watchForRole();
+            }),
           );
         }
         if (snapshot.connectionState == ConnectionState.waiting &&
@@ -6848,6 +7079,21 @@ class InquiryDetailScreen extends StatefulWidget {
 
 class _InquiryDetailScreenState extends State<InquiryDetailScreen> {
   int _streamEpoch = 0;
+  late Stream<List<AdminInquiryModel>> _inquiriesStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _inquiriesStream = _watchForRole();
+  }
+
+  @override
+  void didUpdateWidget(covariant InquiryDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _inquiriesStream = _watchForRole();
+    }
+  }
 
   bool get _isOperationalStaff =>
       !widget.repository.isSuperAdmin &&
@@ -6922,7 +7168,7 @@ class _InquiryDetailScreenState extends State<InquiryDetailScreen> {
     body: KeyedSubtree(
       key: ValueKey(_streamEpoch),
       child: StreamBuilder<List<AdminInquiryModel>>(
-        stream: _watchForRole(),
+        stream: _inquiriesStream,
         builder: (context, snapshot) {
           Widget? body;
           if (snapshot.hasError) {
@@ -6939,7 +7185,10 @@ class _InquiryDetailScreenState extends State<InquiryDetailScreen> {
                   snapshot.error!,
                   fallback: 'Unable to load this inquiry right now.',
                 ),
-                onRetry: () => setState(() => _streamEpoch++),
+                onRetry: () => setState(() {
+                  _streamEpoch++;
+                  _inquiriesStream = _watchForRole();
+                }),
               );
             }
           } else if (snapshot.hasData) {

@@ -43,6 +43,23 @@ class _AdminAssessmentResultsPageState
 
   String _directoryKey = '';
   Future<Map<String, AssessmentParticipantInfo>>? _directoryFuture;
+  late Stream<List<AdminAssessmentRecord>> _assessmentsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _assessmentsStream = widget.repository.watchAssessments();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminAssessmentResultsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _assessmentsStream = widget.repository.watchAssessments();
+      _directoryKey = '';
+      _directoryFuture = null;
+    }
+  }
 
   Future<Map<String, AssessmentParticipantInfo>> _directoryFor(
     List<AdminAssessmentRecord> records,
@@ -119,7 +136,7 @@ class _AdminAssessmentResultsPageState
   Widget build(
     BuildContext context,
   ) => StreamBuilder<List<AdminAssessmentRecord>>(
-    stream: widget.repository.watchAssessments(),
+    stream: _assessmentsStream,
     builder: (context, snapshot) {
       if (snapshot.hasError) {
         return const _Message(

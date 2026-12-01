@@ -12,7 +12,7 @@ import '../theme/admin_theme.dart';
 import '../widgets/admin_status_badge.dart';
 import 'admin_portal.dart';
 
-class AdminOperationsDashboardPage extends StatelessWidget {
+class AdminOperationsDashboardPage extends StatefulWidget {
   const AdminOperationsDashboardPage({
     super.key,
     required this.repository,
@@ -25,21 +25,162 @@ class AdminOperationsDashboardPage extends StatelessWidget {
   final DateTime Function()? clock;
 
   @override
+  State<AdminOperationsDashboardPage> createState() =>
+      _AdminOperationsDashboardPageState();
+}
+
+class _AdminOperationsDashboardPageState
+    extends State<AdminOperationsDashboardPage> {
+  late Stream<List<UserModel>> _usersStream;
+  late Stream<List<AdminInquiryModel>> _inquiriesStream;
+  late Stream<List<AdminAssessmentRecord>> _assessmentsStream;
+  late Stream<List<AppointmentModel>> _appointmentsStream;
+  bool _usesOperationalInquiries = false;
+
+  List<UserModel>? _lastUsers;
+  List<AdminInquiryModel>? _lastInquiries;
+  List<AdminAssessmentRecord>? _lastAssessments;
+  List<AppointmentModel>? _lastAppointments;
+  _DashboardComputedData? _computed;
+
+  bool get _shouldUseOperationalInquiries =>
+      widget.repository.currentAccessRole == AccessRole.portalStaff &&
+      !widget.repository.isSuperAdmin;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindStreams();
+  }
+
+  void _bindStreams() {
+    _usesOperationalInquiries = _shouldUseOperationalInquiries;
+    _usersStream = widget.repository.watchUsers();
+    _inquiriesStream = _usesOperationalInquiries
+        ? widget.repository.watchInquiryStatuses()
+        : widget.repository.watchInquiries();
+    _assessmentsStream = widget.repository.watchAssessments();
+    _appointmentsStream = widget.repository.watchAppointments();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminOperationsDashboardPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository) ||
+        _usesOperationalInquiries != _shouldUseOperationalInquiries) {
+      _bindStreams();
+      _computed = null;
+      _lastUsers = null;
+      _lastInquiries = null;
+      _lastAssessments = null;
+      _lastAppointments = null;
+    } else if (widget.clock != oldWidget.clock) {
+      _computed = null;
+    }
+  }
+
+  _DashboardComputedData _resolveComputed({
+    required List<UserModel> users,
+    required List<AdminInquiryModel> inquiries,
+    required List<AdminAssessmentRecord> assessments,
+    required List<AppointmentModel> appointments,
+  }) {
+    final cached = _computed;
+    if (cached != null &&
+        identical(users, _lastUsers) &&
+        identical(inquiries, _lastInquiries) &&
+        identical(assessments, _lastAssessments) &&
+        identical(appointments, _lastAppointments)) {
+      return cached;
+    }
+
+    final now = (widget.clock ?? DateTime.now)();
+    final analytics = AdminDashboardAnalytics.fromRecords(
+      users: users,
+      appointments: appointments,
+      inquiries: inquiries,
+      assessments: assessments,
+      now: now,
+    );
+
+    final appUserIds = users
+        .where((u) => u.isAppUser)
+        .map((u) => u.id)
+        .toSet();
+    final visibleFullAssessments = assessments
+        .where((a) => a.isMainAssessment && appUserIds.contains(a.userId))
+        .toList();
+
+    final summary =
+        'MindMate Dashboard\n'
+        'Active users (last 30 days): ${analytics.activeUsers30d}\n'
+        'Open appointments: ${analytics.openAppointments} '
+        '(Today active: ${analytics.todayActiveAppointments}, '
+        'Awaiting review: ${analytics.awaitingReviewAppointments})\n'
+        'Full assessments (last 7 days): ${analytics.fullAssessments7d}\n'
+        'Open inquiries: ${analytics.openInquiries} '
+        '(Open >= 24h: ${analytics.overdueOpenInquiries24h})';
+
+    final activity = <_Activity>[];
+    for (final a in visibleFullAssessments) {
+      activity.add(
+        _Activity(
+          'Full assessment submitted',
+          a.createdAt,
+          AdminSemanticTone.violet,
+          Icons.assignment_turned_in_outlined,
+        ),
+      );
+    }
+    for (final a in appointments) {
+      activity.add(
+        _Activity(
+          'Appointment submitted',
+          a.createdAt,
+          AdminSemanticTone.blue,
+          Icons.calendar_today_outlined,
+        ),
+      );
+    }
+    for (final i in inquiries.where((i) => i.status == InquiryStatus.resolved)) {
+      activity.add(
+        _Activity(
+          'Inquiry resolved',
+          i.acknowledgedAt ?? i.createdAt,
+          AdminSemanticTone.green,
+          Icons.check_circle_outline,
+        ),
+      );
+    }
+    activity.sort((a, b) => b.date.compareTo(a.date));
+
+    _lastUsers = users;
+    _lastInquiries = inquiries;
+    _lastAssessments = assessments;
+    _lastAppointments = appointments;
+    final next = _DashboardComputedData(
+      now: now,
+      analytics: analytics,
+      summary: summary,
+      recentActivity: activity.take(5).toList(growable: false),
+      activeCaseRows: analytics.activeCaseRows.take(8).toList(growable: false),
+    );
+    _computed = next;
+    return next;
+  }
+
+  @override
   Widget build(BuildContext context) => _DashboardFrame(
     title: 'Dashboard',
     subtitle: "Overview of today's MindMate activity.",
     child: StreamBuilder<List<UserModel>>(
-      stream: repository.watchUsers(),
+      stream: _usersStream,
       builder: (context, usersSnapshot) => StreamBuilder<List<AdminInquiryModel>>(
-        stream:
-            repository.currentAccessRole == AccessRole.portalStaff &&
-                !repository.isSuperAdmin
-            ? repository.watchInquiryStatuses()
-            : repository.watchInquiries(),
+        stream: _inquiriesStream,
         builder: (context, inquiriesSnapshot) => StreamBuilder<List<AdminAssessmentRecord>>(
-          stream: repository.watchAssessments(),
+          stream: _assessmentsStream,
           builder: (context, assessmentsSnapshot) => StreamBuilder<List<AppointmentModel>>(
-            stream: repository.watchAppointments(),
+            stream: _appointmentsStream,
             builder: (context, appointmentsSnapshot) {
               final errors = [
                 if (usersSnapshot.hasError) usersSnapshot.error,
@@ -67,73 +208,16 @@ class AdminOperationsDashboardPage extends StatelessWidget {
               ].any((s) => !s.hasData)) {
                 return const _DashboardLoadingPanel();
               }
-              final users = usersSnapshot.data!;
-              final inquiries = inquiriesSnapshot.data!;
-              final assessments = assessmentsSnapshot.data!;
-              final appointments = appointmentsSnapshot.data!;
-              final now = (clock ?? DateTime.now)();
-              final analytics = AdminDashboardAnalytics.fromRecords(
-                users: users,
-                appointments: appointments,
-                inquiries: inquiries,
-                assessments: assessments,
-                now: now,
+              final computed = _resolveComputed(
+                users: usersSnapshot.data!,
+                inquiries: inquiriesSnapshot.data!,
+                assessments: assessmentsSnapshot.data!,
+                appointments: appointmentsSnapshot.data!,
               );
-
-              final appUserIds = users
-                  .where((u) => u.isAppUser)
-                  .map((u) => u.id)
-                  .toSet();
-              final visibleFullAssessments = assessments
-                  .where(
-                    (a) => a.isMainAssessment && appUserIds.contains(a.userId),
-                  )
-                  .toList();
-
-              final summary =
-                  'MindMate Dashboard\n'
-                  'Active users (last 30 days): ${analytics.activeUsers30d}\n'
-                  'Open appointments: ${analytics.openAppointments} '
-                  '(Today active: ${analytics.todayActiveAppointments}, '
-                  'Awaiting review: ${analytics.awaitingReviewAppointments})\n'
-                  'Full assessments (last 7 days): ${analytics.fullAssessments7d}\n'
-                  'Open inquiries: ${analytics.openInquiries} '
-                  '(Open >= 24h: ${analytics.overdueOpenInquiries24h})';
-
-              final activity = <_Activity>[];
-              for (final a in visibleFullAssessments) {
-                activity.add(
-                  _Activity(
-                    'Full assessment submitted',
-                    a.createdAt,
-                    AdminSemanticTone.violet,
-                    Icons.assignment_turned_in_outlined,
-                  ),
-                );
-              }
-              for (final a in appointments) {
-                activity.add(
-                  _Activity(
-                    'Appointment submitted',
-                    a.createdAt,
-                    AdminSemanticTone.blue,
-                    Icons.calendar_today_outlined,
-                  ),
-                );
-              }
-              for (final i in inquiries.where(
-                (i) => i.status == InquiryStatus.resolved,
-              )) {
-                activity.add(
-                  _Activity(
-                    'Inquiry resolved',
-                    i.acknowledgedAt ?? i.createdAt,
-                    AdminSemanticTone.green,
-                    Icons.check_circle_outline,
-                  ),
-                );
-              }
-              activity.sort((a, b) => b.date.compareTo(a.date));
+              final now = computed.now;
+              final analytics = computed.analytics;
+              final summary = computed.summary;
+              final recentActivity = computed.recentActivity;
 
               final actionMetrics = <_AdminMetricSpec>[
                 if (analytics.awaitingReviewAppointments > 0)
@@ -143,7 +227,7 @@ class AdminOperationsDashboardPage extends StatelessWidget {
                     note: 'Appointments awaiting PACC review',
                     icon: Icons.priority_high_rounded,
                     tone: AdminSemanticTone.amber,
-                    onTap: () => onNavigate(AdminPortalPage.appointments),
+                    onTap: () => widget.onNavigate(AdminPortalPage.appointments),
                   ),
                 if (analytics.openInquiries > 0)
                   _AdminMetricSpec(
@@ -155,7 +239,7 @@ class AdminOperationsDashboardPage extends StatelessWidget {
                     tone: analytics.overdueOpenInquiries24h > 0
                         ? AdminSemanticTone.amber
                         : AdminSemanticTone.green,
-                    onTap: () => onNavigate(AdminPortalPage.inquiries),
+                    onTap: () => widget.onNavigate(AdminPortalPage.inquiries),
                   ),
                 if (analytics.openAppointments > 0)
                   _AdminMetricSpec(
@@ -165,7 +249,7 @@ class AdminOperationsDashboardPage extends StatelessWidget {
                         'Today (Manila): ${analytics.todayActiveAppointments} · Awaiting review: ${analytics.awaitingReviewAppointments}',
                     icon: Icons.calendar_today_outlined,
                     tone: AdminSemanticTone.blue,
-                    onTap: () => onNavigate(AdminPortalPage.appointments),
+                    onTap: () => widget.onNavigate(AdminPortalPage.appointments),
                   ),
                 if (analytics.incompleteProfiles > 0)
                   _AdminMetricSpec(
@@ -174,7 +258,7 @@ class AdminOperationsDashboardPage extends StatelessWidget {
                     note: 'Student profiles awaiting completion',
                     icon: Icons.person_outline,
                     tone: AdminSemanticTone.neutral,
-                    onTap: () => onNavigate(AdminPortalPage.users),
+                    onTap: () => widget.onNavigate(AdminPortalPage.users),
                   ),
               ];
 
@@ -200,7 +284,9 @@ class AdminOperationsDashboardPage extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _AdminQuickActionsMenu(onSelected: onNavigate),
+                            _AdminQuickActionsMenu(
+                              onSelected: widget.onNavigate,
+                            ),
                             const SizedBox(width: 6),
                             IconButton(
                               tooltip: 'Copy dashboard summary',
@@ -298,7 +384,8 @@ class AdminOperationsDashboardPage extends StatelessWidget {
                         text:
                             '${analytics.overdueOpenInquiries24h} open inquiries are older than 24 hours',
                         actionLabel: 'Review →',
-                        onAction: () => onNavigate(AdminPortalPage.inquiries),
+                        onAction: () =>
+                            widget.onNavigate(AdminPortalPage.inquiries),
                       ),
                     ],
                     const SizedBox(height: AdminSpacing.lg),
@@ -307,13 +394,13 @@ class AdminOperationsDashboardPage extends StatelessWidget {
                       upcoming7dTotal: analytics.upcoming7dAppointments,
                       todaySchedule: analytics.todaySchedule,
                       onViewSchedule: () =>
-                          onNavigate(AdminPortalPage.availability),
+                          widget.onNavigate(AdminPortalPage.availability),
                     ),
                     const SizedBox(height: AdminSpacing.lg),
                     _AdminCaseloadPanel(
-                      rows: analytics.activeCaseRows.take(8).toList(),
+                      rows: computed.activeCaseRows,
                       onViewAppointments: () =>
-                          onNavigate(AdminPortalPage.appointments),
+                          widget.onNavigate(AdminPortalPage.appointments),
                     ),
                     const SizedBox(height: AdminSpacing.lg),
                     LayoutBuilder(
@@ -348,15 +435,15 @@ class AdminOperationsDashboardPage extends StatelessWidget {
                       style: TextStyle(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: AdminSpacing.sm),
-                    if (activity.isEmpty)
+                    if (recentActivity.isEmpty)
                       const Text(
                         'No recent activity.',
                         style: TextStyle(color: AdminColors.muted),
                       )
                     else
-                      ...activity
-                          .take(5)
-                          .map((a) => _Recent(activity: a, now: now)),
+                      ...recentActivity.map(
+                        (a) => _Recent(activity: a, now: now),
+                      ),
                   ],
                 ),
               );
@@ -366,6 +453,22 @@ class AdminOperationsDashboardPage extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _DashboardComputedData {
+  const _DashboardComputedData({
+    required this.now,
+    required this.analytics,
+    required this.summary,
+    required this.recentActivity,
+    required this.activeCaseRows,
+  });
+
+  final DateTime now;
+  final AdminDashboardAnalytics analytics;
+  final String summary;
+  final List<_Activity> recentActivity;
+  final List<DashboardCaseRow> activeCaseRows;
 }
 
 class _DashboardFrame extends StatelessWidget {
@@ -887,15 +990,29 @@ class _AdminUnifiedSchedulePanelState
           LayoutBuilder(
             builder: (context, constraints) {
               if (constraints.maxWidth >= 860) {
-                return IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(flex: 5, child: sevenDayPane),
-                      const VerticalDivider(width: 32),
-                      Expanded(flex: 6, child: todayPane),
-                    ],
-                  ),
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 16),
+                        child: sevenDayPane,
+                      ),
+                    ),
+                    Expanded(
+                      flex: 6,
+                      child: Container(
+                        padding: const EdgeInsets.only(left: 16),
+                        decoration: const BoxDecoration(
+                          border: Border(
+                            left: BorderSide(color: AdminColors.border),
+                          ),
+                        ),
+                        child: todayPane,
+                      ),
+                    ),
+                  ],
                 );
               }
               return Column(

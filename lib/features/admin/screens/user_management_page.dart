@@ -37,11 +37,21 @@ class _UserManagementPageState extends State<UserManagementPage> {
   bool _bulkUpdatingStaff = false;
   String? _bulkActionInProgress;
   final searchController = TextEditingController();
+  late Stream<List<UserModel>> _usersStream;
 
   @override
   void initState() {
     super.initState();
+    _usersStream = widget.repository.watchUsers();
     _syncStaffAuthMetadata();
+  }
+
+  @override
+  void didUpdateWidget(covariant UserManagementPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.repository, oldWidget.repository)) {
+      _usersStream = widget.repository.watchUsers();
+    }
   }
 
   Future<void> _syncStaffAuthMetadata() async {
@@ -69,7 +79,7 @@ class _UserManagementPageState extends State<UserManagementPage> {
     return Material(
       color: Colors.transparent,
       child: StreamBuilder<List<UserModel>>(
-        stream: widget.repository.watchUsers(),
+        stream: _usersStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return const Center(child: Text('Unable to load user management.'));
@@ -972,72 +982,75 @@ class _UserManagementPageState extends State<UserManagementPage> {
 
   // Kept as a compatibility entry point for callers from older admin builds.
   // ignore: unused_element
-  Future<void> _review(UserModel user) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text('Staff registration — ${user.displayName}'),
-      content: SizedBox(
-        width: 620,
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            _detail(
-              'Account ID / Email',
-              formatStudentIdentifier(
-                studentNumber: user.schoolId,
-                email: user.email,
-                fallback: user.employeeId ?? '',
-              ),
-            ),
-            _detail('Employee ID', user.employeeId),
-            _detail('Position', user.position),
-            _detail('Department', user.department),
-            if (user.accessRole == AccessRole.counselor ||
-                user.assignedCollegeIds.isNotEmpty)
+  Future<void> _review(UserModel user) {
+    final auditStream = widget.repository.watchAdminAudit(user.id);
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Staff registration — ${user.displayName}'),
+        content: SizedBox(
+          width: 620,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
               _detail(
-                user.accessRole == AccessRole.counselor
-                    ? 'Assigned colleges'
-                    : 'Legacy college assignments',
-                user.assignedCollegeIds.isEmpty
-                    ? 'Unassigned'
-                    : '${user.assignedCollegeIds.length} assigned',
+                'Account ID / Email',
+                formatStudentIdentifier(
+                  studentNumber: user.schoolId,
+                  email: user.email,
+                  fallback: user.employeeId ?? '',
+                ),
               ),
-            _detail('Course', user.course),
-            _detail('Account status', user.staffAccountStatus?.label),
-            _detail('Portal role', user.accessRole.storedValue),
-            _detail('Registered', _date(user.createdAt)),
-            _detail('Verified', _date(user.verifiedAt)),
-            const Divider(),
-            const Text(
-              'Audit history',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            StreamBuilder<List<AdminAuditEvent>>(
-              stream: widget.repository.watchAdminAudit(user.id),
-              builder: (_, snapshot) => Column(
-                children: (snapshot.data ?? const [])
-                    .map(
-                      (event) => ListTile(
-                        dense: true,
-                        title: Text(event.action),
-                        subtitle: Text(event.reason),
-                        trailing: Text(_date(event.createdAt)),
-                      ),
-                    )
-                    .toList(),
+              _detail('Employee ID', user.employeeId),
+              _detail('Position', user.position),
+              _detail('Department', user.department),
+              if (user.accessRole == AccessRole.counselor ||
+                  user.assignedCollegeIds.isNotEmpty)
+                _detail(
+                  user.accessRole == AccessRole.counselor
+                      ? 'Assigned colleges'
+                      : 'Legacy college assignments',
+                  user.assignedCollegeIds.isEmpty
+                      ? 'Unassigned'
+                      : '${user.assignedCollegeIds.length} assigned',
+                ),
+              _detail('Course', user.course),
+              _detail('Account status', user.staffAccountStatus?.label),
+              _detail('Portal role', user.accessRole.storedValue),
+              _detail('Registered', _date(user.createdAt)),
+              _detail('Verified', _date(user.verifiedAt)),
+              const Divider(),
+              const Text(
+                'Audit history',
+                style: TextStyle(fontWeight: FontWeight.w800),
               ),
-            ),
-          ],
+              StreamBuilder<List<AdminAuditEvent>>(
+                stream: auditStream,
+                builder: (_, snapshot) => Column(
+                  children: (snapshot.data ?? const [])
+                      .map(
+                        (event) => ListTile(
+                          dense: true,
+                          title: Text(event.action),
+                          subtitle: Text(event.reason),
+                          trailing: Text(_date(event.createdAt)),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 
   Future<void> _openManageDrawer(
     UserModel user, {
@@ -1446,42 +1459,43 @@ class _UserManagementPageState extends State<UserManagementPage> {
     ),
   ];
 
-  Future<void> _showOrganizationDirectory() => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Organization Directory'),
-      content: SizedBox(
-        width: 650,
-        child: SingleChildScrollView(
-          child: Column(
-            children: [
-              _organizationList<College>(
-                'college',
-                'Colleges',
-                widget.repository.watchColleges(),
-              ),
-              _organizationList<Department>(
-                'department',
-                'Departments',
-                widget.repository.watchDepartments(),
-              ),
-              _organizationList<Course>(
-                'course',
-                'Courses',
-                widget.repository.watchCourses(),
-              ),
-            ],
+  Future<void> _showOrganizationDirectory() {
+    final collegesStream = widget.repository.watchColleges();
+    final departmentsStream = widget.repository.watchDepartments();
+    final coursesStream = widget.repository.watchCourses();
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Organization Directory'),
+        content: SizedBox(
+          width: 650,
+          child: SingleChildScrollView(
+            child: Column(
+              children: [
+                _organizationList<College>(
+                  'college',
+                  'Colleges',
+                  collegesStream,
+                ),
+                _organizationList<Department>(
+                  'department',
+                  'Departments',
+                  departmentsStream,
+                ),
+                _organizationList<Course>('course', 'Courses', coursesStream),
+              ],
+            ),
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 
   Widget _organizationList<T extends OrganizationRecord>(
     String kind,
