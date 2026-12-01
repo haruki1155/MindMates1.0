@@ -39,6 +39,9 @@ migrate_working_dir/
 service-account*.json
 *-firebase-adminsdk-*.json
 
+# Local pre-reset staging backups (never commit database dumps)
+.backups/
+
 # Local credentials and environment configuration
 **/key.properties
 .env

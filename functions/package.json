@@ -26,7 +26,12 @@
     "admin:dry-run": "npm run build && node lib/provision_super_admin.js",
     "admin:provision": "npm run build && node lib/provision_super_admin.js --apply",
     "insight:seed:dry-run": "npm run build && node lib/seed_insight_role_content.js",
-    "insight:seed:staging": "npm run build && node lib/seed_insight_role_content.js --apply"
+    "insight:seed:staging": "npm run build && node lib/seed_insight_role_content.js --apply",
+    "demo:status": "npm run build && node scripts/demo_data_manager.mjs status",
+    "demo:backup": "npm run build && node scripts/demo_data_manager.mjs backup",
+    "demo:reset": "npm run build && node scripts/demo_data_manager.mjs reset",
+    "demo:seed-heavy": "npm run build && node scripts/demo_data_manager.mjs seed-heavy",
+    "demo:clear-heavy": "npm run build && node scripts/demo_data_manager.mjs clear-heavy"
   },
   "dependencies": {
     "@google-cloud/dialogflow-cx": "^4.10.0",
