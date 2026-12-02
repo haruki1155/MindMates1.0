@@ -5,12 +5,17 @@ import '../../../repositories/admin_portal_repository.dart';
 import '../../../repositories/appointment_repository.dart';
 import '../../../services/firebase/firebase_error_message.dart';
 import '../../counseling/widgets/student_personal_info_sheet.dart';
+import '../domain/admin_management_models.dart';
 import '../domain/admin_status_presentation.dart';
 import '../theme/admin_theme.dart';
 import '../widgets/admin_status_badge.dart';
 import 'student_case_history_page.dart';
 
 enum CounselorWorkflowMode { cases, followUps }
+
+enum _CasesViewFilter { all, recentCompleted, active, followUpOffered }
+
+enum _CasesSortOrder { mostRecent, oldestFirst, nameAsc }
 
 class CounselorWorkflowPage extends StatefulWidget {
   const CounselorWorkflowPage({
@@ -34,11 +39,17 @@ class CounselorWorkflowPage extends StatefulWidget {
 
 class _CounselorWorkflowPageState extends State<CounselorWorkflowPage> {
   late Stream<List<AppointmentModel>> _appointmentsStream;
+  late Stream<List<College>> _collegesStream;
+  final TextEditingController _searchController = TextEditingController();
+  _CasesViewFilter _casesFilter = _CasesViewFilter.all;
+  String _selectedCollegeKey = 'all';
+  _CasesSortOrder _sortOrder = _CasesSortOrder.mostRecent;
 
   @override
   void initState() {
     super.initState();
     _appointmentsStream = widget.repository.watchMyAssignedAppointments();
+    _collegesStream = _safeCollegesStream(widget.repository);
   }
 
   @override
@@ -46,7 +57,31 @@ class _CounselorWorkflowPageState extends State<CounselorWorkflowPage> {
     super.didUpdateWidget(oldWidget);
     if (!identical(widget.repository, oldWidget.repository)) {
       _appointmentsStream = widget.repository.watchMyAssignedAppointments();
+      _collegesStream = _safeCollegesStream(widget.repository);
     }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Stream<List<College>> _safeCollegesStream(AdminPortalRepository repository) {
+    try {
+      return repository.watchColleges().handleError((Object _) {});
+    } catch (_) {
+      return Stream<List<College>>.value(const <College>[]);
+    }
+  }
+
+  void _resetCaseFilters() {
+    _searchController.clear();
+    setState(() {
+      _casesFilter = _CasesViewFilter.all;
+      _selectedCollegeKey = 'all';
+      _sortOrder = _CasesSortOrder.mostRecent;
+    });
   }
 
   @override
@@ -66,112 +101,324 @@ class _CounselorWorkflowPageState extends State<CounselorWorkflowPage> {
         for (final item in allAppointments)
           if (item.id.isNotEmpty) item.id: item,
       };
-      final items = widget.mode == CounselorWorkflowMode.cases
-          ? _cases(allAppointments)
-          : _followUps(allAppointments, appointmentsById: appointmentsById);
-      final awaitingClientCount = widget.mode == CounselorWorkflowMode.followUps
-          ? items
-                .where(
-                  (item) => resolveFollowUpOfferStatus(
-                    item,
-                    linkedAppointment: _linkedAppointment(
-                      item,
-                      appointmentsById,
-                    ),
-                  ).isAwaitingClientResponse,
+      return StreamBuilder<List<College>>(
+        stream: _collegesStream,
+        initialData: const <College>[],
+        builder: (context, collegeSnapshot) {
+          final collegeNames = <String, String>{
+            for (final college in collegeSnapshot.data ?? const <College>[])
+              college.id.trim(): college.name.trim(),
+          };
+          final isCasesMode = widget.mode == CounselorWorkflowMode.cases;
+          final allCaseRecords = isCasesMode
+              ? _cases(allAppointments)
+              : const <AppointmentModel>[];
+          final collegeOptions = isCasesMode
+              ? _buildCollegeOptions(allAppointments, collegeNames)
+              : const <MapEntry<String, String>>[];
+          final effectiveCollegeKey =
+              _selectedCollegeKey == 'all' ||
+                  collegeOptions.any((entry) => entry.key == _selectedCollegeKey)
+              ? _selectedCollegeKey
+              : 'all';
+          final query = _searchController.text.trim().toLowerCase();
+          final hasActiveCaseFilters =
+              isCasesMode &&
+              (_casesFilter != _CasesViewFilter.all ||
+                  effectiveCollegeKey != 'all' ||
+                  query.isNotEmpty ||
+                  _sortOrder != _CasesSortOrder.mostRecent);
+
+          final items = isCasesMode
+              ? _filteredCases(
+                  allAppointments,
+                  filter: _casesFilter,
+                  collegeKey: effectiveCollegeKey,
+                  query: query,
+                  sortOrder: _sortOrder,
+                  collegeNames: collegeNames,
                 )
-                .length
-          : 0;
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final horizontalPadding = constraints.maxWidth < 600 ? 16.0 : 28.0;
-          return SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              horizontalPadding,
-              horizontalPadding,
-              horizontalPadding,
-              40,
-            ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1320),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.mode == CounselorWorkflowMode.cases
-                          ? 'Continue assigned counseling work with privacy-safe student identifiers.'
-                          : 'Review actual post-session follow-up offers and bookings.',
-                      style: const TextStyle(color: AdminColors.muted),
-                    ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
+              : _followUps(allAppointments, appointmentsById: appointmentsById);
+          final awaitingClientCount = !isCasesMode
+              ? items
+                    .where(
+                      (item) => resolveFollowUpOfferStatus(
+                        item,
+                        linkedAppointment: _linkedAppointment(
+                          item,
+                          appointmentsById,
+                        ),
+                      ).isAwaitingClientResponse,
+                    )
+                    .length
+              : 0;
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final horizontalPadding =
+                  constraints.maxWidth < 600 ? 16.0 : 28.0;
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  horizontalPadding,
+                  horizontalPadding,
+                  horizontalPadding,
+                  40,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1320),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ChoiceChip(
-                          label: const Text('Assigned Cases'),
-                          selected: widget.mode == CounselorWorkflowMode.cases,
-                          onSelected: widget.onModeChanged == null
-                              ? null
-                              : (_) => widget.onModeChanged!(
-                                  CounselorWorkflowMode.cases,
-                                ),
+                        Text(
+                          isCasesMode
+                              ? 'Continue assigned counseling work with privacy-safe student identifiers.'
+                              : 'Review actual post-session follow-up offers and bookings.',
+                          style: const TextStyle(color: AdminColors.muted),
                         ),
-                        ChoiceChip(
-                          label: const Text('Follow-ups'),
-                          selected:
-                              widget.mode == CounselorWorkflowMode.followUps,
-                          onSelected: widget.onModeChanged == null
-                              ? null
-                              : (_) => widget.onModeChanged!(
-                                  CounselorWorkflowMode.followUps,
-                                ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            ChoiceChip(
+                              label: const Text('Assigned Cases'),
+                              selected: isCasesMode,
+                              onSelected: widget.onModeChanged == null
+                                  ? null
+                                  : (_) => widget.onModeChanged!(
+                                      CounselorWorkflowMode.cases,
+                                    ),
+                            ),
+                            ChoiceChip(
+                              label: const Text('Follow-ups'),
+                              selected: !isCasesMode,
+                              onSelected: widget.onModeChanged == null
+                                  ? null
+                                  : (_) => widget.onModeChanged!(
+                                      CounselorWorkflowMode.followUps,
+                                    ),
+                            ),
+                          ],
                         ),
+                        const SizedBox(height: 24),
+                        _Summary(
+                          items: isCasesMode ? allCaseRecords : items,
+                          followUps: !isCasesMode,
+                          awaitingClientCount: awaitingClientCount,
+                        ),
+                        if (isCasesMode && allCaseRecords.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          _MyCasesFilterBar(
+                            searchController: _searchController,
+                            selectedFilter: _casesFilter,
+                            selectedCollegeKey: effectiveCollegeKey,
+                            collegeOptions: collegeOptions,
+                            sortOrder: _sortOrder,
+                            visibleCount: items.length,
+                            totalCount: allCaseRecords.length,
+                            hasActiveFilters: hasActiveCaseFilters,
+                            onSearchChanged: () => setState(() {}),
+                            onFilterChanged: (next) =>
+                                setState(() => _casesFilter = next),
+                            onCollegeChanged: (next) => setState(
+                              () => _selectedCollegeKey = next ?? 'all',
+                            ),
+                            onSortChanged: (next) => setState(
+                              () =>
+                                  _sortOrder = next ?? _CasesSortOrder.mostRecent,
+                            ),
+                            onClearFilters: _resetCaseFilters,
+                          ),
+                        ],
+                        const SizedBox(height: 18),
+                        if (items.isEmpty)
+                          isCasesMode && allCaseRecords.isNotEmpty
+                              ? _FilteredCasesEmptyState(
+                                  onClearFilters: _resetCaseFilters,
+                                )
+                              : _EmptyState(
+                                  followUps: !isCasesMode,
+                                  onOpenAppointments: widget.onOpenAppointments,
+                                )
+                        else
+                          ...items.map(
+                            (appointment) => _WorkCard(
+                              repository: widget.repository,
+                              appointment: appointment,
+                              followUp: !isCasesMode,
+                              linkedAppointment: _linkedAppointment(
+                                appointment,
+                                appointmentsById,
+                              ),
+                              collegeLabel: isCasesMode
+                                  ? _collegeLabelForAppointment(
+                                      appointment,
+                                      collegeNames,
+                                    )
+                                  : null,
+                              onOpenAppointments: widget.onOpenAppointments,
+                              canViewStudentInfo: widget
+                                  .repository
+                                  .currentAccessRole
+                                  .canAccessClinicalData,
+                              studentInfoLoader: widget.studentInfoLoader,
+                            ),
+                          ),
                       ],
                     ),
-                    const SizedBox(height: 24),
-                    _Summary(
-                      items: items,
-                      followUps:
-                          widget.mode == CounselorWorkflowMode.followUps,
-                      awaitingClientCount: awaitingClientCount,
-                    ),
-                    const SizedBox(height: 18),
-                    if (items.isEmpty)
-                      _EmptyState(
-                        followUps:
-                            widget.mode == CounselorWorkflowMode.followUps,
-                        onOpenAppointments: widget.onOpenAppointments,
-                      )
-                    else
-                      ...items.map(
-                        (appointment) => _WorkCard(
-                          repository: widget.repository,
-                          appointment: appointment,
-                          followUp:
-                              widget.mode == CounselorWorkflowMode.followUps,
-                          linkedAppointment: _linkedAppointment(
-                            appointment,
-                            appointmentsById,
-                          ),
-                          onOpenAppointments: widget.onOpenAppointments,
-                          canViewStudentInfo: widget
-                              .repository
-                              .currentAccessRole
-                              .canAccessClinicalData,
-                          studentInfoLoader: widget.studentInfoLoader,
-                        ),
-                      ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           );
         },
       );
     },
   );
+
+  static String _collegeKeyForAppointment(AppointmentModel item) {
+    final collegeId = (item.collegeId ?? '').trim();
+    if (collegeId.isNotEmpty) return collegeId;
+    final department = (item.department ?? '').trim();
+    if (department.isNotEmpty) return 'dept:${department.toLowerCase()}';
+    return 'unassigned';
+  }
+
+  static String? _collegeLabelForAppointment(
+    AppointmentModel item,
+    Map<String, String> collegeNames,
+  ) {
+    final collegeId = (item.collegeId ?? '').trim();
+    if (collegeId.isNotEmpty) {
+      final catalogName = collegeNames[collegeId];
+      if (catalogName != null && catalogName.isNotEmpty) return catalogName;
+      final department = (item.department ?? '').trim();
+      if (department.isNotEmpty) return department;
+      return collegeId;
+    }
+    final department = (item.department ?? '').trim();
+    if (department.isNotEmpty) return department;
+    return null;
+  }
+
+  static List<MapEntry<String, String>> _buildCollegeOptions(
+    List<AppointmentModel> appointments,
+    Map<String, String> collegeNames,
+  ) {
+    final map = <String, String>{};
+    for (final item in appointments) {
+      if (item.userId.isEmpty) continue;
+      final key = _collegeKeyForAppointment(item);
+      if (key == 'unassigned') {
+        map.putIfAbsent('unassigned', () => 'Unassigned college');
+      } else {
+        final label = _collegeLabelForAppointment(item, collegeNames) ?? key;
+        map.putIfAbsent(key, () => label);
+      }
+    }
+    final entries = map.entries.toList()
+      ..sort((a, b) {
+        if (a.key == 'unassigned') return 1;
+        if (b.key == 'unassigned') return -1;
+        return a.value.toLowerCase().compareTo(b.value.toLowerCase());
+      });
+    return entries;
+  }
+
+  static List<AppointmentModel> _filteredCases(
+    List<AppointmentModel> allAppointments, {
+    required _CasesViewFilter filter,
+    required String collegeKey,
+    required String query,
+    required _CasesSortOrder sortOrder,
+    required Map<String, String> collegeNames,
+  }) {
+    List<AppointmentModel> base;
+    switch (filter) {
+      case _CasesViewFilter.all:
+        base = _cases(allAppointments);
+      case _CasesViewFilter.recentCompleted:
+        final completed =
+            allAppointments
+                .where(
+                  (item) =>
+                      item.userId.isNotEmpty &&
+                      item.lifecycleStatus == AppointmentStatus.completed,
+                )
+                .toList()
+              ..sort((a, b) {
+                final aStamp = a.completedAt ?? a.scheduledAt;
+                final bStamp = b.completedAt ?? b.scheduledAt;
+                final byCompleted = bStamp.compareTo(aStamp);
+                if (byCompleted != 0) return byCompleted;
+                final bySchedule = b.scheduledAt.compareTo(a.scheduledAt);
+                if (bySchedule != 0) return bySchedule;
+                return a.id.compareTo(b.id);
+              });
+        final seen = <String>{};
+        base = completed.where((item) => seen.add(item.userId)).toList();
+      case _CasesViewFilter.active:
+        base = _cases(
+          allAppointments,
+        ).where((item) => item.isActive).toList();
+      case _CasesViewFilter.followUpOffered:
+        final offered =
+            allAppointments
+                .where(
+                  (item) =>
+                      item.userId.isNotEmpty && item.hasAvailableFollowUpOffer,
+                )
+                .toList()
+              ..sort((a, b) {
+                final bySchedule = b.scheduledAt.compareTo(a.scheduledAt);
+                if (bySchedule != 0) return bySchedule;
+                return a.id.compareTo(b.id);
+              });
+        final seen = <String>{};
+        base = offered.where((item) => seen.add(item.userId)).toList();
+    }
+
+    final filtered = base.where((item) {
+      if (collegeKey != 'all' && _collegeKeyForAppointment(item) != collegeKey) {
+        return false;
+      }
+      if (query.isEmpty) return true;
+      final collegeLabel =
+          (_collegeLabelForAppointment(item, collegeNames) ?? '').toLowerCase();
+      return item.fullName.toLowerCase().contains(query) ||
+          collegeLabel.contains(query) ||
+          (item.course ?? '').toLowerCase().contains(query) ||
+          item.concern.toLowerCase().contains(query) ||
+          item.userId.toLowerCase().contains(query);
+    }).toList();
+
+    DateTime sortStamp(AppointmentModel item) =>
+        filter == _CasesViewFilter.recentCompleted
+        ? (item.completedAt ?? item.scheduledAt)
+        : item.scheduledAt;
+
+    filtered.sort((a, b) {
+      switch (sortOrder) {
+        case _CasesSortOrder.mostRecent:
+          final byStamp = sortStamp(b).compareTo(sortStamp(a));
+          if (byStamp != 0) return byStamp;
+          final byCreated = b.createdAt.compareTo(a.createdAt);
+          if (byCreated != 0) return byCreated;
+          return a.id.compareTo(b.id);
+        case _CasesSortOrder.oldestFirst:
+          final byStamp = sortStamp(a).compareTo(sortStamp(b));
+          if (byStamp != 0) return byStamp;
+          return a.id.compareTo(b.id);
+        case _CasesSortOrder.nameAsc:
+          final byName = a.fullName.trim().toLowerCase().compareTo(
+            b.fullName.trim().toLowerCase(),
+          );
+          if (byName != 0) return byName;
+          return sortStamp(b).compareTo(sortStamp(a));
+      }
+    });
+    return filtered;
+  }
 
   static AppointmentModel? _linkedAppointment(
     AppointmentModel item,
@@ -342,6 +589,7 @@ class _WorkCard extends StatelessWidget {
     required this.appointment,
     required this.followUp,
     this.linkedAppointment,
+    this.collegeLabel,
     required this.onOpenAppointments,
     required this.canViewStudentInfo,
     this.studentInfoLoader,
@@ -350,6 +598,7 @@ class _WorkCard extends StatelessWidget {
   final AppointmentModel appointment;
   final bool followUp;
   final AppointmentModel? linkedAppointment;
+  final String? collegeLabel;
   final VoidCallback onOpenAppointments;
   final bool canViewStudentInfo;
   final StudentPersonalInfoLoader? studentInfoLoader;
@@ -366,6 +615,9 @@ class _WorkCard extends StatelessWidget {
             appointment,
             linkedAppointment: linkedAppointment,
           )
+        : null;
+    final caseStatusPresentation = !followUp
+        ? resolveAdminStatus(AdminStatusDomain.appointment, appointment.status)
         : null;
     final isPendingOffer = followUpState?.isAwaitingClientResponse ?? false;
     final offerNote = (appointment.followUpMessage ?? '').trim();
@@ -386,6 +638,11 @@ class _WorkCard extends StatelessWidget {
         : suggestedAt == null
         ? ''
         : _time(suggestedAt);
+    final scheduleLine =
+        '${_date(appointment.scheduledAt)} · ${appointment.scheduledTime.isEmpty ? _time(appointment.scheduledAt) : appointment.scheduledTime}'
+        '${!followUp && appointment.lifecycleStatus == AppointmentStatus.completed && appointment.completedAt != null ? ' · Completed ${_date(appointment.completedAt!)}' : ''}';
+    final cleanCollege = (collegeLabel ?? '').trim();
+    final cleanCourse = (appointment.course ?? '').trim();
 
     final avatar = CircleAvatar(
       backgroundColor: isPendingOffer
@@ -422,13 +679,25 @@ class _WorkCard extends StatelessWidget {
             ],
           )
         else
-          Text(
-            displayName,
-            style: const TextStyle(fontWeight: FontWeight.w900),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                displayName,
+                style: const TextStyle(fontWeight: FontWeight.w900),
+              ),
+              if (caseStatusPresentation != null)
+                AdminStatusBadge(
+                  presentation: caseStatusPresentation,
+                  compact: true,
+                ),
+            ],
           ),
         const SizedBox(height: 5),
         Text(
-          '${_date(appointment.scheduledAt)} · ${appointment.scheduledTime.isEmpty ? _time(appointment.scheduledAt) : appointment.scheduledTime}',
+          scheduleLine,
           style: const TextStyle(color: AdminColors.muted),
         ),
         const SizedBox(height: 4),
@@ -466,10 +735,41 @@ class _WorkCard extends StatelessWidget {
             ),
           ],
         ] else ...[
-          const Text(
-            'Assigned counseling case',
-            style: TextStyle(color: AdminColors.muted, fontSize: 12),
-          ),
+          if (cleanCollege.isNotEmpty || cleanCourse.isNotEmpty)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.school_outlined,
+                  size: 14,
+                  color: AdminColors.muted,
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    [
+                      if (cleanCollege.isNotEmpty) cleanCollege,
+                      if (cleanCourse.isNotEmpty &&
+                          cleanCourse.toLowerCase() !=
+                              cleanCollege.toLowerCase())
+                        cleanCourse,
+                    ].join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AdminColors.muted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            const Text(
+              'Assigned counseling case',
+              style: TextStyle(color: AdminColors.muted, fontSize: 12),
+            ),
           if (hasActiveOffer && suggestedAt != null) ...[
             const SizedBox(height: 4),
             Text(
@@ -568,6 +868,239 @@ class _WorkCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MyCasesFilterBar extends StatelessWidget {
+  const _MyCasesFilterBar({
+    required this.searchController,
+    required this.selectedFilter,
+    required this.selectedCollegeKey,
+    required this.collegeOptions,
+    required this.sortOrder,
+    required this.visibleCount,
+    required this.totalCount,
+    required this.hasActiveFilters,
+    required this.onSearchChanged,
+    required this.onFilterChanged,
+    required this.onCollegeChanged,
+    required this.onSortChanged,
+    required this.onClearFilters,
+  });
+
+  final TextEditingController searchController;
+  final _CasesViewFilter selectedFilter;
+  final String selectedCollegeKey;
+  final List<MapEntry<String, String>> collegeOptions;
+  final _CasesSortOrder sortOrder;
+  final int visibleCount;
+  final int totalCount;
+  final bool hasActiveFilters;
+  final VoidCallback onSearchChanged;
+  final ValueChanged<_CasesViewFilter> onFilterChanged;
+  final ValueChanged<String?> onCollegeChanged;
+  final ValueChanged<_CasesSortOrder?> onSortChanged;
+  final VoidCallback onClearFilters;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('my-cases-filter-bar'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AdminColors.surface,
+        border: Border.all(color: AdminColors.border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 780;
+          final searchField = TextField(
+            key: const ValueKey('my-cases-search-field'),
+            controller: searchController,
+            onChanged: (_) => onSearchChanged(),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search student, course, or college...',
+              prefixIcon: const Icon(Icons.search, size: 19),
+              suffixIcon: searchController.text.isNotEmpty
+                  ? IconButton(
+                      tooltip: 'Clear search',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () {
+                        searchController.clear();
+                        onSearchChanged();
+                      },
+                    )
+                  : null,
+              border: const OutlineInputBorder(),
+            ),
+          );
+          final collegeDropdown = DropdownButtonFormField<String>(
+            key: ValueKey('my-cases-college-$selectedCollegeKey'),
+            initialValue: selectedCollegeKey,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              isDense: true,
+              labelText: 'College',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              const DropdownMenuItem(
+                value: 'all',
+                child: Text('All colleges', overflow: TextOverflow.ellipsis),
+              ),
+              for (final entry in collegeOptions)
+                DropdownMenuItem(
+                  value: entry.key,
+                  child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: onCollegeChanged,
+          );
+          final sortDropdown = DropdownButtonFormField<_CasesSortOrder>(
+            key: ValueKey('my-cases-sort-${sortOrder.name}'),
+            initialValue: sortOrder,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              isDense: true,
+              labelText: 'Sort by',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(
+                value: _CasesSortOrder.mostRecent,
+                child: Text('Most recent', overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: _CasesSortOrder.oldestFirst,
+                child: Text('Oldest first', overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: _CasesSortOrder.nameAsc,
+                child: Text('Name (A–Z)', overflow: TextOverflow.ellipsis),
+              ),
+            ],
+            onChanged: onSortChanged,
+          );
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (isWide)
+                Row(
+                  children: [
+                    Expanded(flex: 3, child: searchField),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 2, child: collegeDropdown),
+                    const SizedBox(width: 12),
+                    SizedBox(width: 190, child: sortDropdown),
+                  ],
+                )
+              else ...[
+                searchField,
+                const SizedBox(height: 10),
+                collegeDropdown,
+                const SizedBox(height: 10),
+                sortDropdown,
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    key: const ValueKey('my-cases-filter-all'),
+                    label: const Text('All cases'),
+                    selected: selectedFilter == _CasesViewFilter.all,
+                    onSelected: (_) => onFilterChanged(_CasesViewFilter.all),
+                  ),
+                  ChoiceChip(
+                    key: const ValueKey('my-cases-filter-recent-completed'),
+                    label: const Text('Recent completed'),
+                    selected:
+                        selectedFilter == _CasesViewFilter.recentCompleted,
+                    onSelected: (_) =>
+                        onFilterChanged(_CasesViewFilter.recentCompleted),
+                  ),
+                  ChoiceChip(
+                    key: const ValueKey('my-cases-filter-active'),
+                    label: const Text('Active / Upcoming'),
+                    selected: selectedFilter == _CasesViewFilter.active,
+                    onSelected: (_) => onFilterChanged(_CasesViewFilter.active),
+                  ),
+                  ChoiceChip(
+                    key: const ValueKey('my-cases-filter-followup'),
+                    label: const Text('Follow-up offered'),
+                    selected:
+                        selectedFilter == _CasesViewFilter.followUpOffered,
+                    onSelected: (_) =>
+                        onFilterChanged(_CasesViewFilter.followUpOffered),
+                  ),
+                  if (hasActiveFilters) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Text(
+                        'Showing $visibleCount of $totalCount cases',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AdminColors.muted,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      key: const ValueKey('my-cases-clear-filters'),
+                      onPressed: onClearFilters,
+                      icon: const Icon(Icons.filter_alt_off_outlined, size: 17),
+                      label: const Text('Clear filters'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _FilteredCasesEmptyState extends StatelessWidget {
+  const _FilteredCasesEmptyState({required this.onClearFilters});
+
+  final VoidCallback onClearFilters;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(28),
+    decoration: BoxDecoration(
+      color: AdminColors.surface,
+      border: Border.all(color: AdminColors.border),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'No matching cases',
+          style: TextStyle(fontWeight: FontWeight.w900),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'No assigned cases match your current search or filter settings.',
+          style: TextStyle(color: AdminColors.muted),
+        ),
+        const SizedBox(height: 14),
+        OutlinedButton.icon(
+          onPressed: onClearFilters,
+          icon: const Icon(Icons.filter_alt_off_outlined, size: 17),
+          label: const Text('Clear filters'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _EmptyState extends StatelessWidget {

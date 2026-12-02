@@ -87,11 +87,13 @@ class ClinicalInterviewRecordViewer extends StatefulWidget {
     required this.repository,
     required this.appointmentId,
     this.saveFile,
+    this.autoLoad = false,
   });
 
   final AdminPortalRepository repository;
   final String appointmentId;
   final ClinicalFileSaver? saveFile;
+  final bool autoLoad;
 
   @override
   State<ClinicalInterviewRecordViewer> createState() =>
@@ -102,6 +104,27 @@ class _ClinicalInterviewRecordViewerState
     extends State<ClinicalInterviewRecordViewer> {
   Future<SessionEvidenceRecord?>? _future;
   bool _downloading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoLoad) {
+      _future = widget.repository.getClinicalSessionEvidence(
+        widget.appointmentId,
+      );
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ClinicalInterviewRecordViewer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.appointmentId != widget.appointmentId ||
+        !identical(oldWidget.repository, widget.repository)) {
+      _future = widget.autoLoad
+          ? widget.repository.getClinicalSessionEvidence(widget.appointmentId)
+          : null;
+    }
+  }
 
   static final RegExp _unsafeTextPattern = RegExp(
     r'counseling_session_files(?:/|\\|%2f|%5c|%252f|%255c)|gs(?::|%3a)(?://|%2f%2f)|https?(?::|%3a)(?://|%2f%2f)|token(?:=|%3d)|(?:firebase)?storage\.googleapis\.com',
@@ -178,6 +201,147 @@ class _ClinicalInterviewRecordViewerState
     final declared = file.contentType.trim();
     if (declared.isNotEmpty) return declared;
     return sessionEvidenceMimeType(safeName) ?? 'application/octet-stream';
+  }
+
+  bool _isImageAttachment(SessionEvidenceAttachment file) {
+    final mime = _safeContentType(file, _safeFileName(file.name)).toLowerCase();
+    return mime == 'image/png' || mime == 'image/jpeg' || mime == 'image/jpg';
+  }
+
+  IconData _attachmentIcon(SessionEvidenceAttachment file) {
+    final mime = _safeContentType(file, _safeFileName(file.name)).toLowerCase();
+    if (mime.startsWith('image/')) return Icons.image_outlined;
+    if (mime == 'application/pdf') return Icons.picture_as_pdf_outlined;
+    if (mime.contains('word') || mime.contains('document')) {
+      return Icons.description_outlined;
+    }
+    return Icons.attach_file_outlined;
+  }
+
+  String _formatAttachmentSize(int bytes) {
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+
+  Future<void> _previewImage(SessionEvidenceAttachment file) async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final bytes = await widget.repository.getClinicalEvidenceBytes(
+        file.path,
+        appointmentId: widget.appointmentId,
+      );
+      if (!mounted) return;
+      final safeName = _safeFileName(file.name);
+      final safeContentType = _safeContentType(file, safeName);
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => Dialog(
+          insetPadding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760, maxHeight: 680),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.image_outlined, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          safeName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close preview',
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        color: const Color(0xFFF3F4F6),
+                        alignment: Alignment.center,
+                        child: InteractiveViewer(
+                          minScale: 0.5,
+                          maxScale: 4,
+                          child: Image.memory(
+                            bytes,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) => const Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Text(
+                                'Preview unavailable for this image. You can still download the file.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        child: const Text('Close'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          final saver =
+                              widget.saveFile ??
+                              clinical_download.saveClinicalFileBytes;
+                          try {
+                            await saver(bytes, safeName, safeContentType);
+                          } catch (error) {
+                            if (mounted) {
+                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                SnackBar(
+                                  content: Text(_describeDownloadError(error)),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                        icon: const Icon(Icons.download_outlined, size: 18),
+                        label: const Text('Download'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        final message = _describeDownloadError(error);
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
   }
 
   Future<void> _download(SessionEvidenceAttachment file) async {
@@ -267,17 +431,36 @@ class _ClinicalInterviewRecordViewerState
                   for (final file in record.attachments)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.attach_file_outlined),
+                      leading: Icon(_attachmentIcon(file)),
                       title: Text(file.name),
-                      subtitle: Text(
-                        '${(file.size / 1024).toStringAsFixed(0)} KB',
-                      ),
-                      trailing: IconButton(
-                        tooltip: 'Download ${file.name}',
-                        onPressed: _downloading ? null : () => _download(file),
-                        icon: const Icon(Icons.download_outlined),
+                      subtitle: Text(_formatAttachmentSize(file.size)),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_isImageAttachment(file))
+                            IconButton(
+                              tooltip: 'Preview ${file.name}',
+                              onPressed: _downloading
+                                  ? null
+                                  : () => _previewImage(file),
+                              icon: const Icon(Icons.visibility_outlined),
+                            ),
+                          IconButton(
+                            tooltip: 'Download ${file.name}',
+                            onPressed: _downloading
+                                ? null
+                                : () => _download(file),
+                            icon: const Icon(Icons.download_outlined),
+                          ),
+                        ],
                       ),
                     ),
+                ] else ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'No files were attached to this session.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF6B6660)),
+                  ),
                 ],
               ],
             );

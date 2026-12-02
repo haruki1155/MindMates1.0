@@ -93,4 +93,26 @@ void _followUpContract() {
       );
     },
   );
+
+  test('parses collegeId and completedAt metadata and preserves copyWith', () {
+    final completedAt = DateTime(2026, 12, 3, 14, 30);
+    final parsed = AppointmentModel.fromJson({
+      'id': 'appt-col-1',
+      'userId': 'u1',
+      'fullName': 'Student One',
+      'scheduledAt': Timestamp.fromDate(DateTime(2026, 12, 3, 10)),
+      'createdAt': Timestamp.fromDate(DateTime(2026, 12, 1, 9)),
+      'status': 'completed',
+      'collegeId': 'college-cite',
+      'completedAt': Timestamp.fromDate(completedAt),
+    });
+    expect(parsed.collegeId, 'college-cite');
+    expect(parsed.completedAt, completedAt);
+    final updated = parsed.copyWith(
+      collegeId: 'college-cas',
+      completedAt: completedAt.add(const Duration(hours: 1)),
+    );
+    expect(updated.collegeId, 'college-cas');
+    expect(updated.completedAt, completedAt.add(const Duration(hours: 1)));
+  });
 }

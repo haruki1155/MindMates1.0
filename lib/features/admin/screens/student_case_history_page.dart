@@ -7,6 +7,7 @@ import '../../../models/student_case_history_model.dart';
 import '../../../repositories/admin_portal_repository.dart';
 import '../theme/admin_theme.dart';
 import '../widgets/case_remarks_editor.dart';
+import '../widgets/clinical_interview_widgets.dart';
 
 /// Loads one page of a student's case history; `cursor` is null for the first.
 typedef StudentCaseHistoryLoader =
@@ -51,6 +52,8 @@ class StudentCaseHistoryButton extends StatelessWidget {
                 text: text,
                 expectedRevision: expectedRevision,
               ),
+          clinicalRepository: repository,
+          canViewSessionDocumentation: canOpenStudentCaseHistory(repository),
         ),
       ),
     ),
@@ -70,6 +73,9 @@ class StudentCaseHistoryPage extends StatefulWidget {
     this.canEditRemarks = false,
     this.remarksLoader,
     this.remarksSaver,
+    this.clinicalRepository,
+    this.canViewSessionDocumentation = false,
+    this.saveClinicalFile,
   });
 
   final String studentId;
@@ -83,6 +89,9 @@ class StudentCaseHistoryPage extends StatefulWidget {
     int expectedRevision,
   )?
   remarksSaver;
+  final AdminPortalRepository? clinicalRepository;
+  final bool canViewSessionDocumentation;
+  final ClinicalFileSaver? saveClinicalFile;
 
   @override
   State<StudentCaseHistoryPage> createState() => _StudentCaseHistoryPageState();
@@ -257,6 +266,11 @@ class _StudentCaseHistoryPageState extends State<StudentCaseHistoryPage> {
                 widget.remarksSaver != null,
             remarksLoader: widget.remarksLoader,
             remarksSaver: widget.remarksSaver,
+            clinicalRepository: widget.clinicalRepository,
+            canViewSessionDocumentation:
+                widget.canViewSessionDocumentation &&
+                widget.clinicalRepository != null,
+            saveClinicalFile: widget.saveClinicalFile,
           ),
         );
       }
@@ -343,6 +357,9 @@ class _CaseCard extends StatefulWidget {
     required this.canEditRemarks,
     this.remarksLoader,
     this.remarksSaver,
+    this.clinicalRepository,
+    this.canViewSessionDocumentation = false,
+    this.saveClinicalFile,
   });
   final StudentCaseHistoryEntry entry;
   final bool canEditRemarks;
@@ -353,6 +370,9 @@ class _CaseCard extends StatefulWidget {
     int expectedRevision,
   )?
   remarksSaver;
+  final AdminPortalRepository? clinicalRepository;
+  final bool canViewSessionDocumentation;
+  final ClinicalFileSaver? saveClinicalFile;
 
   @override
   State<_CaseCard> createState() => _CaseCardState();
@@ -360,6 +380,7 @@ class _CaseCard extends StatefulWidget {
 
 class _CaseCardState extends State<_CaseCard> {
   bool _showRemarks = false;
+  bool _showDocumentation = false;
 
   @override
   Widget build(BuildContext context) {
@@ -377,6 +398,10 @@ class _CaseCardState extends State<_CaseCard> {
       if (entry.completedAt != null)
         'Completed ${_dateText(entry.completedAt!)}',
     ];
+    final canOpenDocumentation =
+        widget.canViewSessionDocumentation &&
+        widget.clinicalRepository != null &&
+        entry.status == 'completed';
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 10),
@@ -414,27 +439,72 @@ class _CaseCardState extends State<_CaseCard> {
               overflow: TextOverflow.ellipsis,
             ),
           ],
-          if (widget.canEditRemarks) ...[
+          if (widget.canEditRemarks || canOpenDocumentation) ...[
             const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: () => setState(() => _showRemarks = !_showRemarks),
-              icon: Icon(
-                _showRemarks ? Icons.expand_less : Icons.notes_outlined,
-                size: 18,
-              ),
-              label: Text(
-                _showRemarks
-                    ? 'Hide Transcript / Remarks'
-                    : 'Transcript / Remarks',
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (widget.canEditRemarks)
+                  TextButton.icon(
+                    onPressed: () =>
+                        setState(() => _showRemarks = !_showRemarks),
+                    icon: Icon(
+                      _showRemarks ? Icons.expand_less : Icons.notes_outlined,
+                      size: 18,
+                    ),
+                    label: Text(
+                      _showRemarks
+                          ? 'Hide Transcript / Remarks'
+                          : 'Transcript / Remarks',
+                    ),
+                  ),
+                if (canOpenDocumentation)
+                  TextButton.icon(
+                    key: ValueKey('toggle-session-files-${entry.id}'),
+                    onPressed: () => setState(
+                      () => _showDocumentation = !_showDocumentation,
+                    ),
+                    icon: Icon(
+                      _showDocumentation
+                          ? Icons.expand_less
+                          : Icons.attach_file_outlined,
+                      size: 18,
+                    ),
+                    label: Text(
+                      _showDocumentation
+                          ? 'Hide Session Files & Summary'
+                          : 'Session Files & Summary',
+                    ),
+                  ),
+              ],
             ),
-            if (_showRemarks) ...[
+            if (widget.canEditRemarks && _showRemarks) ...[
               const SizedBox(height: 8),
               CaseRemarksEditor(
                 key: ValueKey('remarks-${entry.id}'),
                 load: () => widget.remarksLoader!(entry.id),
                 save: (text, expectedRevision) =>
                     widget.remarksSaver!(entry.id, text, expectedRevision),
+              ),
+            ],
+            if (canOpenDocumentation && _showDocumentation) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                decoration: BoxDecoration(
+                  color: AdminColors.canvas,
+                  border: Border.all(color: AdminColors.border),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: ClinicalInterviewRecordViewer(
+                  key: ValueKey('session-evidence-${entry.id}'),
+                  repository: widget.clinicalRepository!,
+                  appointmentId: entry.id,
+                  saveFile: widget.saveClinicalFile,
+                  autoLoad: true,
+                ),
               ),
             ],
           ],
