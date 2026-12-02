@@ -68,10 +68,19 @@ service firebase.storage {
         && appointmentDoc(appointmentId).get('userId', '') is string
         && appointmentDoc(appointmentId).get('userId', '') != ''
         && appointmentDoc(appointmentId).get('studentVerificationStatus', '') == 'verified'
-        && appointmentDoc(appointmentId).get('collegeId', '') is string
-        && appointmentDoc(appointmentId).get('collegeId', '') != ''
         && userDoc().get('assignedCollegeIds', []) is list
-        && appointmentDoc(appointmentId).get('collegeId', '') in userDoc().get('assignedCollegeIds', []);
+        && (
+          (
+            appointmentDoc(appointmentId).get('collegeId', '') is string
+            && appointmentDoc(appointmentId).get('collegeId', '') != ''
+            && appointmentDoc(appointmentId).get('collegeId', '') in userDoc().get('assignedCollegeIds', [])
+          )
+          || (
+            appointmentDoc(appointmentId).get('counselorScope', '') == 'employee'
+            && appointmentDoc(appointmentId).get('collegeId', '') == ''
+            && userDoc().get('assignedCollegeIds', []).size() > 0
+          )
+        );
     }
 
     match /counseling_session_files/{appointmentId}/{uploaderUid}/{fileName} {

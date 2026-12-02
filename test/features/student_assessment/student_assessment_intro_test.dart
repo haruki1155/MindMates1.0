@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_mates/features/quick_assessment/models/quick_assessment_models.dart';
 import 'package:mind_mates/features/student_assessment/screens/student_assessment_screen.dart';
 import 'package:mind_mates/features/student_assessment/models/student_assessment_models.dart';
+import 'package:mind_mates/models/profile_roles.dart';
+import 'package:mind_mates/models/user_model.dart';
 import 'package:mind_mates/providers/assessment_provider.dart';
 import 'package:mind_mates/providers/auth_provider.dart';
+import 'package:mind_mates/providers/user_provider.dart';
 import 'package:mind_mates/repositories/assessment_repository.dart';
 import 'package:mind_mates/repositories/auth_repository.dart';
+import 'package:mind_mates/repositories/user_repository.dart';
 import 'package:mind_mates/routes/route_names.dart';
 import 'package:mind_mates/services/auth/auth_service.dart';
 import 'package:provider/provider.dart';
@@ -128,6 +133,73 @@ void main() {
     expect(find.text('Open assessment'), findsOneWidget);
     expect(assessment.hasStudentAssessmentStarted, isFalse);
   });
+
+  testWidgets(
+    'direct entry syncs Teaching and Non-Teaching roles from authenticated UserProvider',
+    (tester) async {
+      for (final entry in const [
+        (
+          uid: 'teaching-1',
+          populationRole: PopulationRole.teaching,
+          legacyRole: 'faculty',
+          expectedRole: AssessmentRole.faculty,
+          expectedV4Title: 'Teaching Work Well-Being Reflection',
+        ),
+        (
+          uid: 'nonteaching-1',
+          populationRole: PopulationRole.nonTeaching,
+          legacyRole: 'staff',
+          expectedRole: AssessmentRole.staff,
+          expectedV4Title: 'Work Well-Being Reflection',
+        ),
+      ]) {
+        final assessment = AssessmentProvider(AssessmentRepository());
+        final userProvider = UserProvider(UserRepository())
+          ..setUser(
+            UserModel(
+              id: entry.uid,
+              email: '${entry.uid}@ucu.edu.ph',
+              name: 'Demo Employee',
+              role: entry.legacyRole,
+              populationRole: entry.populationRole,
+              declaredRole: entry.populationRole,
+            ),
+          );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            key: ValueKey(entry.uid),
+            providers: [
+              ChangeNotifierProvider<AssessmentProvider>.value(
+                value: assessment,
+              ),
+              ChangeNotifierProvider<AuthProvider>(
+                create: (_) => _AuthProvider(uid: entry.uid),
+              ),
+              ChangeNotifierProvider<UserProvider>.value(value: userProvider),
+            ],
+            child: MaterialApp(
+              home: StudentAssessmentScreen(key: ValueKey(entry.uid)),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(assessment.selectedRole, entry.expectedRole);
+
+        await tester.ensureVisible(find.text('I understand, start assessment'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('I understand, start assessment'));
+        await tester.pump();
+
+        expect(assessment.hasStudentAssessmentStarted, isTrue);
+        expect(assessment.selectedRole, entry.expectedRole);
+        if (assessment.isV4FullAssessment) {
+          expect(assessment.activeAssessmentTitle, entry.expectedV4Title);
+        }
+      }
+    },
+  );
 }
 
 Widget _app(AssessmentProvider assessment) => MultiProvider(
@@ -144,14 +216,16 @@ Widget _app(AssessmentProvider assessment) => MultiProvider(
 );
 
 class _AuthProvider extends AuthProvider {
-  _AuthProvider() : super(_AuthRepository());
+  _AuthProvider({String uid = 'student-1'}) : super(_AuthRepository(uid: uid));
 }
 
 class _AuthRepository extends AuthRepository {
-  _AuthRepository() : super(AuthService());
+  _AuthRepository({this.uid = 'student-1'}) : super(AuthService());
+
+  final String uid;
 
   @override
-  String? get currentUserId => 'student-1';
+  String? get currentUserId => uid;
 }
 
 class _SavedAssessmentRepository extends AssessmentRepository {

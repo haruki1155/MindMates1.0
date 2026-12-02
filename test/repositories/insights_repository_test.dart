@@ -397,6 +397,164 @@ void main() {
         expect(_section(data, 'recommended').items.single.id, 'academic');
       },
     );
+
+    test(
+      'Teaching and Non-Teaching V4 domain labels match canonical IDs and legacy rules',
+      () async {
+        final content = [
+          _content(
+            id: 'teaching_workload',
+            sectionId: 'latest',
+            targetRoles: const ['teaching'],
+            domainIds: const ['workplaceStress'],
+          ),
+          _content(
+            id: 'teaching_support',
+            sectionId: 'latest',
+            targetRoles: const ['teaching'],
+            domainIds: const ['professionalSupport'],
+          ),
+          _content(
+            id: 'teaching_meaning',
+            sectionId: 'latest',
+            targetRoles: const ['teaching'],
+            domainIds: const ['professionalWellbeing'],
+          ),
+          _content(
+            id: 'non_teaching_workload',
+            sectionId: 'latest',
+            targetRoles: const ['nonTeaching'],
+            domainIds: const ['workplaceResponsibilities'],
+          ),
+          _content(
+            id: 'non_teaching_support',
+            sectionId: 'latest',
+            targetRoles: const ['nonTeaching'],
+            domainIds: const ['workplaceSupport'],
+          ),
+          _content(
+            id: 'non_teaching_meaning',
+            sectionId: 'latest',
+            targetRoles: const ['nonTeaching'],
+            domainIds: const ['workplaceWellbeing'],
+          ),
+          _content(
+            id: 'sleep_card',
+            sectionId: 'latest',
+            targetRoles: const ['all'],
+            domainIds: const ['sleepRest'],
+          ),
+        ];
+
+        final cases = [
+          (
+            PopulationRole.teaching,
+            'Teaching Workload & Role Demands',
+            'teaching_workload',
+          ),
+          (
+            PopulationRole.teaching,
+            'Collegial & Organizational Support',
+            'teaching_support',
+          ),
+          (
+            PopulationRole.teaching,
+            'Professional Engagement & Meaning',
+            'teaching_meaning',
+          ),
+          (PopulationRole.teaching, 'Sleep & Rest', 'sleep_card'),
+          (
+            PopulationRole.nonTeaching,
+            'Workload & Role Demands',
+            'non_teaching_workload',
+          ),
+          (
+            PopulationRole.nonTeaching,
+            'Supervisor, Team & Organizational Support',
+            'non_teaching_support',
+          ),
+          (
+            PopulationRole.nonTeaching,
+            'Work Engagement & Meaning',
+            'non_teaching_meaning',
+          ),
+          (PopulationRole.nonTeaching, 'Sleep & Rest', 'sleep_card'),
+        ];
+
+        for (final (role, label, expectedId) in cases) {
+          final repository = InsightsRepository(
+            dataSource: _FakeInsightsDataSource(
+              content: content,
+              latestReport: _report(
+                fullAssessmentDomainStatuses: {label: 'Some strain indicated'},
+              ),
+            ),
+            useFallbackContent: false,
+          );
+          final data = await repository.fetchInsights(_context(role: role));
+          expect(
+            _section(data, 'recommended').items.single.id,
+            expectedId,
+            reason: 'Expected $label to match $expectedId for $role',
+          );
+        }
+
+        // Legacy Firestore rule referencing "Sleep and Rest" / "Workplace Stress"
+        // still matches V4 "Sleep & Rest" / "Teaching Workload & Role Demands".
+        final ruleRepo = InsightsRepository(
+          dataSource: _FakeInsightsDataSource(
+            content: [
+              _content(
+                id: 'sleep_rule_card',
+                sectionId: 'latest',
+                targetRoles: const ['all'],
+              ),
+              _content(
+                id: 'burnout_rule_card',
+                sectionId: 'latest',
+                targetRoles: const ['teaching'],
+              ),
+            ],
+            rules: [
+              {
+                'id': 'legacy_sleep_rule',
+                'contentId': 'sleep_rule_card',
+                'priority': 1,
+                'matchType': 'any',
+                'conditions': {
+                  'topConcernAreas': ['Sleep and Rest'],
+                },
+                'isActive': true,
+              },
+              {
+                'id': 'legacy_stress_rule',
+                'contentId': 'burnout_rule_card',
+                'priority': 2,
+                'matchType': 'any',
+                'conditions': {
+                  'topConcernAreas': ['Workplace Stress'],
+                },
+                'isActive': true,
+              },
+            ],
+            latestReport: _report(
+              topConcernAreas: const [
+                'Sleep & Rest',
+                'Teaching Workload & Role Demands',
+              ],
+            ),
+          ),
+          useFallbackContent: false,
+        );
+        final ruleData = await ruleRepo.fetchInsights(
+          _context(role: PopulationRole.teaching),
+        );
+        expect(
+          _section(ruleData, 'recommended').items.map((item) => item.id),
+          ['sleep_rule_card', 'burnout_rule_card'],
+        );
+      },
+    );
   });
 
   _featuredTests();

@@ -3,6 +3,7 @@
 // decides who may see them, in what order, and which fields leave the server.
 import {Timestamp} from "firebase-admin/firestore";
 
+import {hasAssignedColleges, isEmployeeProfile} from "./appointment_approval";
 import {canonicalAppointmentStatus} from "./appointment_lifecycle";
 
 type Doc = Record<string, unknown>;
@@ -15,7 +16,7 @@ export class CaseHistoryError extends Error {
   }
 }
 
-export type CaseHistoryBasis = "super_admin" | "college";
+export type CaseHistoryBasis = "super_admin" | "college" | "employee";
 
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 50;
@@ -61,6 +62,9 @@ export function decideCaseHistoryAccess(input: {
   const collegeId = text(target.collegeId);
   const served = Array.isArray(actor.assignedCollegeIds) ? actor.assignedCollegeIds : [];
   if (target.verificationStatus === "verified" && collegeId !== "" && served.includes(collegeId)) return "college";
+  if (target.verificationStatus === "verified" && collegeId === "" && isEmployeeProfile(target) && hasAssignedColleges(served)) {
+    return "employee";
+  }
   throw new CaseHistoryError("permission-denied", NOT_AUTHORIZED);
 }
 

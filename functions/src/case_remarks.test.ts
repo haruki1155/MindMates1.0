@@ -58,6 +58,21 @@ test("only a counselor for the student's verified college may use remarks; assig
   rejects(() => decide({actor: counselor(["cas"]), assignedToActor: true}), "permission-denied");
 });
 
+test("assigned counselors may use remarks for verified unscoped Teaching/Non-Teaching employees; unassigned counselors and super-admin are refused", () => {
+  const nonTeaching = {
+    accessRole: "appUser",
+    populationRole: "nonTeaching",
+    declaredRole: "nonTeaching",
+    role: "staff",
+    collegeId: "",
+    verificationStatus: "verified",
+  };
+  assert.equal(decide({target: nonTeaching}), "employee");
+  rejects(() => decide({actor: counselor([]), target: nonTeaching}), "permission-denied");
+  rejects(() => decide({actorId: "boss", actor: {accessRole: "admin"}, target: nonTeaching}), "permission-denied");
+  rejects(() => decide({target: {...nonTeaching, verificationStatus: "pending"}}), "permission-denied");
+});
+
 test("the super-administrator, other admins, other-college counselors and staff targets are refused", () => {
   rejects(() => decide({actorId: "boss", actor: {accessRole: "admin"}}), "permission-denied");
   rejects(() => decide({actorId: "a2", actor: {accessRole: "admin"}}), "permission-denied");

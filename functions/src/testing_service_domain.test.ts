@@ -59,7 +59,13 @@ test("eligibility allows student for OJT, teaching, and non-teaching using trust
   assert.equal(studentOjt.requesterType, "student_ojt");
 
   const teaching = resolveTestingServiceEligibility(
-    {accessRole: "appUser", accountStatus: "active", populationRole: "teaching"},
+    {
+      accessRole: "appUser",
+      accountStatus: "active",
+      populationRole: "teaching",
+      declaredRole: "teaching",
+      role: "faculty",
+    },
     {isStudentForOjt: false},
   );
   assert.equal(teaching.requesterType, "teaching");
@@ -68,6 +74,19 @@ test("eligibility allows student for OJT, teaching, and non-teaching using trust
     {accessRole: "appUser", accountStatus: "active", declaredRole: "nonTeaching"},
   );
   assert.equal(nonTeaching.requesterType, "non_teaching");
+
+  // Provisioned Non-Teaching app users carry legacy role: "staff" alongside
+  // accessRole: "appUser" and populationRole: "nonTeaching".
+  const provisionedNonTeaching = resolveTestingServiceEligibility({
+    accessRole: "appUser",
+    accountStatus: "active",
+    populationRole: "nonTeaching",
+    declaredRole: "nonTeaching",
+    role: "staff",
+    verificationStatus: "verified",
+  });
+  assert.equal(provisionedNonTeaching.requesterType, "non_teaching");
+  assert.equal(provisionedNonTeaching.populationRole, "nonTeaching");
 });
 
 test("eligibility rejects student without OJT, staff/admin roles, suspended accounts, and spoofed role strings", () => {
@@ -84,6 +103,7 @@ test("eligibility rejects student without OJT, staff/admin roles, suspended acco
     {accessRole: "counselor", accountStatus: "active", populationRole: "teaching"},
     {accessRole: "admin", accountStatus: "active", populationRole: "nonTeaching"},
     {accessRole: "appUser", staffAccountStatus: "pending", populationRole: "nonTeaching"},
+    {accessRole: "appUser", accountStatus: "active", role: "staff"},
     {accessRole: "appUser", accountStatus: "suspended", populationRole: "teaching"},
     {accessRole: "appUser", accountStatus: "active", populationRole: "alumni"},
   ]) {

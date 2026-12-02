@@ -511,7 +511,7 @@ class InsightsRepository {
       case 'mentalStatus':
         return _matchesAny(value, [report.mentalStatus]);
       case 'topConcernAreas':
-        return _matchesAny(value, report.topConcernAreas);
+        return _matchesConcernAreas(value, report.topConcernAreas);
       case 'domainIds':
         return _matchesAny(value, _concernDomainIds(report).toList());
       case 'fullAssessmentStatus':
@@ -532,6 +532,18 @@ class InsightsRepository {
       default:
         return false;
     }
+  }
+
+  bool _matchesConcernAreas(Object? expected, List<String> actualAreas) {
+    if (_matchesAny(expected, actualAreas)) return true;
+    final expectedDomains = _stringList(
+      expected,
+    ).map(_domainIdForLabel).whereType<String>().toSet();
+    if (expectedDomains.isEmpty) return false;
+    return actualAreas
+        .map(_domainIdForLabel)
+        .whereType<String>()
+        .any(expectedDomains.contains);
   }
 
   bool _matchesAny(Object? expected, List<Object?> actualValues) {
@@ -669,7 +681,16 @@ class InsightsRepository {
     'workplace responsibilities': 'workplaceResponsibilities',
     'workplace support': 'workplaceSupport',
     'workplace well-being': 'workplaceWellbeing',
+    // Teaching Workplace Reflection V4 domain labels.
+    'teaching workload & role demands': 'workplaceStress',
+    'collegial & organizational support': 'professionalSupport',
+    'professional engagement & meaning': 'professionalWellbeing',
+    // Non-Teaching Workplace Reflection V4 domain labels.
+    'workload & role demands': 'workplaceResponsibilities',
+    'supervisor, team & organizational support': 'workplaceSupport',
+    'work engagement & meaning': 'workplaceWellbeing',
     'sleep and rest': 'sleepRest',
+    'sleep & rest': 'sleepRest',
     'emotional well-being': 'emotionalWellbeing',
   };
 }

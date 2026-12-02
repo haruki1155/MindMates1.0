@@ -219,4 +219,58 @@ test("downloadSessionEvidenceFile enforces metadata/size/MIME integrity and safe
         !msg.includes("firebasestorage");
     },
   );
+
+  // Assigned counselor can download evidence for verified Non-Teaching employee (collegeId: "")
+  const employeeDownload = await downloadSessionEvidenceFile(
+    {actorId: counselorId, appointmentId, path},
+    {
+      ...baseDeps(),
+      readStudentUser: async () => ({
+        accessRole: "appUser",
+        populationRole: "nonTeaching",
+        declaredRole: "nonTeaching",
+        role: "staff",
+        collegeId: "",
+        verificationStatus: "verified",
+      }),
+    },
+  );
+  assert.equal(employeeDownload.name, "Worksheet.pdf");
+
+  // Unassigned counselor is denied even for verified Non-Teaching employee
+  await assert.rejects(
+    downloadSessionEvidenceFile(
+      {actorId: counselorId, appointmentId, path},
+      {
+        ...baseDeps(),
+        requireClinical: async () => ({accessRole: "counselor", name: "Unassigned", assignedCollegeIds: []}),
+        readStudentUser: async () => ({
+          accessRole: "appUser",
+          populationRole: "nonTeaching",
+          role: "staff",
+          collegeId: "",
+          verificationStatus: "verified",
+        }),
+      },
+    ),
+    {code: "permission-denied"},
+  );
+
+  // Verified student with empty collegeId remains denied
+  await assert.rejects(
+    downloadSessionEvidenceFile(
+      {actorId: counselorId, appointmentId, path},
+      {
+        ...baseDeps(),
+        readStudentUser: async () => ({
+          accessRole: "appUser",
+          populationRole: "student",
+          role: "student",
+          collegeId: "",
+          verificationStatus: "verified",
+        }),
+      },
+    ),
+    {code: "permission-denied"},
+  );
 });

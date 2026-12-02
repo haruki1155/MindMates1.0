@@ -664,3 +664,54 @@ test("denies direct requests for malformed paths and missing objects", async () 
     assert.equal(err?.code, "storage/unauthorized");
   }
 });
+
+test("assigned counselor can delete draft clinical evidence for verified employee-scoped appointments, while unassigned counselors and unscoped students are denied", async () => {
+  const employeeApptId = "appointment-employee-1";
+  const unscopedStudentApptId = "appointment-student-unscoped-1";
+  const empPath = `counseling_session_files/${employeeApptId}/counselor/0123456789abcdef0123456789abcdef.pdf`;
+  const empUnassignedPath = `counseling_session_files/${employeeApptId}/counselor-unassigned/0123456789abcdef0123456789abcdef.pdf`;
+  const unscopedStudentPath = `counseling_session_files/${unscopedStudentApptId}/counselor/0123456789abcdef0123456789abcdef.pdf`;
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    const firestore = context.firestore();
+    const adminStorage = context.storage();
+    await Promise.all([
+      setDoc(doc(firestore, "users/counselor-unassigned"), {
+        accessRole: "counselor",
+        staffAccountStatus: "approved",
+        accountStatus: "active",
+        assignedCollegeIds: [],
+      }),
+      setDoc(doc(firestore, `appointments/${employeeApptId}`), {
+        userId: "nonteaching-1",
+        collegeId: "",
+        counselorScope: "employee",
+        studentVerificationStatus: "verified",
+        status: "confirmed",
+      }),
+      setDoc(doc(firestore, `appointments/${unscopedStudentApptId}`), {
+        userId: "student-unscoped",
+        collegeId: "",
+        counselorScope: "college",
+        studentVerificationStatus: "verified",
+        status: "confirmed",
+      }),
+      uploadBytes(ref(adminStorage, empPath), payload, {
+        ...meta,
+        customMetadata: {uploadedBy: "counselor", appointmentId: employeeApptId},
+      }),
+      uploadBytes(ref(adminStorage, empUnassignedPath), payload, {
+        ...meta,
+        customMetadata: {uploadedBy: "counselor-unassigned", appointmentId: employeeApptId},
+      }),
+      uploadBytes(ref(adminStorage, unscopedStudentPath), payload, {
+        ...meta,
+        customMetadata: {uploadedBy: "counselor", appointmentId: unscopedStudentApptId},
+      }),
+    ]);
+  });
+
+  await assertSucceeds(deleteObject(ref(storageFor("counselor"), empPath)));
+  await assertFails(deleteObject(ref(storageFor("counselor-unassigned"), empUnassignedPath)));
+  await assertFails(deleteObject(ref(storageFor("counselor"), unscopedStudentPath)));
+});

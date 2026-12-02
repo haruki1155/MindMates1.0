@@ -21,7 +21,7 @@ type Access = {
   actor: FirebaseFirestore.DocumentData;
   appointmentId: string;
   studentId: string;
-  basis: "college";
+  basis: "college" | "employee";
 };
 
 function appointmentIdOf(data: Record<string, unknown>): string {

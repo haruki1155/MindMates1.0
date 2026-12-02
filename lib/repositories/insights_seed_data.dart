@@ -739,7 +739,7 @@ const insightSeedRules = [
     'priority': 1,
     'matchType': 'any',
     'conditions': {
-      'topConcernAreas': ['Sleep and Rest'],
+      'topConcernAreas': ['Sleep and Rest', 'Sleep & Rest'],
     },
     'isActive': true,
   },
@@ -749,7 +749,7 @@ const insightSeedRules = [
     'priority': 2,
     'matchType': 'any',
     'conditions': {
-      'topConcernAreas': ['Sleep and Rest'],
+      'topConcernAreas': ['Sleep and Rest', 'Sleep & Rest'],
     },
     'isActive': true,
   },
@@ -759,7 +759,11 @@ const insightSeedRules = [
     'priority': 3,
     'matchType': 'any',
     'conditions': {
-      'topConcernAreas': ['Academic Stress', 'Workplace Stress'],
+      'topConcernAreas': [
+        'Academic Stress',
+        'Workplace Stress',
+        'Teaching Workload & Role Demands',
+      ],
     },
     'isActive': true,
   },
@@ -769,7 +773,12 @@ const insightSeedRules = [
     'priority': 4,
     'matchType': 'all',
     'conditions': {
-      'topConcernAreas': ['Academic Stress', 'Workplace Stress'],
+      'topConcernAreas': [
+        'Academic Stress',
+        'Workplace Stress',
+        'Teaching Workload & Role Demands',
+        'Workload & Role Demands',
+      ],
       'breathingSessionMax': 0,
     },
     'isActive': true,

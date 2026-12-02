@@ -46,7 +46,7 @@ export function expectedRevisionOf(value: unknown): number {
  * Only a counselor serving the student's verified college may read or write
  * remarks. The super-administrator's history access does not extend to remark text.
  */
-export function decideCaseRemarksAccess(input: Parameters<typeof decideCaseHistoryAccess>[0]): "college" {
+export function decideCaseRemarksAccess(input: Parameters<typeof decideCaseHistoryAccess>[0]): "college" | "employee" {
   let basis: string;
   try {
     basis = decideCaseHistoryAccess(input);
@@ -54,7 +54,9 @@ export function decideCaseRemarksAccess(input: Parameters<typeof decideCaseHisto
     if (error instanceof CaseHistoryError) throw new CaseRemarksError("permission-denied", NOT_AUTHORIZED_REMARKS);
     throw error;
   }
-  if (basis !== "college") throw new CaseRemarksError("permission-denied", NOT_AUTHORIZED_REMARKS);
+  if (basis !== "college" && basis !== "employee") {
+    throw new CaseRemarksError("permission-denied", NOT_AUTHORIZED_REMARKS);
+  }
   return basis;
 }
 

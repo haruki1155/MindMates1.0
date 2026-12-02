@@ -156,7 +156,7 @@ export function resolveTestingServiceEligibility(
   if (
     rawAccessRole !== "appuser" ||
     profile.staffAccountStatus != null ||
-    ["portalstaff", "counselor", "counsellor", "admin", "staff"].includes(legacyRole)
+    ["portalstaff", "counselor", "counsellor", "admin", "superadmin"].includes(legacyRole)
   ) {
     throw new TestingServiceValidationError(
       "permission-denied",
