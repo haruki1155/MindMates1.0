@@ -355,6 +355,13 @@ class StudentRosterRepository {
     {'studentNo': studentNo, 'reason': reason},
   );
 
+  ({int total, int activated, int notActivated})? _lastRosterSummary;
+
+  /// Server-reported summary counts from the most recent `listRoster` call,
+  /// when available (omitted for paginated/search/college-scoped queries).
+  ({int total, int activated, int notActivated})? get lastRosterSummary =>
+      _lastRosterSummary;
+
   Future<({List<RosterRowView> rows, String? nextPageToken})> listRoster({
     String? search,
     String? collegeId,
@@ -376,6 +383,18 @@ class StudentRosterRepository {
       for (final e in filters.entries)
         if (e.value != null) e.key: e.value,
     });
+    final summaryRaw = asStringMap(result['summary']);
+    if (summaryRaw.containsKey('total') &&
+        summaryRaw.containsKey('activated') &&
+        summaryRaw.containsKey('notActivated')) {
+      _lastRosterSummary = (
+        total: (summaryRaw['total'] as num?)?.toInt() ?? 0,
+        activated: (summaryRaw['activated'] as num?)?.toInt() ?? 0,
+        notActivated: (summaryRaw['notActivated'] as num?)?.toInt() ?? 0,
+      );
+    } else if (clean(pageToken) == null) {
+      _lastRosterSummary = null;
+    }
     final token = asText(result['nextPageToken']);
     return (
       rows: [

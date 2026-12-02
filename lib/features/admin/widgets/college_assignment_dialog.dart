@@ -317,15 +317,8 @@ class _CollegeCounselorTransferDialogState
   late String? _selectedCounselorId = widget.currentOwners.length == 1
       ? widget.currentOwners.first.id
       : null;
-  final _reason = TextEditingController();
   bool _saving = false;
   String? _error;
-
-  @override
-  void dispose() {
-    _reason.dispose();
-    super.dispose();
-  }
 
   bool get _hasConflict => widget.currentOwners.length > 1;
   bool get _hasOwner => widget.currentOwners.isNotEmpty;
@@ -351,7 +344,6 @@ class _CollegeCounselorTransferDialogState
 
   bool get _canSubmit {
     if (widget.readOnly || _saving) return false;
-    if (_reason.text.trim().length < 3) return false;
     if (_selectedCounselorId == _unassignValue) {
       return widget.currentOwners.isNotEmpty;
     }
@@ -365,6 +357,25 @@ class _CollegeCounselorTransferDialogState
     return true;
   }
 
+  String _auditReason(UserModel? target) {
+    final college = widget.college.name.trim().isEmpty
+        ? widget.college.id
+        : widget.college.name.trim();
+    final currentNames = widget.currentOwners
+        .map((u) => u.displayName)
+        .join(', ');
+    final raw = _hasConflict
+        ? (target == null
+              ? 'Resolved assignment conflict by unassigning $college'
+              : 'Resolved assignment conflict for $college to ${target.displayName}')
+        : target == null
+        ? 'Removed $currentNames from $college'
+        : _hasOwner
+        ? 'Transferred $college from $currentNames to ${target.displayName}'
+        : 'Assigned ${target.displayName} to $college';
+    return raw.length > 500 ? raw.substring(0, 500) : raw;
+  }
+
   Future<void> _submit() async {
     final targetId = _selectedCounselorId == _unassignValue
         ? null
@@ -374,12 +385,13 @@ class _CollegeCounselorTransferDialogState
     final expectedRevisions = <String, int>{
       for (final o in widget.currentOwners) o.id: o.collegeAssignmentRevision,
     };
+    UserModel? targetCounselor;
     if (targetId != null) {
-      final candidate = widget.eligibleCounselors
+      targetCounselor = widget.eligibleCounselors
           .where((u) => u.id == targetId)
           .firstOrNull;
-      if (candidate != null) {
-        expectedRevisions[targetId] = candidate.collegeAssignmentRevision;
+      if (targetCounselor != null) {
+        expectedRevisions[targetId] = targetCounselor.collegeAssignmentRevision;
       }
     }
 
@@ -393,7 +405,7 @@ class _CollegeCounselorTransferDialogState
         toCounselorId: targetId,
         expectedOwnerIds: expectedOwnerIds,
         expectedRevisions: expectedRevisions,
-        reason: _reason.text.trim(),
+        reason: _auditReason(targetCounselor),
       );
       if (mounted) Navigator.of(context).pop(true);
     } on FirebaseFunctionsException catch (error) {
@@ -419,9 +431,112 @@ class _CollegeCounselorTransferDialogState
     }
   }
 
+  Widget _confirmationNotice(
+    UserModel? selectedCounselor,
+    String currentNames,
+  ) {
+    final isUnassign = _selectedCounselorId == _unassignValue;
+    final isSameOwner =
+        widget.currentOwners.length == 1 &&
+        selectedCounselor != null &&
+        widget.currentOwners.first.id == selectedCounselor.id;
+
+    final IconData icon;
+    final String title;
+    final String message;
+    final Color bgColor;
+    final Color borderColor;
+    final Color accentColor;
+
+    if (isUnassign) {
+      icon = Icons.warning_amber_outlined;
+      title = _hasConflict ? 'Confirm clearing conflict' : 'Confirm removal';
+      message =
+          'Remove $currentNames from ${widget.college.name}? This college will remain unassigned until another counselor is assigned.';
+      bgColor = AdminColors.amberBg;
+      borderColor = AdminColors.amberBorder;
+      accentColor = AdminColors.amberFg;
+    } else if (selectedCounselor != null && !isSameOwner) {
+      if (_hasConflict) {
+        icon = Icons.verified_user_outlined;
+        title = 'Confirm conflict resolution';
+        message =
+            'Keep ${selectedCounselor.displayName} as the sole counselor for ${widget.college.name}? All other counselor assignments for this college will be removed.';
+      } else if (_hasOwner) {
+        icon = Icons.swap_horiz_outlined;
+        title = 'Confirm counselor transfer';
+        message =
+            'Transfer ${widget.college.name} from $currentNames to ${selectedCounselor.displayName}? Future appointments and inquiries for this college will route to ${selectedCounselor.displayName}.';
+      } else {
+        icon = Icons.person_add_alt_1_outlined;
+        title = 'Confirm counselor assignment';
+        message =
+            'Assign ${selectedCounselor.displayName} to ${widget.college.name}? Counseling appointments and student inquiries for this college will be routed to them.';
+      }
+      bgColor = AdminColors.accentFaint;
+      borderColor = AdminColors.accentStrong.withValues(alpha: 0.45);
+      accentColor = AdminColors.ink;
+    } else {
+      icon = Icons.info_outline;
+      title = _hasOwner ? 'Select a new assignment' : 'Select a counselor';
+      message = _hasConflict
+          ? 'Choose the single counselor who should keep ${widget.college.name}, or choose Unassign to clear the conflict.'
+          : _hasOwner
+          ? 'Choose another counselor to transfer ${widget.college.name}, or select Unassign (No counselor).'
+          : 'Choose an eligible counselor to manage counseling appointments and student inquiries for ${widget.college.name}.';
+      bgColor = AdminColors.surface;
+      borderColor = AdminColors.border;
+      accentColor = AdminColors.muted;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border.all(color: borderColor),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: accentColor),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: accentColor,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  message,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AdminColors.ink,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final candidates = _pickerCandidates;
+    final selectedCounselor =
+        _selectedCounselorId != null && _selectedCounselorId != _unassignValue
+        ? candidates.where((c) => c.id == _selectedCounselorId).firstOrNull
+        : null;
     final currentNames = widget.currentOwners.isEmpty
         ? 'Unassigned'
         : widget.currentOwners.map((u) => u.displayName).join(', ');
@@ -469,7 +584,7 @@ class _CollegeCounselorTransferDialogState
                   child: const Text(
                     'Multiple counselors are currently assigned to this college. '
                     'Select the single counselor who should keep this college, '
-                    'or unassign it, with a documented reason.',
+                    'or unassign it to resolve the conflict.',
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
@@ -526,20 +641,8 @@ class _CollegeCounselorTransferDialogState
                     style: TextStyle(color: AdminColors.muted, fontSize: 12),
                   ),
                 ],
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _reason,
-                  enabled: !_saving,
-                  minLines: 2,
-                  maxLines: 3,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Reason for change',
-                    helperText:
-                        'Minimum 3 characters; recorded in audit history.',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
+                const SizedBox(height: 14),
+                _confirmationNotice(selectedCounselor, currentNames),
               ],
               if (_error != null) ...[
                 const SizedBox(height: 10),
@@ -560,15 +663,21 @@ class _CollegeCounselorTransferDialogState
         if (!widget.readOnly)
           FilledButton(
             onPressed: _canSubmit ? _submit : null,
-            child: Text(
-              _hasConflict
-                  ? 'Resolve conflict'
-                  : _selectedCounselorId == _unassignValue
-                  ? 'Remove counselor'
-                  : _hasOwner
-                  ? 'Transfer college'
-                  : 'Assign counselor',
-            ),
+            child: _saving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(
+                    _hasConflict
+                        ? 'Resolve conflict'
+                        : _selectedCounselorId == _unassignValue
+                        ? 'Remove counselor'
+                        : _hasOwner
+                        ? 'Transfer college'
+                        : 'Assign counselor',
+                  ),
           ),
       ],
     );

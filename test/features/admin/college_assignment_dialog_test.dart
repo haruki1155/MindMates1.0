@@ -467,14 +467,8 @@ void main() {
       await tester.tap(find.text('Clara Three').last);
       await tester.pumpAndSettle();
 
-      await tester.enterText(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(TextField),
-        ),
-        'Resolve conflict to Clara',
-      );
-      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'Reason for change'), findsNothing);
+      expect(find.text('Confirm conflict resolution'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Resolve conflict'));
       await tester.pumpAndSettle();
 
@@ -484,7 +478,8 @@ void main() {
           'toCounselorId': 'c3',
           'expectedOwnerIds': ['c1', 'c2'],
           'expectedRevisions': {'c1': 3, 'c2': 1, 'c3': 0},
-          'reason': 'Resolve conflict to Clara',
+          'reason':
+              'Resolved assignment conflict for Arts and Sciences to Clara Three',
         },
       ]);
     },

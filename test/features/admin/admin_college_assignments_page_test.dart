@@ -276,17 +276,23 @@ void main() {
       await tester.tap(find.text('Marco Diaz').last);
       await tester.pumpAndSettle();
 
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Reason for change'),
-        'Assign CAS coverage',
+      // Confirmation dialogue replaces the manual Reason for change field.
+      expect(find.widgetWithText(TextField, 'Reason for change'), findsNothing);
+      expect(find.text('Confirm counselor assignment'), findsOneWidget);
+      expect(
+        find.textContaining('Assign Marco Diaz to College of Arts and Sciences?'),
+        findsOneWidget,
       );
-      await tester.pump();
       await tester.tap(find.text('Assign counselor'));
       await tester.pumpAndSettle();
 
       expect(repo.transfers, hasLength(1));
       expect(repo.transfers.single['collegeId'], 'cas');
       expect(repo.transfers.single['toCounselorId'], 'c-2');
+      expect(
+        repo.transfers.single['reason'],
+        'Assigned Marco Diaz to College of Arts and Sciences',
+      );
 
       // Tap Manage on assigned CITE.
       await tester.tap(find.text('Manage'));

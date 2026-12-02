@@ -840,6 +840,29 @@ function decodeToken(token: string, length: number): string[] {
   throw new HttpsError("invalid-argument", "The page token is invalid.");
 }
 
+async function rosterSummaryCounts(
+  collection: FirebaseFirestore.CollectionReference,
+  yearLevel: string,
+): Promise<{total: number; activated: number; notActivated: number} | undefined> {
+  try {
+    const base: FirebaseFirestore.Query = yearLevel
+      ? collection.where("yearLevel", "==", yearLevel)
+      : collection;
+    const [totalSnap, activatedSnap, notActivatedSnap] = await Promise.all([
+      base.count().get(),
+      base.where("status", "==", "active").where("activated", "==", true).count().get(),
+      base.where("status", "==", "active").where("activated", "==", false).count().get(),
+    ]);
+    return {
+      total: totalSnap.data().count,
+      activated: activatedSnap.data().count,
+      notActivated: notActivatedSnap.data().count,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export const listStudentRoster = onCall(async (request) => {
   await requireAdmin(requireUid(request));
   const raw = payload(request.data);
@@ -893,13 +916,20 @@ export const listStudentRoster = onCall(async (request) => {
   }
   let cursor = pageToken ? decodeToken(pageToken, prefix ? 2 : 1) : null;
 
+  const includeSummary = !pageToken && !search && !filters.collegeId && !filters.courseId;
+  const summaryPromise = includeSummary ? rosterSummaryCounts(collection, filters.yearLevel) : Promise.resolve(undefined);
+
   if (filters.status !== "infoIncomplete") {
-    const page = await (cursor ? query.startAfter(...cursor) : query).limit(PAGE_SIZE + 1).get();
+    const [page, summary] = await Promise.all([
+      (cursor ? query.startAfter(...cursor) : query).limit(PAGE_SIZE + 1).get(),
+      summaryPromise,
+    ]);
     const docs = page.docs.slice(0, PAGE_SIZE);
     const users = await linkedUsers(docs.map((d) => d.data()));
     return {
       rows: docs.map((d) => rowView(d.data(), users.get(String(d.data().userId ?? "")))),
       nextPageToken: page.docs.length > PAGE_SIZE ? encodeToken(cursorOf(docs[docs.length - 1])) : null,
+      ...(summary ? {summary} : {}),
     };
   }
 
@@ -924,10 +954,19 @@ export const listStudentRoster = onCall(async (request) => {
       break;
     }
   }
+  const summary = await summaryPromise;
   if (matches.length > PAGE_SIZE) {
-    return {rows: matches.slice(0, PAGE_SIZE).map((m) => m.view), nextPageToken: encodeToken(matches[PAGE_SIZE - 1].cursor)};
+    return {
+      rows: matches.slice(0, PAGE_SIZE).map((m) => m.view),
+      nextPageToken: encodeToken(matches[PAGE_SIZE - 1].cursor),
+      ...(summary ? {summary} : {}),
+    };
   }
-  return {rows: matches.map((m) => m.view), nextPageToken: exhausted || !cursor ? null : encodeToken(cursor)};
+  return {
+    rows: matches.map((m) => m.view),
+    nextPageToken: exhausted || !cursor ? null : encodeToken(cursor),
+    ...(summary ? {summary} : {}),
+  };
 });
 
 export const listLegacyStudentsNotInRoster = onCall(async (request) => {
