@@ -5,6 +5,7 @@ import {getStorage} from "firebase-admin/storage";
 import {HttpsError} from "firebase-functions/v2/https";
 
 import {configuredSuperAdminUid, requireClinical, roleOf} from "./access";
+import {hasAssignedColleges, isEmployeeProfile} from "./appointment_approval";
 import {AUDIT_CATEGORIES, AuditWrite, actorName, writeAuditBatch} from "./audit";
 
 export interface ClinicalEvidenceAttachment {
@@ -266,10 +267,14 @@ export async function downloadSessionEvidenceFile(
     const student = await readStudentFn(studentId);
     const studentCollegeId = typeof student?.collegeId === "string" ? student.collegeId.trim() : "";
     const assignedColleges = Array.isArray(actor.assignedCollegeIds) ? actor.assignedCollegeIds : [];
+    const allowedByCollege = studentCollegeId.length > 0 && assignedColleges.includes(studentCollegeId);
+    const allowedByEmployeeScope = Boolean(student) &&
+      studentCollegeId.length === 0 &&
+      isEmployeeProfile(student) &&
+      hasAssignedColleges(assignedColleges);
     if (!student ||
         String(student.verificationStatus ?? "") !== "verified" ||
-        studentCollegeId.length === 0 ||
-        !assignedColleges.includes(studentCollegeId)) {
+        (!allowedByCollege && !allowedByEmployeeScope)) {
       throw new HttpsError("permission-denied", "You do not have permission to download this private file.");
     }
   }

@@ -3,7 +3,9 @@ import 'package:provider/provider.dart';
 
 import '../../../providers/assessment_provider.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/user_provider.dart';
 import '../../../routes/route_names.dart';
+import '../../quick_assessment/models/quick_assessment_models.dart';
 import '../../quick_assessment/widgets/quick_assessment_widgets.dart';
 import '../models/student_assessment_models.dart';
 import 'assessment_domain_review_screen.dart';
@@ -34,28 +36,91 @@ class _StudentAssessmentScreenState extends State<StudentAssessmentScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      String? userId;
-      try {
-        userId = context.read<AuthProvider>().authenticatedUserId;
-      } on ProviderNotFoundException {
-        // Assessment entry is authentication-bound. Isolated widget tests may
-        // provide pre-initialized AssessmentProvider state, but must not cause
-        // this screen to create an unauthenticated session.
-        return;
-      }
+      final userId = _authenticatedUserId();
+      if (userId == null) return;
       final assessment = context.read<AssessmentProvider>();
-      if (userId != null &&
-          assessment.hasResumableStudentAssessment &&
+      _syncRoleFromAuthenticatedProfile(assessment, userId);
+      if (assessment.hasResumableStudentAssessment &&
           assessment.assessmentSessionOwnerId == userId) {
         setState(() => _showIntro = false);
       }
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    UserProvider? userProvider;
+    try {
+      userProvider = Provider.of<UserProvider>(context);
+    } on ProviderNotFoundException {
+      return;
+    }
+    final userId = _authenticatedUserId();
+    final profile = userProvider.user;
+    if (userId == null ||
+        userId.isEmpty ||
+        profile == null ||
+        profile.id != userId) {
+      return;
+    }
+    final profileRole = profile.assessmentRole;
+    if (profileRole == null) return;
+    final assessment = context.read<AssessmentProvider>();
+    if (assessment.selectedRole != profileRole &&
+        (!assessment.hasResumableStudentAssessment ||
+            assessment.assessmentSessionOwnerId != userId)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _syncRoleFromAuthenticatedProfile(
+          context.read<AssessmentProvider>(),
+          _authenticatedUserId(),
+        );
+      });
+    }
+  }
+
+  String? _authenticatedUserId() {
+    try {
+      return context.read<AuthProvider>().authenticatedUserId;
+    } on ProviderNotFoundException {
+      // Assessment entry is authentication-bound. Isolated widget tests may
+      // provide pre-initialized AssessmentProvider state, but must not cause
+      // this screen to create an unauthenticated session.
+      return null;
+    }
+  }
+
+  AssessmentRole? _authenticatedProfileRole(String? userId) {
+    if (userId == null || userId.isEmpty) return null;
+    try {
+      final profile = context.read<UserProvider>().user;
+      if (profile == null || profile.id != userId) return null;
+      return profile.assessmentRole;
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  void _syncRoleFromAuthenticatedProfile(
+    AssessmentProvider assessment,
+    String? userId,
+  ) {
+    final profileRole = _authenticatedProfileRole(userId);
+    if (profileRole == null) return;
+    if (assessment.selectedRole != profileRole &&
+        (!assessment.hasResumableStudentAssessment ||
+            assessment.assessmentSessionOwnerId != userId)) {
+      assessment.selectRole(profileRole);
+    }
+  }
+
   void _acceptIntro() {
     final userId = context.read<AuthProvider>().authenticatedUserId;
     if (userId == null || userId.isEmpty) return;
-    context.read<AssessmentProvider>().startStudentAssessment(userId: userId);
+    final assessment = context.read<AssessmentProvider>();
+    _syncRoleFromAuthenticatedProfile(assessment, userId);
+    assessment.startStudentAssessment(userId: userId);
     setState(() => _showIntro = false);
   }
 

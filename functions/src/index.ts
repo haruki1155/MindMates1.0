@@ -109,7 +109,7 @@ import {
 } from "./appointment_reminders";
 import {createSelfCareReminderIfDue} from "./self_care_reminders";
 import {appointmentBookingPolicy, bookingPolicyViolation} from "./appointment_policy";
-import {appointmentCounselorScope} from "./appointment_approval";
+import {appointmentCounselorScope, hasAssignedColleges} from "./appointment_approval";
 import {
   appointmentEmail,
   appointmentPhone,
@@ -2443,7 +2443,8 @@ export const savePaccAvailability = onCall(async (request) => {
       const studentId = result.studentByAppointment.get(conflict.appointmentId) ?? "";
       if (!scopeCache.has(studentId)) scopeCache.set(studentId, resolveApprovalScope(studentId, collegeCache));
       const scope = await scopeCache.get(studentId)!;
-      return scope.scope === "college" && served.includes(scope.collegeId);
+      return (scope.scope === "college" && served.includes(scope.collegeId)) ||
+        (scope.scope === "employee" && hasAssignedColleges(served));
     }));
     visibleConflicts = visibleConflicts.filter((_, idx) => checks[idx]);
   }

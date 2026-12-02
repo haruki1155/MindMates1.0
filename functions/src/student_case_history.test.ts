@@ -31,6 +31,36 @@ test("a counselor serving the student's verified college may view the history", 
   assert.equal(decide({}), "college");
 });
 
+test("an assigned counselor may view verified Non-Teaching or unscoped Teaching employee history, while unassigned counselors and unverified employees are refused", () => {
+  const nonTeaching = {
+    accessRole: "appUser",
+    populationRole: "nonTeaching",
+    declaredRole: "nonTeaching",
+    role: "staff",
+    collegeId: "",
+    verificationStatus: "verified",
+  };
+  const unscopedTeaching = {
+    accessRole: "appUser",
+    populationRole: "teaching",
+    declaredRole: "teaching",
+    role: "faculty",
+    collegeId: "",
+    verificationStatus: "verified",
+  };
+  const scopedTeaching = {
+    ...unscopedTeaching,
+    collegeId: "cas",
+  };
+  assert.equal(decide({target: nonTeaching}), "employee");
+  assert.equal(decide({target: unscopedTeaching}), "employee");
+  denied(() => decide({actor: counselor([]), target: nonTeaching}), "permission-denied");
+  denied(() => decide({target: {...nonTeaching, verificationStatus: "pending"}}), "permission-denied");
+  // Teaching with an assigned college remains strictly college-scoped.
+  denied(() => decide({actor: counselor(["cite"]), target: scopedTeaching}), "permission-denied");
+  assert.equal(decide({actor: counselor(["cas"]), target: scopedTeaching}), "college");
+});
+
 test("a counselor for another college, or a student with an unverified college, is refused", () => {
   denied(() => decide({actor: counselor(["cas"])}), "permission-denied");
   denied(() => decide({target: {...student, verificationStatus: "pending"}}), "permission-denied");
