@@ -363,6 +363,12 @@ test("listStudentRoster searches by surname prefix and Student No., filters info
   assert.equal(s2.userId, complete);
   const notActivated = await listRoster.run({auth, data: {collegeId, status: "notActivated"}}) as Page;
   assert.ok(!notActivated.rows.some((r) => r.studentNo === `${run}-S1` || r.studentNo === `${run}-S2`));
+  const withSummary = await listRoster.run({auth, data: {status: "activated"}}) as Page & {
+    summary?: {total: number; activated: number; notActivated: number};
+  };
+  assert.ok(withSummary.summary, "unfiltered status queries return server summary counts");
+  assert.ok(withSummary.summary!.activated >= 2);
+  assert.ok(withSummary.summary!.total >= withSummary.summary!.activated + withSummary.summary!.notActivated);
   await denied(listRoster.run({auth, data: {status: "bogus"}}), "invalid-argument");
   await roster("S1").update({activated: false, userId: null});
   await roster("S2").update({activated: false, userId: null});

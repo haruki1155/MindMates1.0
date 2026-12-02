@@ -128,8 +128,10 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
   String _statusFilter = '';
   String _yearFilter = '';
   List<RosterRowView> _rosterRows = const [];
+  ({int total, int activated, int notActivated})? _rosterSummary;
   String? _nextPageToken;
   bool _rosterLoading = false;
+  int _rosterLoadSeq = 0;
   String? _rosterError;
   final Set<String> _busyRows = {};
 
@@ -319,48 +321,71 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
   // ===================================================================
 
   Future<void> _loadRoster({bool more = false}) async {
-    if (_rosterLoading) return;
+    if (more && _rosterLoading) return;
+    final seq = ++_rosterLoadSeq;
+    final search = _search.text.trim();
+    final status = _statusFilter;
+    final yearLevel = _yearFilter;
+    final pageToken = more ? _nextPageToken : null;
     setState(() {
       _rosterLoading = true;
       _rosterError = null;
+      if (!more) {
+        _rosterRows = const [];
+        _nextPageToken = null;
+      }
     });
     try {
       final page = await _repo.listRoster(
-        search: _search.text.trim(),
-        status: _statusFilter,
-        yearLevel: _yearFilter,
-        pageToken: more ? _nextPageToken : null,
+        search: search,
+        status: status,
+        yearLevel: yearLevel,
+        pageToken: pageToken,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _rosterLoadSeq) return;
+      final summary = _repo.lastRosterSummary;
       setState(() {
         _rosterRows = more ? [..._rosterRows, ...page.rows] : page.rows;
         _nextPageToken = page.nextPageToken;
+        if (!more) _rosterSummary = summary;
       });
     } catch (e) {
-      if (mounted) setState(() => _rosterError = _errorText(e));
+      if (mounted && seq == _rosterLoadSeq) {
+        setState(() => _rosterError = _errorText(e));
+      }
     } finally {
-      if (mounted) setState(() => _rosterLoading = false);
+      if (mounted && seq == _rosterLoadSeq) {
+        setState(() => _rosterLoading = false);
+      }
     }
   }
 
   Widget _rosterTab() {
-    final activatedCount = _rosterRows
+    final loadedActivatedCount = _rosterRows
         .where((r) => r.status != 'deactivated' && r.activated)
         .length;
-    final notActivatedCount = _rosterRows
+    final loadedNotActivatedCount = _rosterRows
         .where((r) => r.status != 'deactivated' && !r.activated)
         .length;
+    final summary = _rosterSummary;
+    final totalCount = summary?.total ?? _rosterRows.length;
+    final activatedCount = summary?.activated ?? loadedActivatedCount;
+    final notActivatedCount = summary?.notActivated ?? loadedNotActivatedCount;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         RosterSummaryMetricsStrip(
-          totalLoaded: _rosterRows.length,
+          totalLoaded: totalCount,
+          totalLabel: summary != null ? 'All records' : 'Loaded records',
           activatedCount: activatedCount,
           notActivatedCount: notActivatedCount,
           selectedCount: 0,
           activeStatusFilter: _statusFilter,
           onToggleStatusFilter: (next) {
-            _statusFilter = next;
+            if (_statusFilter == next && !_rosterLoading && _rosterError == null) {
+              return;
+            }
+            setState(() => _statusFilter = next);
             _loadRoster();
           },
         ),
@@ -408,7 +433,7 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
                   ),
                 ],
                 onChanged: (v) {
-                  _statusFilter = v ?? '';
+                  setState(() => _statusFilter = v ?? '');
                   _loadRoster();
                 },
               ),
@@ -426,7 +451,7 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
                     DropdownMenuItem(value: y, child: Text(y)),
                 ],
                 onChanged: (v) {
-                  _yearFilter = v ?? '';
+                  setState(() => _yearFilter = v ?? '');
                   _loadRoster();
                 },
               ),

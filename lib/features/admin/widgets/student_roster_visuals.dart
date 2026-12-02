@@ -101,6 +101,7 @@ class RosterSummaryMetricsStrip extends StatelessWidget {
   const RosterSummaryMetricsStrip({
     super.key,
     required this.totalLoaded,
+    this.totalLabel = 'Loaded records',
     required this.activatedCount,
     required this.notActivatedCount,
     required this.selectedCount,
@@ -109,6 +110,7 @@ class RosterSummaryMetricsStrip extends StatelessWidget {
   });
 
   final int totalLoaded;
+  final String totalLabel;
   final int activatedCount;
   final int notActivatedCount;
   final int selectedCount;
@@ -123,7 +125,7 @@ class RosterSummaryMetricsStrip extends StatelessWidget {
       runSpacing: 10,
       children: [
         _MetricTile(
-          label: 'Loaded records',
+          label: totalLabel,
           value: totalLoaded,
           icon: Icons.groups_outlined,
           tone: RosterBadgeTone.neutral,

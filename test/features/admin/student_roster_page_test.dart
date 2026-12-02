@@ -126,6 +126,16 @@ class _Repo extends StudentRosterRepository {
     );
   }
 
+  Future<({List<RosterRowView> rows, String? nextPageToken})> Function(
+    String? status,
+  )?
+  listRosterOverride;
+  ({int total, int activated, int notActivated})? summaryOverride;
+
+  @override
+  ({int total, int activated, int notActivated})? get lastRosterSummary =>
+      summaryOverride;
+
   @override
   Future<({List<RosterRowView> rows, String? nextPageToken})> listRoster({
     String? search,
@@ -136,6 +146,7 @@ class _Repo extends StudentRosterRepository {
     String? pageToken,
   }) async {
     rosterStatuses.add(status);
+    if (listRosterOverride != null) return listRosterOverride!(status);
     return (rows: roster, nextPageToken: null);
   }
 
@@ -1049,6 +1060,66 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
+    },
+  );
+
+  testWidgets(
+    'tapping summary filter buttons rapidly never drops clicks or applies stale results',
+    (tester) async {
+      final activatedRow = _rosterRow('2022-0367', activated: true);
+      final awaitingRow = _rosterRow('DEMO-2026-001', activated: false);
+      final activatedGate =
+          Completer<({List<RosterRowView> rows, String? nextPageToken})>();
+      final awaitingGate =
+          Completer<({List<RosterRowView> rows, String? nextPageToken})>();
+
+      final repo = _Repo()
+        ..roster = [activatedRow, awaitingRow]
+        ..summaryOverride = (total: 2, activated: 1, notActivated: 1)
+        ..listRosterOverride = (status) {
+          if (status == 'activated') return activatedGate.future;
+          if (status == 'notActivated') return awaitingGate.future;
+          return Future.value((
+            rows: [activatedRow, awaitingRow],
+            nextPageToken: null,
+          ));
+        };
+
+      await _pump(tester, repo);
+      expect(find.text('All records'), findsOneWidget);
+      expect(find.text('Active accounts'), findsOneWidget);
+      expect(find.text('Awaiting activation'), findsOneWidget);
+      expect(find.textContaining('2022-0367'), findsOneWidget);
+      expect(find.textContaining('DEMO-2026-001'), findsOneWidget);
+
+      // Tap Active accounts (request stays in flight), then immediately tap
+      // Awaiting activation before Active accounts returns.
+      await tester.tap(find.text('Active accounts'));
+      await tester.pump();
+      await tester.tap(find.text('Awaiting activation'));
+      await tester.pump();
+
+      expect(repo.rosterStatuses, ['', 'activated', 'notActivated']);
+
+      // Complete the newer Awaiting activation request first, then let the
+      // stale Active accounts request resolve afterwards.
+      awaitingGate.complete((rows: [awaitingRow], nextPageToken: null));
+      await tester.pump();
+      activatedGate.complete((rows: [activatedRow], nextPageToken: null));
+      await tester.pumpAndSettle();
+
+      // Only the Awaiting activation row must be shown (stale Activated row ignored),
+      // and all three summary counts stay consistent.
+      expect(find.textContaining('DEMO-2026-001'), findsOneWidget);
+      expect(find.textContaining('2022-0367'), findsNothing);
+      expect(find.text('All records'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+
+      // Tapping All records reloads all rows cleanly.
+      await tester.tap(find.text('All records'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2022-0367'), findsOneWidget);
+      expect(find.textContaining('DEMO-2026-001'), findsOneWidget);
     },
   );
 }
