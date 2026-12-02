@@ -203,3 +203,64 @@ export function shouldDeleteStoragePath(
   }
   return STORAGE_WIPE_PREFIXES.some((prefix) => prefix !== "profile_images/" && path.startsWith(prefix));
 }
+
+export type DemoAppointmentSlot = {
+  isoDate: string;
+  hour: number;
+  millis: number;
+  timeLabel: string;
+  offsetDays: number;
+};
+
+const DEMO_MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DEMO_DAY_MS = 24 * 60 * 60 * 1000;
+const DEMO_APPOINTMENT_HOURS = [9, 10, 11, 13, 14, 15] as const;
+
+function demoManilaIsoDateOffset(anchorDate: Date, deltaDays: number): string {
+  const shifted = new Date(anchorDate.getTime() + DEMO_MANILA_OFFSET_MS + deltaDays * DEMO_DAY_MS);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatDemoHourLabel(hour: number): string {
+  const displayHour = hour > 12 ? hour - 12 : hour;
+  return `${String(displayHour).padStart(2, "0")}:00 ${hour >= 12 ? "PM" : "AM"}`;
+}
+
+/**
+ * Allocates strictly distinct future Manila weekday whole-hour slots for active
+ * demo appointments and separate non-conflicting slots for reschedule proposals.
+ */
+export function allocateDemoUpcomingSlots(
+  anchorDate: Date,
+  activeCount: number,
+  proposalCount = 0,
+  occupiedMillis: ReadonlySet<number> = new Set(),
+): {activeSlots: DemoAppointmentSlot[]; proposalSlots: DemoAppointmentSlot[]} {
+  const totalNeeded = Math.max(0, activeCount) + Math.max(0, proposalCount);
+  const all: DemoAppointmentSlot[] = [];
+  for (let offsetDays = 1; all.length < totalNeeded; offsetDays += 1) {
+    const isoDate = demoManilaIsoDateOffset(anchorDate, offsetDays);
+    const dow = new Date(`${isoDate}T12:00:00+08:00`).getUTCDay();
+    if (dow === 0 || dow === 6) continue; // PACC is closed on weekends.
+    for (const hour of DEMO_APPOINTMENT_HOURS) {
+      if (all.length >= totalNeeded) break;
+      const hh = String(hour).padStart(2, "0");
+      const millis = new Date(`${isoDate}T${hh}:00:00+08:00`).getTime();
+      if (occupiedMillis.has(millis)) continue;
+      all.push({
+        isoDate,
+        hour,
+        millis,
+        timeLabel: formatDemoHourLabel(hour),
+        offsetDays,
+      });
+    }
+  }
+  return {
+    activeSlots: all.slice(0, Math.max(0, activeCount)),
+    proposalSlots: all.slice(Math.max(0, activeCount), totalNeeded),
+  };
+}

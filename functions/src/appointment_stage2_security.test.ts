@@ -102,6 +102,7 @@ test("appointment portal notifications route only to assigned college counselors
   while ([0, 6].includes(day.getUTCDay())) day.setUTCDate(day.getUTCDate() + 1);
   const a = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 1);
   const b = a + 3600_000;
+  const c = a + 7200_000;
   await db.doc("pacc_availability/current").set({
     openDays: [1, 2, 3, 4, 5], opensAt: "08:00", closesAt: "17:00",
     presence: "in_office", acceptsWalkIns: false, notice: "", blackoutDates: [],
@@ -135,7 +136,7 @@ test("appointment portal notifications route only to assigned college counselors
   // Student agreement proposal routes only to assigned college counselors.
   await call(changeAppointmentAgreement, "student-cite", {
     appointmentId: citeAppt, action: "propose", requestId: `${prefix}_prop_1`,
-    scheduledAt: b, expectedScheduledAt: a, expectedScheduleRevision: 0, expectedProposalRevision: 0,
+    scheduledAt: c, expectedScheduledAt: a, expectedScheduleRevision: 0, expectedProposalRevision: 0,
   });
   const agreementNotes = (await db.collection("notifications")
     .where("appointmentId", "==", citeAppt)

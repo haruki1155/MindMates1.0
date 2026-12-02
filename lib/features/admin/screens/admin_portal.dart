@@ -2719,6 +2719,10 @@ class _AppointmentsPageState extends State<AdminAppointmentsPage> {
                 onArchive: null,
                 now: DateTime.now(),
                 seenController: widget.seenController,
+                confirmedSlotConflict: confirmedSlotConflictFor(
+                  appointment,
+                  records,
+                ),
               )._showReviewDialog(context),
             ),
             const SizedBox(height: 16),
@@ -3179,6 +3183,10 @@ class _AppointmentsPageState extends State<AdminAppointmentsPage> {
                   selected: selectedIds.contains(items[index].id),
                   archiving: _archivingIds.contains(items[index].id),
                   seenController: widget.seenController,
+                  confirmedSlotConflict: confirmedSlotConflictFor(
+                    items[index],
+                    records,
+                  ),
                   onSelected:
                       !showHistory &&
                           items[index].isFinalized &&
@@ -3858,6 +3866,7 @@ class _AppointmentCard extends StatelessWidget {
     required this.onArchive,
     required this.now,
     this.seenController,
+    this.confirmedSlotConflict,
   });
   final AppointmentModel item;
   final AdminPortalRepository repository;
@@ -3867,6 +3876,7 @@ class _AppointmentCard extends StatelessWidget {
   final VoidCallback? onArchive;
   final DateTime now;
   final PortalBadgeSeenController? seenController;
+  final AppointmentModel? confirmedSlotConflict;
   @override
   Widget build(BuildContext context) => Container(
     margin: const EdgeInsets.only(bottom: 8),
@@ -4099,6 +4109,9 @@ class _AppointmentCard extends StatelessWidget {
     final future = item.scheduledAt.isAfter(DateTime.now());
     final pendingStudent =
         item.hasPendingScheduleChange && item.proposedBy == 'student';
+    final hasConfirmedSlotConflict =
+        confirmedSlotConflict != null &&
+        currentStatus != AppointmentStatus.confirmed;
     final agreementRequestId =
         'staff_accept_${DateTime.now().microsecondsSinceEpoch}';
     var action = pendingStudent
@@ -4109,7 +4122,8 @@ class _AppointmentCard extends StatelessWidget {
         ? 'rescheduled'
         : currentStatus == AppointmentStatus.confirmed
         ? 'completed'
-        : currentStatus == AppointmentStatus.rescheduleProposed
+        : currentStatus == AppointmentStatus.rescheduleProposed ||
+              hasConfirmedSlotConflict
         ? 'rescheduled'
         : 'confirmed';
     String reason = _appointmentReasons(action).first;
@@ -4287,6 +4301,14 @@ class _AppointmentCard extends StatelessWidget {
                         title: 'PACC decision',
                       ),
                       const SizedBox(height: 14),
+                      if (hasConfirmedSlotConflict) ...[
+                        _AppointmentNotice(
+                          icon: Icons.event_busy_outlined,
+                          message:
+                              'This time slot is already confirmed for another student (${confirmedSlotConflict!.fullName}). Re-schedule this appointment to another available time.',
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       DropdownButtonFormField<String>(
                         isExpanded: true,
                         initialValue: action,
@@ -4301,6 +4323,7 @@ class _AppointmentCard extends StatelessWidget {
                               ),
                             ),
                           if (!item.hasPendingScheduleChange &&
+                              !hasConfirmedSlotConflict &&
                               currentStatus != AppointmentStatus.confirmed &&
                               currentStatus !=
                                   AppointmentStatus.rescheduleProposed)

@@ -70,6 +70,23 @@ bool canReviewAppointment(AppointmentModel appointment, DateTime now) =>
       _ => false,
     };
 
+/// Returns another non-archived confirmed appointment occupying the exact same
+/// scheduled start timestamp as [appointment], if any.
+AppointmentModel? confirmedSlotConflictFor(
+  AppointmentModel appointment,
+  Iterable<AppointmentModel> allAppointments,
+) {
+  final targetMillis = appointment.scheduledAt.millisecondsSinceEpoch;
+  for (final other in allAppointments) {
+    if (other.id == appointment.id || other.isArchived) continue;
+    if (other.lifecycleStatus != AppointmentStatus.confirmed) continue;
+    if (other.scheduledAt.millisecondsSinceEpoch == targetMillis) {
+      return other;
+    }
+  }
+  return null;
+}
+
 Map<AppointmentQueue, int> appointmentQueueCounts(
   Iterable<AppointmentModel> appointments,
   DateTime now,

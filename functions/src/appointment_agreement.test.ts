@@ -34,6 +34,8 @@ async function seed(id: string, status = "confirmed") {
   await db.doc(`users/${student}`).set({accessRole: "appUser", verificationStatus: "verified", collegeId: agreementCollege});
   await db.doc(`users/${staff}`).set({accessRole: "counselor", staffAccountStatus: "approved", accountStatus: "active", assignedCollegeIds: [agreementCollege]});
   await db.doc("pacc_availability/current").set({openDays: [1,2,3,4,5], opensAt: "09:00", closesAt: "17:00", presence: "in_office", acceptsWalkIns: false, blackoutDates: []});
+  const prior = await db.collection("appointments").where("scheduledAt", ">=", Timestamp.fromMillis(a)).where("scheduledAt", "<=", Timestamp.fromMillis(c)).get();
+  await Promise.all(prior.docs.map((doc) => doc.ref.delete()));
   await db.doc(`appointments/${id}`).set({userId: student, status, scheduledAt: Timestamp.fromMillis(a), scheduledTime: "09:00 AM", scheduleRevision: 0, concern: "PRIVATE CONCERN"});
   await db.doc(`appointment_slots/pacc_${a}`).set({appointmentId: id});
   await db.doc(`appointment_slots/pacc_${b}`).delete();
@@ -207,10 +209,15 @@ test("two-way agreement enforces assigned-college eligibility and super-admin ex
     db.doc(`users/${staff}`).set({accessRole: "admin", accountStatus: "active"}),
   ]);
   const apptId = `${prefix}-appt`;
+  const prior = await db.collection("appointments").where("scheduledAt", ">=", Timestamp.fromMillis(a)).where("scheduledAt", "<=", Timestamp.fromMillis(c)).get();
+  await Promise.all(prior.docs.map((doc) => doc.ref.delete()));
   // The accepted move keeps a reservation; release only the one this test owns.
   t.after(async () => {
     const owned = await db.collection("appointment_slots").where("appointmentId", "==", apptId).get();
-    await Promise.all(owned.docs.map((doc) => doc.ref.delete()));
+    await Promise.all([
+      ...owned.docs.map((doc) => doc.ref.delete()),
+      db.doc(`appointments/${apptId}`).delete().catch(() => undefined),
+    ]);
   });
   await db.doc(`appointments/${apptId}`).set({userId: cStudent, status: "confirmed", scheduledAt: Timestamp.fromMillis(a), scheduledTime: "09:00 AM", scheduleRevision: 0, concern: "PRIVATE CONCERN"});
   await db.doc(`appointment_slots/pacc_${a}`).set({appointmentId: apptId});

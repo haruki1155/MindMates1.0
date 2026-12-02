@@ -40,6 +40,7 @@ const workplaceV4Catalog = require(path.join(functionsDir, "lib", "assessment", 
 const workplaceV4Calc = require(path.join(functionsDir, "lib", "assessment", "workplace_v4_calculator.js"));
 
 const {
+  allocateDemoUpcomingSlots,
   assertAllowedDemoProject,
   classifyCollection,
   DEMO_SEED_PREFIX,
@@ -1398,20 +1399,90 @@ async function cmdSeedHeavy(db, projectId, {dryRun, seed}) {
     for (const cid of c.assignedCollegeIds) counselorByCollege.set(cid, c);
   }
 
+  const activeUpcomingCount = apptStatuses.filter(
+    (s) => s === "confirmed" || s === "requested" || s === "reschedule_proposed",
+  ).length;
+  const rescheduleProposalCount = apptStatuses.filter((s) => s === "reschedule_proposed").length;
+  const existingOccupiedMillis = new Set();
+  const [existingSlotsSnap, existingApptsSnap] = await Promise.all([
+    db.collection("appointment_slots").get(),
+    db.collection("appointments").where("status", "in", ["requested", "confirmed", "reschedule_proposed"]).get(),
+  ]);
+  for (const slotDoc of existingSlotsSnap.docs) {
+    const d = slotDoc.data() ?? {};
+    if (isDemoSeedRecord(slotDoc.id, d) || isDemoSeedRecord(String(d.appointmentId ?? ""))) continue;
+    const match = /^pacc_(\d+)$/.exec(slotDoc.id);
+    if (match) existingOccupiedMillis.add(Number(match[1]));
+    if (d.scheduledAt instanceof Timestamp) existingOccupiedMillis.add(d.scheduledAt.toMillis());
+  }
+  for (const apptDoc of existingApptsSnap.docs) {
+    const d = apptDoc.data() ?? {};
+    if (isDemoSeedRecord(apptDoc.id, d) || d.archivedAt) continue;
+    if (d.scheduledAt instanceof Timestamp) existingOccupiedMillis.add(d.scheduledAt.toMillis());
+  }
+  const {activeSlots, proposalSlots} = allocateDemoUpcomingSlots(
+    anchor,
+    activeUpcomingCount,
+    rescheduleProposalCount,
+    existingOccupiedMillis,
+  );
+  let activeSlotCursor = 0;
+  let proposalSlotCursor = 0;
+  const usedActiveUserIds = new Set();
+  const usedPastSlotMillis = new Set();
+
   for (let i = 0; i < apptStatuses.length; i++) {
     const status = apptStatuses[i];
-    const u = demoUsers[(i * 3) % demoUsers.length];
-    const apptId = `${DEMO_SEED_PREFIX}appt_${String(i + 1).padStart(3, "0")}`;
     const isUpcoming = status === "confirmed" || status === "requested" || status === "reschedule_proposed";
-    const offsetDays = isUpcoming ? (1 + (i % 12)) : -(2 + Math.floor(rng() * 75));
-    let schedIso = isoDateOffset(anchor, offsetDays);
-    // Avoid Sunday slots
-    if (manilaDayOfWeek(schedIso) === 0) schedIso = isoDateOffset(anchor, offsetDays + 1);
-    const createdIso = isoDateOffset(anchor, offsetDays - (1 + (i % 4)));
-    const hour = 9 + (i % 6);
-    const scheduledAt = manilaTimestamp(schedIso, hour, 0);
-    const createdAt = manilaTimestamp(createdIso, 10, 0);
-    const timeLabel = `${hour > 12 ? hour - 12 : hour}:00 ${hour >= 12 ? "PM" : "AM"}`;
+    let userIndex = (i * 3) % demoUsers.length;
+    if (isUpcoming) {
+      while (usedActiveUserIds.has(demoUsers[userIndex].uid)) {
+        userIndex = (userIndex + 1) % demoUsers.length;
+      }
+      usedActiveUserIds.add(demoUsers[userIndex].uid);
+    }
+    const u = demoUsers[userIndex];
+    const apptId = `${DEMO_SEED_PREFIX}appt_${String(i + 1).padStart(3, "0")}`;
+
+    let scheduledAt;
+    let timeLabel;
+    let createdAt;
+    let proposalSlot = null;
+    if (isUpcoming) {
+      const slot = activeSlots[activeSlotCursor++];
+      scheduledAt = Timestamp.fromMillis(slot.millis);
+      timeLabel = slot.timeLabel;
+      const createdIso = isoDateOffset(anchor, Math.min(0, slot.offsetDays - (2 + (i % 4))));
+      createdAt = manilaTimestamp(createdIso, 10, 0);
+      if (status === "reschedule_proposed") {
+        proposalSlot = proposalSlots[proposalSlotCursor++];
+      }
+    } else {
+      let offsetDays = -(2 + Math.floor(rng() * 75));
+      let hour = 9 + (i % 6);
+      let candidate;
+      for (let attempt = 0; attempt < 90; attempt++) {
+        let schedIso = isoDateOffset(anchor, offsetDays);
+        let dow = manilaDayOfWeek(schedIso);
+        while (dow === 0 || dow === 6) {
+          offsetDays -= 1;
+          schedIso = isoDateOffset(anchor, offsetDays);
+          dow = manilaDayOfWeek(schedIso);
+        }
+        candidate = manilaTimestamp(schedIso, hour, 0);
+        if (!usedPastSlotMillis.has(candidate.toMillis())) {
+          usedPastSlotMillis.add(candidate.toMillis());
+          break;
+        }
+        hour = hour === 15 ? 9 : hour + 1;
+        if (hour === 12) hour = 13;
+        if (hour === 9) offsetDays -= 1;
+      }
+      scheduledAt = candidate;
+      const createdIso = isoDateOffset(anchor, offsetDays - (1 + (i % 4)));
+      createdAt = manilaTimestamp(createdIso, 10, 0);
+      timeLabel = `${String(hour > 12 ? hour - 12 : hour).padStart(2, "0")}:00 ${hour >= 12 ? "PM" : "AM"}`;
+    }
     const assignedCounselor = counselorByCollege.get(u.college.id) ?? primaryCounselor;
     const concern = APPOINTMENT_CONCERNS[i % APPOINTMENT_CONCERNS.length];
 
@@ -1439,10 +1510,10 @@ async function cmdSeedHeavy(db, projectId, {dryRun, seed}) {
       scheduleRevision: status === "reschedule_proposed" ? 2 : 1,
       proposalRevision: status === "reschedule_proposed" ? 1 : 0,
       hasScheduleRevision: status === "reschedule_proposed",
-      ...(status === "reschedule_proposed"
+      ...(status === "reschedule_proposed" && proposalSlot
         ? {
-            proposedScheduledAt: manilaTimestamp(isoDateOffset(anchor, offsetDays + 2), 14, 0),
-            proposedScheduledTime: "2:00 PM",
+            proposedScheduledAt: Timestamp.fromMillis(proposalSlot.millis),
+            proposedScheduledTime: proposalSlot.timeLabel,
             proposedBy: "counselor",
             proposalStatus: "pending",
             rescheduleReason: "Counselor schedule adjustment for college seminar.",
@@ -1462,6 +1533,22 @@ async function cmdSeedHeavy(db, projectId, {dryRun, seed}) {
 
     const apptRef = db.collection("appointments").doc(apptId);
     await writer.set(apptRef, docData);
+    if (isUpcoming) {
+      await writer.set(db.collection("appointment_slots").doc(`pacc_${scheduledAt.toMillis()}`), {
+        appointmentId: apptId,
+        scheduledAt,
+        createdAt,
+        demoSeed: true,
+        demoSeedBatchId: batchId,
+      });
+      await writer.set(db.collection("appointment_user_locks").doc(u.uid), {
+        appointmentId: apptId,
+        createdAt,
+        updatedAt: docData.updatedAt,
+        demoSeed: true,
+        demoSeedBatchId: batchId,
+      });
+    }
     await writer.set(db.collection("appointment_queue").doc(apptId), {
       appointmentId: apptId,
       userId: u.uid,
@@ -1789,6 +1876,8 @@ async function cmdClearHeavy(db, projectId, {dryRun}) {
       col.id === "student_roster" ||
       col.id === "user_public_ids" ||
       col.id === "appointment_queue" ||
+      col.id === "appointment_slots" ||
+      col.id === "appointment_user_locks" ||
       col.id === "inquiry_statuses"
     ) {
       const allSnap = await col
@@ -1819,6 +1908,7 @@ async function cmdClearHeavy(db, projectId, {dryRun}) {
     if (!dryRun) {
       const refs = [...toDeleteMap.values()];
       const parentCollectionsWithSubcols = new Set([
+        "appointments",
         "users",
         "counselor_threads",
         "secret_chats",

@@ -6,7 +6,7 @@ import {validatePaccAppointmentAvailability, AppointmentAvailabilityValidationEr
 import {appointmentBookingPolicy, bookingPolicyViolation} from "./appointment_policy";
 import {boundedText} from "./appointment_intake";
 import {AUDIT_CATEGORIES, writeAudit} from "./audit";
-import {canonicalAppointmentStatus} from "./appointment_lifecycle";
+import {APPOINTMENT_ACTIVE_STATUSES, canonicalAppointmentStatus} from "./appointment_lifecycle";
 import {approvalHistoryFields, approvalMetadata, appointmentPortalRecipients} from "./appointment_approval_service";
 import type {ApprovalAuthority} from "./appointment_approval";
 
@@ -95,8 +95,19 @@ export async function handleAppointmentAgreement(
     let destination: FirebaseFirestore.DocumentReference | undefined;
     if (proposed) {
       destination = db.doc(`appointment_slots/pacc_${proposed.millis}`);
-      const [occupied, availability, policy] = await Promise.all([tx.get(destination), tx.get(db.doc("pacc_availability/current")), tx.get(db.doc("appointment_policy/current"))]);
-      if (proposed.millis !== currentAt && occupied.exists) throw new HttpsError("already-exists", "That time is no longer available. Your current reservation has been kept.");
+      const proposedAt = Timestamp.fromMillis(proposed.millis);
+      const [occupied, destinationAppointments, availability, policy] = await Promise.all([
+        tx.get(destination),
+        tx.get(db.collection("appointments").where("scheduledAt", "==", proposedAt)),
+        tx.get(db.doc("pacc_availability/current")),
+        tx.get(db.doc("appointment_policy/current")),
+      ]);
+      const hasOtherActiveAtDestination = destinationAppointments.docs.some((doc) =>
+        doc.id !== id &&
+        !doc.data().archivedAt &&
+        APPOINTMENT_ACTIVE_STATUSES.has(canonicalAppointmentStatus(doc.data().status)),
+      );
+      if ((proposed.millis !== currentAt && occupied.exists) || hasOtherActiveAtDestination) throw new HttpsError("already-exists", "That time is no longer available. Your current reservation has been kept.");
       try { validatePaccAppointmentAvailability(proposed.millis, availability.exists ? availability.data() : null); }
       catch (e) { if (e instanceof AppointmentAvailabilityValidationError) throw new HttpsError("failed-precondition", e.message); throw e; }
       const violation = bookingPolicyViolation(appointmentBookingPolicy(policy.exists ? policy.data() : null), proposed.millis);
