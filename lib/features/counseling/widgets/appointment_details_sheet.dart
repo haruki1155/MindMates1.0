@@ -5,6 +5,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../repositories/appointment_repository.dart';
 
 import '../../../models/appointment_model.dart';
+import '../screens/follow_up_offer_screen.dart';
 import 'appointment_presentation.dart';
 
 enum AppointmentDisplayStatus {
@@ -182,15 +183,77 @@ Future<void> showAppointmentDetailsSheet(
                   if ((current.bestTime ?? '').trim().isNotEmpty) AppointmentDetailRow(icon: Icons.access_time, label: 'Best contact time', value: current.bestTime!.trim()),
                 ])),
               ],
-              if (current.followUpRecommended && (current.followUpMessage ?? '').trim().isNotEmpty) ...[
+              if (current.followUpRecommended) ...[
                 const SizedBox(height: 20),
                 Container(
+                  key: const ValueKey('appointment-details-follow-up-card'),
                   padding: const EdgeInsets.all(20),
                   decoration: AppointmentVisuals.card,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Follow-up offered', style: AppointmentVisuals.section),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text(
+                            'Follow-up offered',
+                            style: AppointmentVisuals.section,
+                          ),
+                          if (current.hasAvailableFollowUpOffer)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF3D7),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: const Color(0xFFE8C97A),
+                                ),
+                              ),
+                              child: const Text(
+                                'Awaiting your acceptance',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF91600B),
+                                ),
+                              ),
+                            )
+                          else if (current.followUpStatus
+                                      .trim()
+                                      .toLowerCase() ==
+                                  'booked' ||
+                              (current.followUpAppointmentId ?? '')
+                                  .trim()
+                                  .isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppointmentVisuals.confirmedSurface,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: AppointmentVisuals.confirmedInk
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Text(
+                                'Accepted & booked',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppointmentVisuals.confirmedInk,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                       if (current.followUpSuggestedAt != null) ...[
                         const SizedBox(height: 8),
                         Text(
@@ -199,8 +262,41 @@ Future<void> showAppointmentDetailsSheet(
                           style: const TextStyle(fontWeight: FontWeight.w700, color: AppointmentVisuals.ink),
                         ),
                       ],
-                      const SizedBox(height: 8),
-                      Text(current.followUpMessage!.trim(), style: AppointmentVisuals.body),
+                      if ((current.followUpMessage ?? '').trim().isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(current.followUpMessage!.trim(), style: AppointmentVisuals.body),
+                      ],
+                      if (current.hasAvailableFollowUpOffer && canBook) ...[
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            key: const ValueKey(
+                              'appointment-details-review-follow-up',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(48),
+                              foregroundColor: AppointmentVisuals.teal,
+                            ),
+                            onPressed: provider?.isSaving == true
+                                ? null
+                                : () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => FollowUpOfferScreen(
+                                          appointment: current,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                            icon: const Icon(
+                              Icons.check_circle_outline,
+                              size: 18,
+                            ),
+                            label: const Text('Review & Accept Follow-Up'),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -214,6 +310,27 @@ Future<void> showAppointmentDetailsSheet(
           if (canEdit && current.hasVerifiedPendingScheduleChange && current.proposedBy == 'counselor') Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
             child: _AcceptProposalButton(appointment: current),
+          ),
+          if (!canEdit && !canBook && current.hasAvailableFollowUpOffer) Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            width: double.infinity,
+            child: FilledButton.icon(
+              key: const ValueKey('appointment-details-accept-follow-up'),
+              style: AppointmentVisuals.primary,
+              onPressed: provider?.isSaving == true
+                  ? null
+                  : () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              FollowUpOfferScreen(appointment: current),
+                        ),
+                      );
+                    },
+              icon: const Icon(Icons.check_circle_outline, size: 18),
+              label: const Text('Accept Follow-Up'),
+            ),
           ),
           if (canEdit || canBook) Container(
             color: Colors.white,

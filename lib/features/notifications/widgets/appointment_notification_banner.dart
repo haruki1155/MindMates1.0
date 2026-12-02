@@ -81,6 +81,13 @@ void showAppointmentNotificationBanner(
       actionRequired: false,
     );
   }
+  if (value.contains('follow-up') || value.contains('follow up')) {
+    return (
+      icon: Icons.event_repeat_rounded,
+      color: const Color(0xFF1D6F63),
+      actionRequired: true,
+    );
+  }
   if (value.contains('reschedule') || value.contains('schedule change')) {
     return (
       icon: Icons.event_repeat_outlined,

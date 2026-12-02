@@ -46,6 +46,9 @@ class AppNotificationModel {
   bool get isAnnouncement =>
       type.toLowerCase().startsWith('announcement_') || announcementId != null;
   bool get isForum => type.toLowerCase().startsWith('forum_') || postId != null;
+  bool get isFollowUpOffer =>
+      type.toLowerCase() == 'appointment_follow_up_offered' ||
+      type.toLowerCase() == 'appointment_follow_up_offer';
 
   factory AppNotificationModel.fromJson(
     Map<String, dynamic> json, {
