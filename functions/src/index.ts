@@ -2481,8 +2481,25 @@ export const getAvailableAppointmentSlots = onCall(async (request) => {
   requireAuthenticatedUser(request);
   const input = (request.data ?? {}) as Record<string, unknown>;
   const date = String(input.date ?? "").trim();
-  const availabilitySnapshot = await db.collection("pacc_availability").doc("current").get();
-  const policySnapshot = await db.collection("appointment_policy").doc("current").get();
+  const dayStart = manilaSlotMillis(date, 0);
+  const dayEnd = dayStart + 24 * 60 * 60 * 1000;
+  const [availabilitySnapshot, policySnapshot, sameDayAppointments] = await Promise.all([
+    db.collection("pacc_availability").doc("current").get(),
+    db.collection("appointment_policy").doc("current").get(),
+    db.collection("appointments")
+      .where("scheduledAt", ">=", Timestamp.fromMillis(dayStart))
+      .where("scheduledAt", "<", Timestamp.fromMillis(dayEnd))
+      .get(),
+  ]);
+  const occupiedByAppointment = new Set<number>();
+  for (const doc of sameDayAppointments.docs) {
+    const data = doc.data();
+    if (data.archivedAt) continue;
+    if (!APPOINTMENT_ACTIVE_STATUSES.has(canonicalAppointmentStatus(data.status))) continue;
+    if (data.scheduledAt instanceof Timestamp) {
+      occupiedByAppointment.add(data.scheduledAt.toMillis());
+    }
+  }
   const policy = appointmentBookingPolicy(policySnapshot.exists ? policySnapshot.data() : null);
   const slots: Array<{start: number; label: string}> = [];
   for (let minutes = 0; minutes < 24 * 60; minutes += 60) {
@@ -2495,6 +2512,7 @@ export const getAvailableAppointmentSlots = onCall(async (request) => {
       if (error instanceof AppointmentSchedulingValidationError || error instanceof AppointmentAvailabilityValidationError) continue;
       throw error;
     }
+    if (occupiedByAppointment.has(start)) continue;
     const occupied = await db.collection("appointment_slots").doc(appointmentSlotId(Timestamp.fromMillis(start))).get();
     if (!occupied.exists) slots.push({start, label: formatAppointmentTime(start)});
   }
@@ -2540,9 +2558,10 @@ export const createAppointmentRequest = onCall(async (request) => {
   let idempotentReplay = false;
   await db.runTransaction(async (transaction) => {
     const parent = parentAppointmentId ? db.collection("appointments").doc(parentAppointmentId) : null;
-    const [profile, occupied, availabilitySnapshot, policySnapshot, existingAppointments, rateLimitSnapshot, activeLockSnapshot, parentSnapshot, bookingRequestSnapshot] = await Promise.all([
+    const [profile, occupied, sameSlotAppointments, availabilitySnapshot, policySnapshot, existingAppointments, rateLimitSnapshot, activeLockSnapshot, parentSnapshot, bookingRequestSnapshot] = await Promise.all([
       transaction.get(db.collection("users").doc(userId)),
       transaction.get(slot),
+      transaction.get(db.collection("appointments").where("scheduledAt", "==", scheduledAt)),
       transaction.get(availability),
       transaction.get(policyDocument),
       transaction.get(db.collection("appointments").where("userId", "==", userId)),
@@ -2598,7 +2617,11 @@ export const createAppointmentRequest = onCall(async (request) => {
       if (count >= policy.rateLimitCount) throw new HttpsError("resource-exhausted", "Too many appointment requests. Please try again later.");
       transaction.set(rateLimit, {windowStartedAt: withinWindow ? started : now, count: count + 1, updatedAt: FieldValue.serverTimestamp()});
     }
-    if (occupied.exists) throw new HttpsError("already-exists", "This time is no longer available. Please choose another schedule.");
+    const slotHasActiveAppointment = sameSlotAppointments.docs.some((doc) =>
+      !doc.data().archivedAt &&
+      APPOINTMENT_ACTIVE_STATUSES.has(canonicalAppointmentStatus(doc.data().status)),
+    );
+    if (occupied.exists || slotHasActiveAppointment) throw new HttpsError("already-exists", "This time is no longer available. Please choose another schedule.");
     try {
       validatePaccAppointmentAvailability(
         schedule.millis,
@@ -2804,8 +2827,43 @@ export const reviewAppointment = onCall(async (request) => {
     if (!userId) throw new HttpsError("failed-precondition", "Appointment has no student.");
     const verifiedStaff = await authorizeAppointmentApprovalInTransaction(transaction, staffId, userId, input.exceptionReason);
     const userActiveAppointmentLock = db.collection("appointment_user_locks").doc(userId);
-    const activeLockSnapshot = await transaction.get(userActiveAppointmentLock);
+    const scheduledAt = data.scheduledAt as Timestamp;
+    const currentSlotRef = db.collection("appointment_slots").doc(appointmentSlotId(scheduledAt));
+    const [activeLockSnapshot, currentSlotSnapshot, sameSlotAppointments] = await Promise.all([
+      transaction.get(userActiveAppointmentLock),
+      action === "confirmed" ? transaction.get(currentSlotRef) : Promise.resolve(null),
+      action === "confirmed"
+        ? transaction.get(db.collection("appointments").where("scheduledAt", "==", scheduledAt))
+        : Promise.resolve(null),
+    ]);
     const staffName = String(verifiedStaff.name ?? verifiedStaff.email ?? "Counseling staff");
+    if (action === "confirmed") {
+      const conflictingConfirmed = sameSlotAppointments!.docs.find((doc) =>
+        doc.id !== appointmentId &&
+        !doc.data().archivedAt &&
+        canonicalAppointmentStatus(doc.data().status) === "confirmed",
+      );
+      if (conflictingConfirmed) {
+        throw new HttpsError(
+          "already-exists",
+          "This time slot is already confirmed for another student. Please reschedule this appointment to another available time.",
+        );
+      }
+      const slotOwner = String(currentSlotSnapshot!.data()?.appointmentId ?? "").trim();
+      if (currentSlotSnapshot!.exists && slotOwner !== appointmentId) {
+        throw new HttpsError(
+          "already-exists",
+          "This time slot is already reserved for another student. Please reschedule this appointment to another available time.",
+        );
+      }
+      if (!currentSlotSnapshot!.exists) {
+        transaction.create(currentSlotRef, {
+          appointmentId,
+          scheduledAt,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+    }
     if (proposal) {
       try {
         validatePaccAppointmentAvailability(
@@ -2820,11 +2878,22 @@ export const reviewAppointment = onCall(async (request) => {
       }
     }
     if (action === "rescheduled") {
-      const newSlot = db.collection("appointment_slots").doc(appointmentSlotId(Timestamp.fromMillis(proposal!.millis)));
-      const occupied = await transaction.get(newSlot);
-      if (occupied.exists) throw new HttpsError("already-exists", "This time is no longer available. Please choose another schedule.");
+      const targetScheduledAt = Timestamp.fromMillis(proposal!.millis);
+      const newSlot = db.collection("appointment_slots").doc(appointmentSlotId(targetScheduledAt));
+      const [occupied, targetAppointments] = await Promise.all([
+        transaction.get(newSlot),
+        transaction.get(db.collection("appointments").where("scheduledAt", "==", targetScheduledAt)),
+      ]);
+      const targetHasActiveAppointment = targetAppointments.docs.some((doc) =>
+        doc.id !== appointmentId &&
+        !doc.data().archivedAt &&
+        APPOINTMENT_ACTIVE_STATUSES.has(canonicalAppointmentStatus(doc.data().status)),
+      );
+      if (occupied.exists || targetHasActiveAppointment) {
+        throw new HttpsError("already-exists", "This time is no longer available. Please choose another schedule.");
+      }
       transaction.delete(db.collection("appointment_slots").doc(appointmentSlotId(data.scheduledAt as Timestamp)));
-      transaction.create(newSlot, {appointmentId, scheduledAt: Timestamp.fromMillis(proposal!.millis), createdAt: FieldValue.serverTimestamp()});
+      transaction.create(newSlot, {appointmentId, scheduledAt: targetScheduledAt, createdAt: FieldValue.serverTimestamp()});
     }
     const patch: Record<string, unknown> = {
       ...(["completed", "no_show"].includes(action) ? {proposalStatus: "closed", proposalRevision: (data.proposalRevision ?? 0) + 1} : {}),

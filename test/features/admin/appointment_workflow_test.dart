@@ -186,4 +186,78 @@ void main() {
       [archived],
     );
   });
+
+  test('confirmedSlotConflictFor detects another active confirmed appointment on the same slot', () {
+    final slot = DateTime(2026, 9, 28, 9, 0);
+    final requested = AppointmentModel(
+      id: 'req-1',
+      userId: 'student-a',
+      fullName: 'Student A',
+      scheduledAt: slot,
+      scheduledTime: '09:00 AM',
+      location: 'PACC',
+      status: 'requested',
+      concern: '',
+      contactNumber: '',
+      email: '',
+      preferredContactMethod: '',
+      createdAt: now,
+    );
+    final confirmedOther = AppointmentModel(
+      id: 'conf-1',
+      userId: 'student-b',
+      fullName: 'Student B',
+      scheduledAt: slot,
+      scheduledTime: '09:00 AM',
+      location: 'PACC',
+      status: 'confirmed',
+      concern: '',
+      contactNumber: '',
+      email: '',
+      preferredContactMethod: '',
+      createdAt: now,
+    );
+    final archivedConfirmed = AppointmentModel(
+      id: 'conf-arch',
+      userId: 'student-c',
+      fullName: 'Student C',
+      scheduledAt: slot,
+      scheduledTime: '09:00 AM',
+      location: 'PACC',
+      status: 'confirmed',
+      concern: '',
+      contactNumber: '',
+      email: '',
+      preferredContactMethod: '',
+      createdAt: now,
+      archivedAt: now,
+    );
+    final otherRequested = AppointmentModel(
+      id: 'req-2',
+      userId: 'student-d',
+      fullName: 'Student D',
+      scheduledAt: slot,
+      scheduledTime: '09:00 AM',
+      location: 'PACC',
+      status: 'requested',
+      concern: '',
+      contactNumber: '',
+      email: '',
+      preferredContactMethod: '',
+      createdAt: now,
+    );
+
+    expect(
+      confirmedSlotConflictFor(requested, [requested, otherRequested, archivedConfirmed]),
+      isNull,
+    );
+    expect(
+      confirmedSlotConflictFor(requested, [requested, confirmedOther]),
+      confirmedOther,
+    );
+    expect(
+      confirmedSlotConflictFor(confirmedOther, [requested, confirmedOther]),
+      isNull,
+    );
+  });
 }

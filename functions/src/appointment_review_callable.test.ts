@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {after, before, test} from "node:test";
 import {getFirestore, Timestamp} from "firebase-admin/firestore";
 
-import {respondToAppointment, reviewAppointment} from "./index";
+import {createAppointmentRequest, getAvailableAppointmentSlots, respondToAppointment, reviewAppointment} from "./index";
 import {ensureAuthUser} from "./test_auth_helper";
 import {counselorDisplayName} from "./appointment_agreement";
 
@@ -176,4 +176,116 @@ test("first acting staff member becomes the counselor and is never reassigned or
   assert.equal(counselorDisplayName({email: "staff@example.com"}), "PACC Counselor");
   assert.equal(counselorDisplayName({name: "staff@example.com"}), "PACC Counselor");
   assert.equal(counselorDisplayName({firstName: "Ana", lastName: "Reyes"}), "Ana Reyes");
+});
+
+test("confirming a requested slot locks it and blocks a second student on the same slot", async (t) => {
+  const sharedSlot = await futureWeekdaySlot();
+  const secondStudentId = `${prefix}-slot-student-b`;
+  const thirdStudentId = `${prefix}-slot-student-c`;
+  await Promise.all([
+    db.collection("users").doc(secondStudentId).set({accessRole: "appUser", verificationStatus: "verified", collegeId: college}),
+    db.collection("users").doc(thirdStudentId).set({accessRole: "appUser", verificationStatus: "verified", collegeId: college}),
+  ]);
+  const first = db.collection("appointments").doc(`${prefix}-dup-a`);
+  const second = db.collection("appointments").doc(`${prefix}-dup-b`);
+  t.after(async () => {
+    await Promise.all([
+      first.delete().catch(() => undefined),
+      second.delete().catch(() => undefined),
+      db.collection("appointment_slots").doc(`pacc_${sharedSlot}`).delete().catch(() => undefined),
+      db.collection("users").doc(secondStudentId).delete().catch(() => undefined),
+      db.collection("users").doc(thirdStudentId).delete().catch(() => undefined),
+    ]);
+  });
+
+  // Simulate legacy/demo overlapping requested appointments with no pre-existing slot lock.
+  await Promise.all([
+    first.set({userId: studentId, status: "requested", scheduleRevision: 0, assignedStaffId: counselorId, scheduledAt: Timestamp.fromMillis(sharedSlot), scheduledTime: "09:00 AM", concern: "Overlap A"}),
+    second.set({userId: secondStudentId, status: "requested", scheduleRevision: 0, assignedStaffId: counselorId, scheduledAt: Timestamp.fromMillis(sharedSlot), scheduledTime: "09:00 AM", concern: "Overlap B"}),
+  ]);
+
+  await assert.doesNotReject(rawReview.run({
+    auth: {uid: counselorId},
+    data: {appointmentId: first.id, expectedScheduledAt: sharedSlot, expectedScheduleRevision: 0, expectedStatus: "requested", action: "confirmed", reply: "Approved."},
+  }));
+  assert.equal((await first.get()).data()?.status, "confirmed");
+  assert.equal((await db.collection("appointment_slots").doc(`pacc_${sharedSlot}`).get()).data()?.appointmentId, first.id);
+
+  // Confirming a second student on the exact same slot must be rejected.
+  await expectCallableFailure(rawReview.run({
+    auth: {uid: counselorId},
+    data: {appointmentId: second.id, expectedScheduledAt: sharedSlot, expectedScheduleRevision: 0, expectedStatus: "requested", action: "confirmed", reply: "Approved."},
+  }), "already-exists");
+  assert.equal((await second.get()).data()?.status, "requested");
+
+  // Even if the slot lock doc is missing (e.g., pre-existing demo confirmed record),
+  // confirming another student, proposing that slot, viewing slots, or booking it must all reject/hide it.
+  await db.collection("appointment_slots").doc(`pacc_${sharedSlot}`).delete();
+  await expectCallableFailure(rawReview.run({
+    auth: {uid: counselorId},
+    data: {appointmentId: second.id, expectedScheduledAt: sharedSlot, expectedScheduleRevision: 0, expectedStatus: "requested", action: "confirmed", reply: "Approved."},
+  }), "already-exists");
+  assert.equal((await second.get()).data()?.status, "requested");
+
+  const manilaDate = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit"}).format(new Date(sharedSlot));
+  const available = await (getAvailableAppointmentSlots as unknown as Callable).run({auth: {uid: thirdStudentId}, data: {date: manilaDate}}) as {slots: Array<{start: number}>};
+  assert.equal(available.slots.some((slot) => slot.start === sharedSlot), false);
+
+  await expectCallableFailure((createAppointmentRequest as unknown as Callable).run({
+    auth: {uid: thirdStudentId},
+    data: {
+      scheduledAt: sharedSlot,
+      concern: "Trying to book already confirmed slot",
+      fullName: "Third Student",
+      contactNumber: "09123456789",
+      email: "third@example.com",
+      preferredContactMethod: "Email",
+      bestTime: "Morning",
+      address: "Urdaneta City",
+      sex: "Prefer not to say",
+      course: "BSIT",
+      yearLevel: "Third Year",
+      therapyBefore: "No",
+    },
+  }), "already-exists");
+
+  // Rescheduling another appointment onto an un-slotted confirmed slot must also reject.
+  const otherSlot = await futureWeekdaySlot(new Set([sharedSlot]));
+  const movable = await seedAppointment("unslotted-reschedule-target", {scheduledAt: otherSlot});
+  await expectCallableFailure(review.run({auth: {uid: counselorId}, data: payload(movable.id, sharedSlot)}), "already-exists");
+});
+
+test("concurrent confirmations on the same un-slotted time allow exactly one confirmed student", async (t) => {
+  const raceSlot = await futureWeekdaySlot();
+  const raceStudentA = `${prefix}-confirm-race-a`;
+  const raceStudentB = `${prefix}-confirm-race-b`;
+  const apptA = db.collection("appointments").doc(`${prefix}-confirm-race-appt-a`);
+  const apptB = db.collection("appointments").doc(`${prefix}-confirm-race-appt-b`);
+  await Promise.all([
+    db.collection("users").doc(raceStudentA).set({accessRole: "appUser", verificationStatus: "verified", collegeId: college}),
+    db.collection("users").doc(raceStudentB).set({accessRole: "appUser", verificationStatus: "verified", collegeId: college}),
+    apptA.set({userId: raceStudentA, status: "requested", scheduleRevision: 0, assignedStaffId: counselorId, scheduledAt: Timestamp.fromMillis(raceSlot), scheduledTime: "09:00 AM", concern: "Race A"}),
+    apptB.set({userId: raceStudentB, status: "requested", scheduleRevision: 0, assignedStaffId: counselorId, scheduledAt: Timestamp.fromMillis(raceSlot), scheduledTime: "09:00 AM", concern: "Race B"}),
+  ]);
+  t.after(async () => {
+    await Promise.all([
+      apptA.delete().catch(() => undefined),
+      apptB.delete().catch(() => undefined),
+      db.collection("appointment_slots").doc(`pacc_${raceSlot}`).delete().catch(() => undefined),
+      db.collection("users").doc(raceStudentA).delete().catch(() => undefined),
+      db.collection("users").doc(raceStudentB).delete().catch(() => undefined),
+    ]);
+  });
+
+  const outcomes = await Promise.allSettled([
+    rawReview.run({auth: {uid: counselorId}, data: {appointmentId: apptA.id, expectedScheduledAt: raceSlot, expectedScheduleRevision: 0, expectedStatus: "requested", action: "confirmed", reply: "Approved A."}}),
+    rawReview.run({auth: {uid: counselorId}, data: {appointmentId: apptB.id, expectedScheduledAt: raceSlot, expectedScheduleRevision: 0, expectedStatus: "requested", action: "confirmed", reply: "Approved B."}}),
+  ]);
+
+  assert.equal(outcomes.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(outcomes.filter((result) => result.status === "rejected").length, 1);
+  const statuses = [(await apptA.get()).data()?.status, (await apptB.get()).data()?.status];
+  assert.equal(statuses.filter((status) => status === "confirmed").length, 1);
+  assert.equal(statuses.filter((status) => status === "requested").length, 1);
+  assert.equal((await db.collection("appointment_slots").doc(`pacc_${raceSlot}`).get()).exists, true);
 });

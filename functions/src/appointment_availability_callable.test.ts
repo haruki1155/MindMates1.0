@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {after, before, beforeEach, test} from "node:test";
-import {FieldPath, getFirestore} from "firebase-admin/firestore";
+import {FieldPath, getFirestore, Timestamp} from "firebase-admin/firestore";
 
 import {getAvailableAppointmentSlots, savePaccAvailability} from "./index";
 import {ensureAuthUser} from "./test_auth_helper";
@@ -26,10 +26,18 @@ const request = (availability: Record<string, unknown>, expectedRevision: number
 // calendar days they leave occupied slots on the fixed fixture day (2027-01-08 Asia/Manila). Clear
 // that whole Manila day (2027-01-07T16:00Z inclusive to 2027-01-08T16:00Z exclusive) before each test.
 async function clearSlotsForFixtureDay() {
-  const start = `pacc_${Date.UTC(2027, 0, 7, 16)}`;
-  const end = `pacc_${Date.UTC(2027, 0, 8, 16)}`;
-  const stale = await db.collection("appointment_slots").where(FieldPath.documentId(), ">=", start).where(FieldPath.documentId(), "<", end).get();
-  await Promise.all(stale.docs.map((doc) => doc.ref.delete()));
+  const startMillis = Date.UTC(2027, 0, 7, 16);
+  const endMillis = Date.UTC(2027, 0, 8, 16);
+  const start = `pacc_${startMillis}`;
+  const end = `pacc_${endMillis}`;
+  const [staleSlots, staleAppointments] = await Promise.all([
+    db.collection("appointment_slots").where(FieldPath.documentId(), ">=", start).where(FieldPath.documentId(), "<", end).get(),
+    db.collection("appointments").where("scheduledAt", ">=", Timestamp.fromMillis(startMillis)).where("scheduledAt", "<", Timestamp.fromMillis(endMillis)).get(),
+  ]);
+  await Promise.all([
+    ...staleSlots.docs.map((doc) => doc.ref.delete()),
+    ...staleAppointments.docs.map((doc) => doc.ref.delete()),
+  ]);
 }
 async function rejects(promise: Promise<unknown>, code: string) { await assert.rejects(promise, (error: {code?: string}) => error.code === code); }
 

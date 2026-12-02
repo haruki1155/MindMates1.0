@@ -621,6 +621,41 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('Review dialog blocks confirming when another student is already confirmed on the same slot', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final sharedSlot = DateTime.now().add(const Duration(days: 3));
+    final records = [
+      _appointment('confirmed', sharedSlot, 'Confirmed Student'),
+      _appointment('requested', sharedSlot, 'Requested Student'),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AdminAppointmentsPage(
+            repository: _Repository(records, role: AccessRole.counselor),
+            onOpenAssessments: null,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Requested Student'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Review').first);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('already confirmed for another student (Confirmed Student)'),
+      findsOneWidget,
+    );
+    expect(find.text('Confirm appointment'), findsNothing);
+    expect(find.text('Re-schedule appointment'), findsWidgets);
+  });
 }
 
 AppointmentModel _appointment(

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 
 import {
+  allocateDemoUpcomingSlots,
   assertAllowedDemoProject,
   classifyCollection,
   isDemoSeedRecord,
@@ -67,4 +68,23 @@ test("isDemoSeedRecord and shouldDeleteStoragePath guard portal files and tag si
   assert.equal(shouldDeleteStoragePath("secret_chat_profiles/student-uid/avatar_1.jpg", portalUids), true);
   assert.equal(shouldDeleteStoragePath("announcement_media/admin-uid/cover_1.png", portalUids), true);
   assert.equal(shouldDeleteStoragePath("other_system_assets/logo.png", portalUids), false);
+});
+
+test("allocateDemoUpcomingSlots yields strictly unique future Manila weekday slots", () => {
+  const anchor = new Date("2026-12-02T04:00:00Z"); // 12:00 PM PHT Wednesday
+  const reservedRealSlot = new Date("2026-12-03T09:00:00+08:00").getTime();
+  const {activeSlots, proposalSlots} = allocateDemoUpcomingSlots(anchor, 57, 12, new Set([reservedRealSlot]));
+  assert.equal(activeSlots.length, 57);
+  assert.equal(proposalSlots.length, 12);
+  const combined = [...activeSlots, ...proposalSlots];
+  const uniqueMillis = new Set(combined.map((slot) => slot.millis));
+  assert.equal(uniqueMillis.size, 69, "every active and proposed demo appointment must occupy a distinct time slot");
+  assert.equal(uniqueMillis.has(reservedRealSlot), false, "must skip already-occupied real slots");
+  for (const slot of combined) {
+    assert.ok(slot.millis > anchor.getTime(), "slot must be in the future");
+    assert.equal(slot.millis % (60 * 60 * 1000), 0, "slot must align on whole hour");
+    const dow = new Date(`${slot.isoDate}T12:00:00+08:00`).getUTCDay();
+    assert.ok(dow >= 1 && dow <= 5, `slot ${slot.isoDate} must be a weekday`);
+    assert.match(slot.timeLabel, /^(?:0[1-9]|1[0-2]):00 (?:AM|PM)$/);
+  }
 });
