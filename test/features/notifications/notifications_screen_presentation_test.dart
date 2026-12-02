@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/announcements/data/announcement_repository.dart';
 import 'package:mind_mates/features/announcements/models/announcement.dart';
+import 'package:mind_mates/features/counseling/screens/follow_up_offer_screen.dart';
 import 'package:mind_mates/features/notifications/screens/notifications_screen.dart';
 import 'package:mind_mates/models/app_notification_model.dart';
+import 'package:mind_mates/models/appointment_model.dart';
 import 'package:mind_mates/models/student_inquiry_model.dart';
 import 'package:mind_mates/providers/appointment_provider.dart';
 import 'package:mind_mates/repositories/appointment_repository.dart';
@@ -262,6 +264,89 @@ void main() {
       expect(find.text('Updates from PACC'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'tapping follow-up offered notification marks read and opens FollowUpOfferScreen with Accept button',
+    (tester) async {
+      final suggestedAt = DateTime.now().toUtc().add(const Duration(days: 5));
+      final roundedSuggested = DateTime.utc(
+        suggestedAt.year,
+        suggestedAt.month,
+        suggestedAt.day,
+        2,
+      );
+      final offeredParent = AppointmentModel(
+        id: 'appt_followup_1',
+        userId: 'user_1',
+        fullName: 'Student One',
+        scheduledAt: DateTime.utc(2026, 11, 10, 2),
+        scheduledTime: '10:00 AM',
+        location: 'PACC Office',
+        status: 'completed',
+        counselorName: 'Counselor Santos',
+        concern: 'Check-in',
+        contactNumber: '09123456789',
+        email: 'student@example.com',
+        preferredContactMethod: 'Email',
+        createdAt: DateTime.utc(2026, 11, 1, 2),
+        followUpRecommended: true,
+        followUpStatus: 'offered',
+        followUpMessage: 'Please accept your recommended follow-up session.',
+        followUpSuggestedAt: roundedSuggested,
+        followUpSuggestedTime: '10:00 AM',
+      );
+      final repository = _MemoryNotificationsRepository([
+        AppNotificationModel(
+          id: 'notif-followup-1',
+          userId: 'user_1',
+          title: 'Follow-up session offered',
+          body: 'Your counselor offered a follow-up session.',
+          type: 'appointment_follow_up_offered',
+          appointmentId: 'appt_followup_1',
+          createdAt: DateTime(2026, 11, 30, 10),
+        ),
+      ]);
+      final appointmentRepository = _MemoryAppointmentRepository(
+        appointments: [offeredParent],
+        slots: [AppointmentSlot(start: roundedSuggested, label: '10:00 AM')],
+      );
+      final appointmentProvider = AppointmentProvider(appointmentRepository);
+      await appointmentProvider.loadAppointments('user_1');
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppointmentProvider>.value(
+          value: appointmentProvider,
+          child: MaterialApp(
+            home: NotificationsScreen(userId: 'user_1', repository: repository),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.event_repeat_rounded), findsOneWidget);
+      expect(find.text('Tap to review & accept follow-up'), findsOneWidget);
+
+      await tester.tap(find.text('Follow-up session offered'));
+      await tester.pumpAndSettle();
+
+      expect(repository.markedIds, ['notif-followup-1']);
+      expect(find.byType(FollowUpOfferScreen), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('accept-follow-up-button')),
+        findsOneWidget,
+      );
+      expect(find.text('Accept Follow-Up'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('accept-follow-up-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Follow-up accepted!'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Follow-up accepted'), findsOneWidget);
+    },
+  );
 }
 
 Widget _app(_MemoryNotificationsRepository repository, {double scale = 1}) {
@@ -324,4 +409,55 @@ class _TestInquiryRepository extends InquiryRepository {
 class _TestAppointmentRepository implements AppointmentRepository {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MemoryAppointmentRepository implements AppointmentRepository {
+  _MemoryAppointmentRepository({
+    required this.appointments,
+    this.slots = const [],
+  });
+
+  final List<AppointmentModel> appointments;
+  final List<AppointmentSlot> slots;
+
+  @override
+  String? get lastSlotAvailabilityMessage => null;
+
+  @override
+  Future<List<AppointmentModel>> fetchAppointments(String userId) async =>
+      appointments.where((item) => item.userId == userId).toList();
+
+  @override
+  Stream<List<AppointmentModel>> watchAppointments(String userId) =>
+      const Stream<List<AppointmentModel>>.empty();
+
+  @override
+  Future<List<AppointmentSlot>> getAvailableSlots(DateTime date) async => slots;
+
+  @override
+  Future<AppointmentModel> createAppointment(
+    AppointmentModel appointment, {
+    String? requestId,
+  }) async => appointment.copyWith(
+    id: 'followup-booked-1',
+    status: AppointmentStatus.requested.value,
+  );
+
+  @override
+  Future<void> changeAgreement({
+    required AppointmentModel appointment,
+    required String action,
+    required String requestId,
+    String? reason,
+  }) async {}
+
+  @override
+  Future<void> rescheduleAppointment({
+    required String appointmentId,
+    required DateTime expectedScheduledAt,
+    required int expectedScheduleRevision,
+    int expectedProposalRevision = 0,
+    required DateTime scheduledAt,
+    required String requestId,
+  }) async {}
 }

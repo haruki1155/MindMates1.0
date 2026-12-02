@@ -94,6 +94,7 @@ class AppointmentProvider extends ChangeNotifier {
           ? _appointments
           : const <AppointmentModel>[];
       _loadedUserId = appointment.userId;
+      final parentId = created.parentAppointmentId?.trim() ?? '';
       final merged = <AppointmentModel>[];
       for (final item in [created, ...existing]) {
         if (item.userId != appointment.userId ||
@@ -101,7 +102,14 @@ class AppointmentProvider extends ChangeNotifier {
                 merged.any((entry) => entry.id == item.id))) {
           continue;
         }
-        merged.add(item);
+        merged.add(
+          parentId.isNotEmpty && item.id == parentId
+              ? item.copyWith(
+                  followUpStatus: 'booked',
+                  followUpAppointmentId: created.id,
+                )
+              : item,
+        );
       }
       _appointments = merged
         ..sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));

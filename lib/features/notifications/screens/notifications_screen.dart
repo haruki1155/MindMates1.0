@@ -10,6 +10,7 @@ import '../../../repositories/notification_repository.dart';
 import '../../../routes/route_names.dart';
 import '../../announcements/data/announcement_repository.dart';
 import '../../announcements/screens/announcements_screen.dart';
+import '../../counseling/screens/follow_up_offer_screen.dart';
 import '../../counseling/screens/student_inquiries_screen.dart';
 import '../../counseling/widgets/appointment_details_sheet.dart';
 
@@ -99,12 +100,32 @@ class NotificationsScreen extends StatelessWidget {
           }
           final items = snapshot.data!;
           if (items.isEmpty) return const _NotificationEmptyState();
+          AppointmentProvider? watchedAppointments;
+          try {
+            watchedAppointments = context.watch<AppointmentProvider>();
+          } on ProviderNotFoundException {
+            watchedAppointments = null;
+          }
           return ListView.separated(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
             itemCount: items.length,
             separatorBuilder: (_, _) => const SizedBox(height: 12),
             itemBuilder: (context, index) {
               final item = items[index];
+              final followUpAppointment =
+                  item.isFollowUpOffer && item.appointmentId != null
+                  ? watchedAppointments?.appointments
+                        .where((entry) => entry.id == item.appointmentId)
+                        .firstOrNull
+                  : null;
+              final isFollowUpBooked =
+                  followUpAppointment != null &&
+                  !followUpAppointment.hasAvailableFollowUpOffer &&
+                  (followUpAppointment.followUpStatus.trim().toLowerCase() ==
+                          'booked' ||
+                      (followUpAppointment.followUpAppointmentId ?? '')
+                          .trim()
+                          .isNotEmpty);
               return Card(
                 key: ValueKey('notification-${item.id}'),
                 margin: EdgeInsets.zero,
@@ -170,6 +191,57 @@ class NotificationsScreen extends StatelessWidget {
                               : FontWeight.w600,
                         ),
                       ),
+                      if (item.isFollowUpOffer) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isFollowUpBooked
+                                ? const Color(0xFFE6F4EE)
+                                : const Color(0xFFFFF3D7),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: isFollowUpBooked
+                                  ? const Color(0xFF9ED4BD)
+                                  : const Color(0xFFE8C97A),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isFollowUpBooked
+                                    ? Icons.check_circle_outline
+                                    : Icons.touch_app_outlined,
+                                size: 14,
+                                color: isFollowUpBooked
+                                    ? const Color(0xFF1D6F63)
+                                    : const Color(0xFF91600B),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  isFollowUpBooked
+                                      ? 'Follow-up accepted'
+                                      : 'Tap to review & accept follow-up',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: isFollowUpBooked
+                                        ? const Color(0xFF1D6F63)
+                                        : const Color(0xFF91600B),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       Text(
                         '${_relativeTime(item.createdAt)} · ${item.isRead ? 'Read' : 'Unread'}',
@@ -254,6 +326,15 @@ class NotificationsScreen extends StatelessWidget {
                       );
                       return;
                     }
+                    if (item.isFollowUpOffer) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              FollowUpOfferScreen(appointment: appointment),
+                        ),
+                      );
+                      return;
+                    }
                     showAppointmentDetailsSheet(context, appointment);
                   },
                 ),
@@ -316,6 +397,9 @@ IconData _notificationIcon(AppNotificationModel item) {
   if (type == 'inquiry' || type.contains('inquiry')) {
     return Icons.mark_email_unread_outlined;
   }
+  if (item.isFollowUpOffer || type.contains('follow_up')) {
+    return Icons.event_repeat_rounded;
+  }
   if (type.contains('reschedule')) return Icons.event_repeat_outlined;
   if (type.contains('cancel')) return Icons.event_busy_outlined;
   if (type.contains('reminder')) return Icons.alarm_outlined;
@@ -333,6 +417,9 @@ Color _notificationColor(AppNotificationModel item) {
   if (type == 'forum_post' || item.isForum) return const Color(0xFF1D6F63);
   if (type == 'inquiry' || type.contains('inquiry')) {
     return const Color(0xFFA17720);
+  }
+  if (item.isFollowUpOffer || type.contains('follow_up')) {
+    return const Color(0xFF1D6F63);
   }
   if (type.contains('reschedule')) return const Color(0xFFAD6700);
   if (type.contains('cancel')) return const Color(0xFFB3261E);
