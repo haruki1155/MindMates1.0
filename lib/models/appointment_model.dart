@@ -94,8 +94,10 @@ class AppointmentModel {
     this.proposedBy,
     this.proposalStatus,
     this.department,
+    this.collegeId,
     this.academicYearId,
     this.archivedAt,
+    this.completedAt,
     this.parentAppointmentId,
     this.rescheduleReason,
     this.followUpRecommended = false,
@@ -139,8 +141,10 @@ class AppointmentModel {
   final String? proposedBy;
   final String? proposalStatus;
   final String? department;
+  final String? collegeId;
   final String? academicYearId;
   final DateTime? archivedAt;
+  final DateTime? completedAt;
   final String? parentAppointmentId;
   final String? rescheduleReason;
   final bool followUpRecommended;
@@ -217,8 +221,10 @@ class AppointmentModel {
       proposedBy: _optionalString(json['proposedBy']),
       proposalStatus: _optionalString(json['proposalStatus']),
       department: _optionalString(json['department']),
+      collegeId: _optionalString(json['collegeId']),
       academicYearId: _optionalString(json['academicYearId']),
       archivedAt: dateTimeFromFirestore(json['archivedAt']),
+      completedAt: dateTimeFromFirestore(json['completedAt']),
       parentAppointmentId: _optionalString(json['parentAppointmentId']),
       rescheduleReason: _optionalString(json['rescheduleReason']),
       followUpRecommended: json['followUpRecommended'] == true,
@@ -311,8 +317,10 @@ class AppointmentModel {
     String? proposedBy,
     String? proposalStatus,
     String? department,
+    String? collegeId,
     String? academicYearId,
     DateTime? archivedAt,
+    DateTime? completedAt,
     String? parentAppointmentId,
     String? rescheduleReason,
     bool? followUpRecommended,
@@ -358,8 +366,10 @@ class AppointmentModel {
       proposedBy: proposedBy ?? this.proposedBy,
       proposalStatus: proposalStatus ?? this.proposalStatus,
       department: department ?? this.department,
+      collegeId: collegeId ?? this.collegeId,
       academicYearId: academicYearId ?? this.academicYearId,
       archivedAt: archivedAt ?? this.archivedAt,
+      completedAt: completedAt ?? this.completedAt,
       parentAppointmentId: parentAppointmentId ?? this.parentAppointmentId,
       rescheduleReason: rescheduleReason ?? this.rescheduleReason,
       followUpRecommended: followUpRecommended ?? this.followUpRecommended,

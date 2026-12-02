@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mind_mates/features/admin/domain/admin_management_models.dart';
 import 'package:mind_mates/features/admin/screens/counselor_workflow_page.dart';
 import 'package:mind_mates/features/admin/theme/admin_theme.dart';
 import 'package:mind_mates/features/admin/widgets/admin_status_badge.dart';
@@ -10,13 +11,21 @@ import 'package:mind_mates/repositories/admin_portal_repository.dart';
 import 'package:mind_mates/repositories/appointment_repository.dart';
 
 class _FakeCaseloadRepository extends AdminPortalRepository {
-  _FakeCaseloadRepository(this.appointments, {this.availableSlots = const []});
+  _FakeCaseloadRepository(
+    this.appointments, {
+    this.availableSlots = const [],
+    this.colleges = const [],
+  });
 
   final List<AppointmentModel> appointments;
   final List<AppointmentSlot> availableSlots;
+  final List<College> colleges;
   int watchUsersCalls = 0;
   int watchAppointmentsCalls = 0;
   final List<Map<String, Object?>> followUpOffers = [];
+
+  @override
+  Stream<List<College>> watchColleges() => Stream.value(colleges);
 
   @override
   Future<List<AppointmentSlot>> getAvailableAppointmentSlots(
@@ -68,6 +77,10 @@ AppointmentModel _syntheticAppointment({
   required DateTime scheduledAt,
   required String scheduledTime,
   String status = 'completed',
+  String? collegeId,
+  String? department,
+  String? course,
+  DateTime? completedAt,
   bool followUpRecommended = false,
   String followUpStatus = 'none',
   String? followUpMessage,
@@ -87,6 +100,10 @@ AppointmentModel _syntheticAppointment({
   email: '',
   preferredContactMethod: 'email',
   createdAt: scheduledAt.subtract(const Duration(days: 1)),
+  collegeId: collegeId,
+  department: department,
+  course: course,
+  completedAt: completedAt,
   followUpRecommended: followUpRecommended,
   followUpStatus: followUpStatus,
   followUpMessage: followUpMessage,
@@ -575,4 +592,189 @@ void main() {
       expect(find.text('Edit follow-up'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'My Cases filters by college, recent completed appointments, search, and sort cleanly',
+    (tester) async {
+      final repo = _FakeCaseloadRepository(
+        [
+          // Ana has BOTH a recently completed session AND a newer confirmed follow-up.
+          _syntheticAppointment(
+            id: 'appt-ana-completed',
+            userId: 'student-ana',
+            fullName: 'Ana Cruz',
+            scheduledAt: DateTime(2026, 12, 1, 9),
+            scheduledTime: '9:00 AM',
+            completedAt: DateTime(2026, 12, 1, 10),
+            status: 'completed',
+            collegeId: 'col-cite',
+            course: 'BS Information Technology',
+          ),
+          _syntheticAppointment(
+            id: 'appt-ana-upcoming',
+            userId: 'student-ana',
+            fullName: 'Ana Cruz',
+            scheduledAt: DateTime(2026, 12, 8, 9),
+            scheduledTime: '9:00 AM',
+            status: 'confirmed',
+            collegeId: 'col-cite',
+            course: 'BS Information Technology',
+          ),
+          // Ben is in CAS with the most recently completed session.
+          _syntheticAppointment(
+            id: 'appt-ben-completed',
+            userId: 'student-ben',
+            fullName: 'Ben Santos',
+            scheduledAt: DateTime(2026, 12, 3, 10),
+            scheduledTime: '10:00 AM',
+            completedAt: DateTime(2026, 12, 3, 11),
+            status: 'completed',
+            collegeId: 'col-cas',
+            course: 'BS Psychology',
+            followUpRecommended: true,
+            followUpStatus: 'offered',
+          ),
+          // Cara is in CITE with only an active requested appointment.
+          _syntheticAppointment(
+            id: 'appt-cara-requested',
+            userId: 'student-cara',
+            fullName: 'Cara Reyes',
+            scheduledAt: DateTime(2026, 12, 5, 14),
+            scheduledTime: '2:00 PM',
+            status: 'requested',
+            collegeId: 'col-cite',
+            course: 'BS Computer Science',
+          ),
+        ],
+        colleges: const [
+          College(
+            id: 'col-cite',
+            code: 'CITE',
+            name: 'College of Information Technology Education',
+            active: true,
+          ),
+          College(
+            id: 'col-cas',
+            code: 'CAS',
+            name: 'College of Arts and Sciences',
+            active: true,
+          ),
+        ],
+      );
+
+      await _pumpWorkflow(tester, repo, CounselorWorkflowMode.cases);
+
+      expect(find.byKey(const ValueKey('my-cases-filter-bar')), findsOneWidget);
+      expect(find.text('Ana Cruz'), findsOneWidget);
+      expect(find.text('Ben Santos'), findsOneWidget);
+      expect(find.text('Cara Reyes'), findsOneWidget);
+      expect(
+        find.textContaining('College of Information Technology Education'),
+        findsWidgets,
+      );
+
+      // 1) Filter by College -> College of Arts and Sciences.
+      await tester.tap(find.byKey(const ValueKey('my-cases-college-all')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('College of Arts and Sciences').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ben Santos'), findsOneWidget);
+      expect(find.text('Ana Cruz'), findsNothing);
+      expect(find.text('Cara Reyes'), findsNothing);
+      expect(find.text('Showing 1 of 3 cases'), findsOneWidget);
+
+      // Clear filters restores all 3 cases.
+      await tester.tap(find.byKey(const ValueKey('my-cases-clear-filters')));
+      await tester.pumpAndSettle();
+      expect(find.text('Ana Cruz'), findsOneWidget);
+      expect(find.text('Ben Santos'), findsOneWidget);
+      expect(find.text('Cara Reyes'), findsOneWidget);
+
+      // 2) Filter to Recent completed -> includes Ben (Dec 3) AND Ana's completed session (Dec 1), excludes Cara.
+      await tester.tap(
+        find.byKey(const ValueKey('my-cases-filter-recent-completed')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ben Santos'), findsOneWidget);
+      expect(find.text('Ana Cruz'), findsOneWidget);
+      expect(find.text('Cara Reyes'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Ben Santos')).dy <
+            tester.getTopLeft(find.text('Ana Cruz')).dy,
+        isTrue,
+      );
+      expect(find.textContaining('Completed 2026-12-03'), findsOneWidget);
+      expect(find.textContaining('Completed 2026-12-01'), findsOneWidget);
+
+      // 3) Combine Recent completed + Search by name.
+      await tester.enterText(
+        find.byKey(const ValueKey('my-cases-search-field')),
+        'Ana',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Ana Cruz'), findsOneWidget);
+      expect(find.text('Ben Santos'), findsNothing);
+
+      // 4) Non-matching search shows filtered empty state with Clear filters.
+      await tester.enterText(
+        find.byKey(const ValueKey('my-cases-search-field')),
+        'Nonexistent Student',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No matching cases'), findsOneWidget);
+
+      await tester.tap(find.text('Clear filters').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Cara Reyes'), findsOneWidget);
+      expect(repo.watchUsersCalls, 0);
+      expect(repo.watchAppointmentsCalls, 0);
+    },
+  );
+
+  for (final viewport in [
+    const Size(390, 844),
+    const Size(768, 1024),
+    const Size(1280, 900),
+  ]) {
+    testWidgets(
+      'My Cases filter bar renders cleanly without overflow at ${viewport.width.toInt()}x${viewport.height.toInt()}',
+      (tester) async {
+        final repo = _FakeCaseloadRepository(
+          [
+            _syntheticAppointment(
+              id: 'appt-1',
+              userId: 'student-1',
+              fullName: 'Morris Jinn Reasonda Guntang',
+              scheduledAt: DateTime(2026, 12, 3, 9),
+              scheduledTime: '9:00 AM',
+              completedAt: DateTime(2026, 12, 3, 10),
+              status: 'completed',
+              collegeId: 'col-cite',
+              course: 'BS Information Technology',
+            ),
+          ],
+          colleges: const [
+            College(
+              id: 'col-cite',
+              code: 'CITE',
+              name: 'College of Information Technology Education',
+              active: true,
+            ),
+          ],
+        );
+
+        await _pumpWorkflow(
+          tester,
+          repo,
+          CounselorWorkflowMode.cases,
+          size: viewport,
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const ValueKey('my-cases-filter-bar')), findsOneWidget);
+      },
+    );
+  }
 }
