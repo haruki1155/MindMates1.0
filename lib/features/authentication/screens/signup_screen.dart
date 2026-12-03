@@ -135,7 +135,7 @@ class _SignupBodyState extends State<_SignupBody> {
       return 'Employee No. is required';
     }
     if (!AuthRepository.isValidEmployeeNumber(text)) {
-      return 'Enter a 7-character Employee No. (3 letters and 4 numbers, e.g. JOT1234)';
+      return 'Enter a valid Employee No.';
     }
     return null;
   }
@@ -521,9 +521,25 @@ class _SignupFormCard extends StatelessWidget {
                 return null;
               },
             ),
-            const SizedBox(height: 7),
-            _EmailGuide(onActivateStudent: onActivateStudent),
-            const SizedBox(height: 7),
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: onActivateStudent,
+                style: TextButton.styleFrom(
+                  foregroundColor: _SignupColors.text,
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                child: const Text('Student? Email me my login'),
+              ),
+            ),
+            const SizedBox(height: 4),
             _SignupField(
               controller: firstNameController,
               label: 'First Name',
@@ -549,8 +565,6 @@ class _SignupFormCard extends StatelessWidget {
               fieldKey: const Key('signup-employee-no'),
               controller: employeeNoController,
               label: 'Employee No.',
-              hintText: 'e.g. JOT1234',
-              helperText: '7 characters: 3 letters and 4 numbers (e.g. JOT1234)',
               icon: Icons.badge_outlined,
               keyboardType: TextInputType.text,
               textCapitalization: TextCapitalization.characters,
@@ -651,82 +665,11 @@ class _SignupFormCard extends StatelessWidget {
   }
 }
 
-/// Guide under the Email Address field for Teaching and Non-Teaching employees.
-class _EmailGuide extends StatelessWidget {
-  const _EmailGuide({required this.onActivateStudent});
-
-  final VoidCallback onActivateStudent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      key: const Key('signup-email-guide'),
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF4D6),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(
-            Icons.info_outline_rounded,
-            size: 18,
-            color: _SignupColors.text,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Employee registration',
-                  style: TextStyle(
-                    color: _SignupColors.text,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                const Text(
-                  'Teaching and Non-Teaching employees can use any valid email address. Your account is validated with your 7-character Employee No. (e.g. JOT1234).',
-                  style: TextStyle(
-                    color: _SignupColors.text,
-                    fontSize: 10,
-                    height: 1.3,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                TextButton(
-                  onPressed: onActivateStudent,
-                  style: TextButton.styleFrom(
-                    foregroundColor: _SignupColors.text,
-                    minimumSize: const Size(0, 32),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  child: const Text('Student? Email me my login'),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _SignupField extends StatelessWidget {
   const _SignupField({
     required this.controller,
     required this.label,
     this.fieldKey,
-    this.hintText,
-    this.helperText,
     this.icon,
     this.keyboardType,
     this.textCapitalization = TextCapitalization.none,
@@ -739,8 +682,6 @@ class _SignupField extends StatelessWidget {
   final TextEditingController controller;
   final String label;
   final Key? fieldKey;
-  final String? hintText;
-  final String? helperText;
   final IconData? icon;
   final TextInputType? keyboardType;
   final TextCapitalization textCapitalization;
@@ -787,18 +728,11 @@ class _SignupField extends StatelessWidget {
             isDense: true,
             filled: true,
             fillColor: Colors.white,
-            hintText: hintText ?? label,
+            hintText: label,
             hintStyle: const TextStyle(
               color: _SignupColors.hintText,
               fontSize: 14,
               fontWeight: FontWeight.w600,
-            ),
-            helperText: helperText,
-            helperStyle: const TextStyle(
-              fontSize: 10,
-              height: 1.2,
-              fontWeight: FontWeight.w600,
-              color: _SignupColors.hintText,
             ),
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 12,
