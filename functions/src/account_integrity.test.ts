@@ -43,7 +43,16 @@ test("employee number enforces 7 characters: 3 letters followed by 4 digits", as
   assert.equal(canonicalEmployeeNo("JOT1234"), "JOT1234");
   assert.equal(canonicalEmployeeNo(" jot1234 "), "JOT1234");
   for (const invalid of ["", "JO1234", "JOT12345", "JOT-1234", "1234JOT", "20260001", "EMP-1001", "JOT123A"]) {
-    assert.throws(() => canonicalEmployeeNo(invalid), /7-character Employee No\./, invalid);
+    assert.throws(
+      () => canonicalEmployeeNo(invalid),
+      (err: {message?: string}) => {
+        const msg = String(err?.message ?? "");
+        return msg === "Enter a valid Employee No." &&
+          !msg.includes("JOT1234") &&
+          !msg.includes("3 letters");
+      },
+      invalid,
+    );
   }
   assert.equal(assertValidEmployeeAuthEmail(" Employee@Gmail.com "), "employee@gmail.com");
   assert.equal(assertValidEmployeeAuthEmail("juandelacruz@ucu.edu.ph"), "juandelacruz@ucu.edu.ph");

@@ -70,7 +70,7 @@ export function canonicalEmployeeNo(value: string): string {
   if (!EMPLOYEE_NO_PATTERN.test(employeeNo)) {
     throw new HttpsError(
       "invalid-argument",
-      "Enter a valid 7-character Employee No. (3 letters and 4 numbers, e.g. JOT1234).",
+      "Enter a valid Employee No.",
     );
   }
   return employeeNo;

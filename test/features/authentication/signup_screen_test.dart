@@ -25,7 +25,12 @@ void main() {
 
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('Email Address'), findsWidgets);
-    expect(_guideText('Employee registration'), findsOneWidget);
+    expect(find.byKey(const Key('signup-email-guide')), findsNothing);
+    expect(find.text('Employee registration'), findsNothing);
+    expect(find.textContaining('JOT1234'), findsNothing);
+    expect(find.textContaining('7 characters'), findsNothing);
+    expect(find.textContaining('3 letters'), findsNothing);
+    expect(find.text('Student? Email me my login'), findsOneWidget);
     expect(find.text('Employee No.'), findsWidgets);
     expect(find.text('Employee ID'), findsNothing);
     expect(find.text('Student account'), findsNothing);
@@ -111,12 +116,13 @@ void main() {
       await tester.pump();
 
       expect(
-        find.text(
-          'Enter a 7-character Employee No. (3 letters and 4 numbers, e.g. JOT1234)',
-        ),
+        find.text('Enter a valid Employee No.'),
         findsOneWidget,
         reason: invalid,
       );
+      expect(find.textContaining('e.g.'), findsNothing, reason: invalid);
+      expect(find.textContaining('7-character'), findsNothing, reason: invalid);
+      expect(find.textContaining('3 letters'), findsNothing, reason: invalid);
       expect(authProvider.signupCalls, 0, reason: invalid);
     }
   });
@@ -383,11 +389,6 @@ Future<void> _fillRequiredTextFields(
   }
   await tester.pump();
 }
-
-Finder _guideText(String text) => find.descendant(
-  of: find.byKey(const Key('signup-email-guide')),
-  matching: find.text(text),
-);
 
 Future<void> _settleSignup(WidgetTester tester) async {
   await tester.pumpAndSettle();
