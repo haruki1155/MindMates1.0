@@ -8,6 +8,19 @@ import '../../../repositories/student_roster_repository.dart';
 import '../../../routes/route_names.dart';
 import '../auth_flow_routes.dart';
 
+/// Client-side mirror of the server's permanent password rule, shared with
+/// the web set-password page.
+String? validateStudentPermanentPassword(String? value) {
+  final pw = value ?? '';
+  if (pw.length < 10) return 'Use at least 10 characters.';
+  if (!RegExp('[a-z]').hasMatch(pw) ||
+      !RegExp('[A-Z]').hasMatch(pw) ||
+      !RegExp('[0-9]').hasMatch(pw)) {
+    return 'Use upper-case and lower-case letters and a number.';
+  }
+  return null;
+}
+
 /// Shown after a student signs in with the temporary password, and nothing
 /// else is reachable until a permanent password is set. The server enforces
 /// that; this screen is only how the student does it.
@@ -37,17 +50,6 @@ class _StudentChangePasswordScreenState
     _password.dispose();
     _confirmation.dispose();
     super.dispose();
-  }
-
-  String? _validatePassword(String? value) {
-    final pw = value ?? '';
-    if (pw.length < 10) return 'Use at least 10 characters.';
-    if (!RegExp('[a-z]').hasMatch(pw) ||
-        !RegExp('[A-Z]').hasMatch(pw) ||
-        !RegExp('[0-9]').hasMatch(pw)) {
-      return 'Use upper-case and lower-case letters and a number.';
-    }
-    return null;
   }
 
   String _messageFor(Object error) {
@@ -159,7 +161,7 @@ class _StudentChangePasswordScreenState
                             ),
                           ),
                         ),
-                        validator: _validatePassword,
+                        validator: validateStudentPermanentPassword,
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
