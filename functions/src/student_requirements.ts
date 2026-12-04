@@ -85,8 +85,11 @@ async function writeMark(actor: Actor, row: FirebaseFirestore.DocumentData, item
   return db().runTransaction(async (transaction) => {
     const [record, config] = await Promise.all([transaction.get(ref), transaction.get(CONFIG())]);
     const items = Array.isArray(config.data()?.items) ? config.data()!.items as RequirementItem[] : [];
-    activeItem(items, itemId);
+    const item = activeItem(items, itemId);
     const marks = {...(record.data()?.marks ?? {}) as Record<string, Mark>};
+    if (item.requiresFile && mark.done === true && !mark.file && !marks[itemId]?.file) {
+      throw new HttpsError("failed-precondition", "Upload the file before marking this requirement done.");
+    }
     marks[itemId] = {...marks[itemId], ...mark, updatedAt: Timestamp.now(), updatedBy: actor.uid};
     const result = completion(marks, items);
     transaction.set(ref, {studentKey: key, collegeId: String(row.collegeId ?? ""), marks, ...result,
@@ -105,6 +108,34 @@ async function writeMark(actor: Actor, row: FirebaseFirestore.DocumentData, item
 function slug(label: string): string {
   const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
   return `${base}-${randomBytes(3).toString("hex")}`;
+}
+
+/**
+ * Rewrites every record's completion for `items`. Runs on every save, so a save also repairs records an interrupted
+ * earlier run left stale. A record a counselor changed since it was read keeps its write and is recomputed again in a
+ * transaction instead of being overwritten.
+ */
+async function recomputeAll(items: RequirementItem[]): Promise<void> {
+  const records = await db().collection(RECORDS).get();
+  const raced: FirebaseFirestore.DocumentReference[] = [];
+  const writer = db().bulkWriter();
+  writer.onWriteError((error) => {
+    if (error.code !== 9 /* FAILED_PRECONDITION */) return error.failedAttempts < 5;
+    raced.push(error.documentRef as FirebaseFirestore.DocumentReference);
+    return false;
+  });
+  for (const doc of records.docs) {
+    writer.update(doc.ref, completion(doc.data().marks, items), {lastUpdateTime: doc.updateTime})
+      .catch(() => undefined);
+  }
+  await writer.close();
+  for (const ref of raced) {
+    await db().runTransaction(async (transaction) => {
+      const [record, config] = await Promise.all([transaction.get(ref), transaction.get(CONFIG())]);
+      const live = Array.isArray(config.data()?.items) ? config.data()!.items as RequirementItem[] : items;
+      if (record.exists) transaction.update(ref, completion(record.data()?.marks, live));
+    });
+  }
 }
 
 export const saveStudentRequirementItems = onCall({timeoutSeconds: 540}, async (request) => {
@@ -127,15 +158,7 @@ export const saveStudentRequirementItems = onCall({timeoutSeconds: 540}, async (
   for (const p of previous) if (!seen.has(p.id)) items.push({...p, active: false});
   await CONFIG().set({items, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid});
 
-  const activeKey = (list: RequirementItem[]) => list.filter((i) => i.active).map((i) => i.id).sort().join(",");
-  if (activeKey(items) !== activeKey(previous)) {
-    const records = await db().collection(RECORDS).get();
-    for (let i = 0; i < records.docs.length; i += 400) {
-      const batch = db().batch();
-      for (const doc of records.docs.slice(i, i + 400)) batch.update(doc.ref, completion(doc.data().marks, items));
-      await batch.commit();
-    }
-  }
+  await recomputeAll(items);
   await db().runTransaction(async (transaction) => writeAudit(transaction, db(), {
     actorId: uid, actorNameSnapshot: actorName(actor), actorRoleSnapshot: roleOf(actor),
     action: "STUDENT_REQUIREMENT_ITEMS_SAVED", category: AUDIT_CATEGORIES.profiling, targetType: "system_config",

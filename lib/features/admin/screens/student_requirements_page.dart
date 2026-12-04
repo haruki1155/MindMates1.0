@@ -462,7 +462,14 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
         Checkbox(
           key: Key('mark-$id'),
           value: mark?.done == true,
-          onChanged: busy ? null : (v) => _setMark(row, item, v == true),
+          // A file item is ticked by uploading; unticking stays possible.
+          onChanged:
+              busy ||
+                  (item.requiresFile &&
+                      mark?.fileName == null &&
+                      mark?.done != true)
+              ? null
+              : (v) => _setMark(row, item, v == true),
         ),
         if (item.requiresFile)
           IconButton(

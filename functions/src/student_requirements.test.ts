@@ -143,6 +143,8 @@ test("counselor marks and unmarks; complete is true only when all active items a
   let b = (await listFor(counselor, {search: keyB})).rows[0];
   assert.equal(b.marks[consent.id].done, true);
   assert.equal(b.complete, false);
+  await upload(counselor, keyB, form.id);
+  await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: form.id, done: false});
   const res = await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: form.id, done: true}) as {complete: boolean};
   assert.equal(res.complete, true);
   await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: form.id, done: false});
@@ -224,4 +226,26 @@ test("summary counts active students, complete students, per item and per colleg
   const consent = summary.items.find((i) => i.label === "Consent Form")!;
   assert.ok(consent.doneCount >= 2);
   assert.ok(!summary.items.some((i) => i.label === "Individual Inventory Form"), "archived items are not charted");
+});
+
+test("a file requirement cannot be marked done until a file is uploaded", async () => {
+  const items = await saveItems([
+    ...(await listFor(counselor)).items, {label: "Signed Contract", requiresFile: true, active: true},
+  ]);
+  const contract = items.find((i) => i.label === "Signed Contract")!;
+  await denied(call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: contract.id, done: true}),
+    "failed-precondition");
+  await upload(counselor, keyB, contract.id);
+  await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: contract.id, done: false});
+  await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: contract.id, done: true});
+  assert.equal((await listFor(counselor, {search: keyB})).rows[0].marks[contract.id].done, true);
+  await saveItems(items.map((i) => i.id === contract.id ? {...i, active: false} : i));
+});
+
+test("saving the item list repairs a stale complete flag even when the active items did not change", async () => {
+  const items = (await listFor(counselor)).items;
+  await db.collection("student_requirements").doc(keyA).update({complete: false, completedCount: 0});
+  await saveItems(items);
+  const record = (await db.collection("student_requirements").doc(keyA).get()).data()!;
+  assert.equal(record.complete, true);
 });

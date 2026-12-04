@@ -130,12 +130,15 @@ class StudentRequirementsRepository {
   Future<Map<String, Object?>> _call(
     String name, [
     Map<String, Object?> data = const {},
+    HttpsCallableOptions? options,
   ]) async {
     final invoker = _invoker;
     if (invoker != null) return asStringMap(await invoker(name, data));
     final functions =
         _functions ?? FirebaseFunctions.instanceFor(region: 'us-central1');
-    final result = await functions.routedCallable(name).call<Object?>(data);
+    final result = await functions
+        .routedCallable(name, options: options)
+        .call<Object?>(data);
     return asStringMap(result.data);
   }
 
@@ -216,9 +219,14 @@ class StudentRequirementsRepository {
   }
 
   Future<List<RequirementItem>> saveItems(List<RequirementItem> items) async {
-    final result = await _call('saveStudentRequirementItems', {
-      'items': [for (final i in items) i.toJson()],
-    });
+    // Saving recomputes every student's completion on the server.
+    final result = await _call(
+      'saveStudentRequirementItems',
+      {
+        'items': [for (final i in items) i.toJson()],
+      },
+      HttpsCallableOptions(timeout: const Duration(minutes: 9)),
+    );
     return [
       for (final i in asList(result['items']))
         RequirementItem.fromJson(asStringMap(i)),

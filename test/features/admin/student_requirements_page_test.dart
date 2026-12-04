@@ -138,6 +138,18 @@ void main() {
     expect(box.value, isTrue);
   });
 
+  testWidgets('a file item cannot be ticked until a file is uploaded', (
+    tester,
+  ) async {
+    await _pump(tester, _Repo());
+    Checkbox box() =>
+        tester.widget<Checkbox>(find.byKey(const Key('mark-S1-form')));
+    expect(box().onChanged, isNull);
+    await tester.tap(find.byKey(const Key('upload-S1-form')));
+    await tester.pumpAndSettle();
+    expect(box().onChanged, isNotNull);
+  });
+
   testWidgets('a file item uploads and then shows the file name', (
     tester,
   ) async {
