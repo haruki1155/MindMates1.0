@@ -322,7 +322,12 @@ class StudentRosterRepository {
           ? RosterImportStatus.partial
           : RosterImportStatus.complete,
       importId: asText(result['importId']),
-      counts: intMap(result['counts']),
+      counts: {
+        ...intMap(result['counts']),
+        // Summed across chunks with the other counts by the import page.
+        'emailsQueued':
+            (result['credentialEmailsQueued'] as num?)?.toInt() ?? 0,
+      },
       codes: [
         for (final c in asList(result['codes']))
           IssuedActivationCode.fromJson(asStringMap(c)),

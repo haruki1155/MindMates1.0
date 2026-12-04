@@ -408,6 +408,31 @@ void main() {
     expect(_button(tester, 'Import').onPressed, isNull);
   });
 
+  testWidgets('import summary says how many login emails were queued', (
+    tester,
+  ) async {
+    final repo = _Repo()
+      ..commitOverride = (index) => const RosterImportResult(
+        status: RosterImportStatus.complete,
+        importId: 'imp-0',
+        counts: {'new': 2, 'updated': 0, 'linked': 0, 'emailsQueued': 2},
+        codes: [],
+      );
+    await _pump(
+      tester,
+      repo,
+      file: _csvFile([_csvRow('2021-001'), _csvRow('2021-002')]),
+    );
+    await _chooseAndPreview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Import'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('2 new · 0 updated · 0 linked · 2 login emails queued'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'import sends one call per chunk and summarises, with no activation codes',
     (tester) async {

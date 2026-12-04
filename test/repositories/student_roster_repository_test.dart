@@ -101,6 +101,20 @@ void main() {
     expect(r.counts['new'], 1);
   });
 
+  test('commitImport reports queued login emails in counts', () async {
+    final repo = build();
+    respond = (_) => _m({
+      'status': 'complete',
+      'importId': 'i',
+      'counts': _m({'new': 3, 'updated': 0, 'linked': 0}),
+      'codes': <Object?>[],
+      'credentialEmailsQueued': 2,
+    });
+    final r = await repo.commitImport('f', [{}]);
+    expect(r.counts['new'], 3);
+    expect(r.counts['emailsQueued'], 2);
+  });
+
   test('commitImport complete has no failed rows', () async {
     final repo = build();
     respond = (_) => _m({

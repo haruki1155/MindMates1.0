@@ -82,8 +82,14 @@ final _dateKey = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 String _spellIfDate(String value) =>
     _dateKey.hasMatch(value) ? spelledDate(value) : value;
 
-String _countsLine(Map<String, int> c) =>
-    '${c['new'] ?? 0} new · ${c['updated'] ?? 0} updated · ${c['linked'] ?? 0} linked';
+String _countsLine(Map<String, int> c) {
+  final line =
+      '${c['new'] ?? 0} new · ${c['updated'] ?? 0} updated · ${c['linked'] ?? 0} linked';
+  final queued = c['emailsQueued'] ?? 0;
+  return queued > 0
+      ? '$line · $queued login email${queued == 1 ? '' : 's'} queued'
+      : line;
+}
 
 const _yearLevels = [
   '1st Year',
