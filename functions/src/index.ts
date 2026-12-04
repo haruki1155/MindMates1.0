@@ -3466,6 +3466,7 @@ export {
   requestStudentLoginDev,
   completeStudentPasswordChange,
   listStudentCredentialRequests,
+  sendImportedStudentCredentials,
 } from "./student_login";
 export {
   getMyStudentInformation, getStudentPersonalInfo, listStudentCorrectionRequests, requestStudentCorrection,

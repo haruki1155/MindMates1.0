@@ -3,9 +3,10 @@ import {getApps, initializeApp} from "firebase-admin/app";
 import {getAuth} from "firebase-admin/auth";
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
 import {error as logError} from "firebase-functions/logger";
+import {onDocumentCreated} from "firebase-functions/v2/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 
-import {canonicalLoginId, smtpAppPassword} from "./account_recovery";
+import {canonicalLoginId, resolveStaffVerificationWebUrl, smtpAppPassword} from "./account_recovery";
 import {requireSuperAdmin, requireUid} from "./access";
 import {AUDIT_CATEGORIES, writeAudit} from "./audit";
 import {
@@ -19,6 +20,7 @@ import {
   isAlreadyActivatedRosterLogin, mayReissue, validatePermanentPassword,
 } from "./student_login_domain";
 import {rosterStudentProfile} from "./student_profile";
+import {CREDENTIAL_DISPATCH} from "./student_roster";
 import {RECOVERY_CONTACTS, RECOVERY_EMAILS, normalizeRecoveryContactEmail, recoveryEmailHash} from "./student_recovery_contacts";
 
 if (!getApps().length) initializeApp();
@@ -105,7 +107,7 @@ type Plan =
   | {kind: "create"; uid: string}
   | {kind: "reissue"; uid: string};
 
-async function issueIfEligible(key: string, deps: LoginDeps): Promise<"done" | "already_activated"> {
+export async function issueIfEligible(key: string, deps: LoginDeps): Promise<"done" | "already_activated"> {
   const rosterRef = db().collection("student_roster").doc(key);
   const row = (await rosterRef.get()).data();
   const email = rosterEmail(row);
@@ -240,21 +242,62 @@ async function rotatePassword(
   await issuanceRef.update({state: "issued", ...stored, expiresAtMs: now + TEMP_PASSWORD_TTL_MS});
 }
 
+/** The web page where the student sets a permanent password, or null when this project has no portal URL. */
+function setPasswordLink(studentNo: string): string | null {
+  try {
+    return `${resolveStaffVerificationWebUrl()}/student/set-password?id=${encodeURIComponent(studentNo)}`;
+  } catch {
+    return null;
+  }
+}
+
 async function sendLoginMail(deps: LoginDeps, to: string, studentNo: string, password: string): Promise<void> {
+  const link = setPasswordLink(studentNo);
+  const howTo = link
+    ? "Open the link, enter your Student ID and temporary password, then choose your new password."
+    : "Sign in with these, then choose your own password.";
   const lines = [
     "Your MindMate login", "",
     `Student ID: ${studentNo}`, `Temporary password: ${password}`, "",
-    "Sign in with these, then choose your own password. The temporary password works for 24 hours.",
+    ...(link ? [`Set your password: ${link}`, ""] : []),
+    `${howTo} The temporary password works for 24 hours.`,
     "If you did not ask for this, you can ignore this email.",
   ];
   await deps.sendMail({
     to, subject: "Your MindMate login", text: lines.join("\n"),
     html: `<div style="font-family:Arial,Helvetica,sans-serif;color:#242424"><h2>Your MindMate login</h2>`
       + `<p>Student ID: <strong>${escapeHtml(studentNo)}</strong><br>Temporary password: <strong style="font-family:monospace">${escapeHtml(password)}</strong></p>`
-      + `<p>Sign in with these, then choose your own password. The temporary password works for 24 hours.</p>`
+      + (link ? `<p><a href="${escapeHtml(link)}">Set your password</a></p>` : "")
+      + `<p>${howTo} The temporary password works for 24 hours.</p>`
       + `<p style="color:#77736d;font-size:12px">If you did not ask for this, you can ignore this email.</p></div>`,
   });
 }
+
+// ------------------------------------------------------------------ import dispatch
+
+/**
+ * Sends the login of one student queued by the roster import. Never throws: a trigger retry could send a second
+ * email, and a failed send is already recorded on the issuance (`send-failed`), which "Request login" recovers.
+ */
+export async function processCredentialDispatch(key: string, deps: LoginDeps = defaultLoginDeps): Promise<void> {
+  const ref = db().collection(CREDENTIAL_DISPATCH).doc(key);
+  let state: "processed" | "failed" = "processed";
+  try {
+    await issueIfEligible(key, deps);
+  } catch (error) {
+    state = "failed";
+    logError("Imported student login could not be sent", {
+      correlationId: randomUUID(), error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  await ref.update({state, processedAt: FieldValue.serverTimestamp()}).catch(() => undefined);
+}
+
+// One at a time, so a large import does not burst past the SMTP account's sending rate.
+export const sendImportedStudentCredentials = onDocumentCreated(
+  {document: `${CREDENTIAL_DISPATCH}/{studentKey}`, secrets: [smtpAppPassword], maxInstances: 1, concurrency: 1},
+  (event) => processCredentialDispatch(event.params.studentKey),
+);
 
 // ------------------------------------------------------------------ permanent password
 
