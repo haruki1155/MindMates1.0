@@ -281,16 +281,29 @@ async function sendLoginMail(deps: LoginDeps, to: string, studentNo: string, pas
  */
 export async function processCredentialDispatch(key: string, deps: LoginDeps = defaultLoginDeps): Promise<void> {
   const ref = db().collection(CREDENTIAL_DISPATCH).doc(key);
-  let state: "processed" | "failed" = "processed";
+  let sent = false;
+  const tracked: LoginDeps = {...deps, sendMail: async (mail) => {
+    await deps.sendMail(mail);
+    sent = true;
+  }};
+  let state: "sent" | "skipped" | "failed";
   try {
-    await issueIfEligible(key, deps);
+    await issueIfEligible(key, tracked);
+    // Skipped: no longer eligible (deactivated, already activated, or the email belongs to another account).
+    state = sent ? "sent" : "skipped";
   } catch (error) {
     state = "failed";
     logError("Imported student login could not be sent", {
       correlationId: randomUUID(), error: error instanceof Error ? error.message : String(error),
     });
   }
+  const importId = String((await ref.get().catch(() => null))?.data()?.importId ?? "");
   await ref.update({state, processedAt: FieldValue.serverTimestamp()}).catch(() => undefined);
+  // Shown per import in Import history, so the registrar sees which emails did not go out.
+  if (importId) {
+    await db().collection("student_roster_imports").doc(importId)
+      .update({[`emails.${state}`]: FieldValue.increment(1)}).catch(() => undefined);
+  }
 }
 
 // One at a time, so a large import does not burst past the SMTP account's sending rate.

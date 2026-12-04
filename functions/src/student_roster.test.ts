@@ -765,3 +765,13 @@ test("import queues a credential dispatch for each new row with a contactEmail",
   assert.equal(again.credentialEmailsQueued, 0, "re-import does not queue again");
   assert.deepEqual((await dispatch("DQ1").get()).updateTime, before);
 });
+
+test("import history reports login email outcomes recorded on the import", async () => {
+  const result = await commit.run({auth, data: {fileName: "h.xlsx", rows: [row("HE1", {email: "he1@school.example"})]}}) as Imported;
+  created.push(db.collection("student_credential_dispatch").doc(keyOf(`${run}-HE1`)));
+  await db.collection("student_roster_imports").doc(result.importId).update({"emails.sent": 3, "emails.failed": 1});
+  const history = await (listStudentRosterImports as unknown as Callable).run({auth, data: {}}) as
+    {imports: {id: string; emails?: Record<string, number>}[]};
+  const entry = history.imports.find((i) => i.id === result.importId)!;
+  assert.deepEqual(entry.emails, {sent: 3, failed: 1, skipped: 0});
+});

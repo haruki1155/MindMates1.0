@@ -360,10 +360,14 @@ test("an interrupted completion is reconciled by the next sign-in with the new p
 
 // ------------------------------------------------------------------ import dispatch
 
+const importRef = db.collection("student_roster_imports").doc(`${run}-imp`);
+const emailCount = async (state: string) => Number((await importRef.get()).data()?.emails?.[state] ?? 0);
+
 async function queueDispatch(key: string) {
   const ref = db.collection("student_credential_dispatch").doc(key);
-  docs.push(ref);
-  await ref.set({studentKey: key, importId: `${run}-imp`, state: "queued"});
+  docs.push(ref, importRef);
+  if (!(await importRef.get()).exists) await importRef.set({fileName: "t.csv", status: "complete"});
+  await ref.set({studentKey: key, importId: importRef.id, state: "queued"});
   return ref;
 }
 
@@ -382,7 +386,8 @@ test("dispatch issues a login and emails id, temp password and set-password link
   assert.ok(await signIn(s.alias, passwordIn(mails[0])));
   const user = (await userOf(s.alias))!;
   assert.equal((await db.collection("users").doc(user.uid).get()).data()?.mustChangePassword, true);
-  assert.equal((await ref.get()).data()?.state, "processed");
+  assert.equal((await ref.get()).data()?.state, "sent");
+  assert.equal(await emailCount("sent"), 1);
 });
 
 test("dispatch is a no-op for an already activated row", async () => {
@@ -391,7 +396,8 @@ test("dispatch is a no-op for an already activated row", async () => {
   mails.length = 0;
   await processCredentialDispatch(s.key, deps);
   assert.equal(mails.length, 0);
-  assert.equal((await ref.get()).data()?.state, "processed");
+  assert.equal((await ref.get()).data()?.state, "skipped");
+  assert.equal(await emailCount("skipped"), 1);
 });
 
 test("dispatch records failure when SMTP fails and the student can still request a login", async () => {
@@ -407,6 +413,7 @@ test("dispatch records failure when SMTP fails and the student can still request
     failMail = false;
   }
   assert.equal((await ref.get()).data()?.state, "failed");
+  assert.equal(await emailCount("failed"), 1);
   assert.equal((await db.collection("student_login_issuance").doc(s.key).get()).data()?.state, "send-failed");
   await ask({studentId: s.studentNo});
   assert.equal(mails.length, 1);

@@ -1729,6 +1729,15 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
   };
 
   String _historyDetails(RosterImportRecord record) {
+    final e = record.emails;
+    final emails = e.isEmpty
+        ? ''
+        : '\nLogin emails: ${e['sent'] ?? 0} sent · ${e['failed'] ?? 0} '
+              'failed · ${e['skipped'] ?? 0} skipped';
+    return '${_historyStatusDetails(record)}$emails';
+  }
+
+  String _historyStatusDetails(RosterImportRecord record) {
     final total = record.rowCount != null
         ? ' · ${record.rowCount} total row(s)'
         : '';

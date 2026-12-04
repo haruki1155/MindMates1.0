@@ -787,6 +787,7 @@ void main() {
             rowCount: 15,
             failedRowCount: 0,
             counts: const {'new': 10, 'updated': 3, 'linked': 2},
+            emails: const {'sent': 9, 'failed': 1, 'skipped': 0},
             importedByName: 'Admin A',
             importedAt: DateTime.utc(2026, 11, 2, 8),
           ),
@@ -843,6 +844,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('4 row(s) not imported'), findsOneWidget);
+      expect(
+        find.textContaining('Login emails: 9 sent · 1 failed · 0 skipped'),
+        findsOneWidget,
+      );
       expect(
         find.textContaining('Import outcome requires verification.'),
         findsWidgets,

@@ -181,6 +181,7 @@ class RosterImportRecord {
     this.failureCode,
     this.rowCount,
     this.failedRowCount,
+    this.emails = const {},
   });
 
   final String id;
@@ -194,6 +195,10 @@ class RosterImportRecord {
   final String? failureCode;
   final int? rowCount;
   final int? failedRowCount;
+
+  /// Login email outcomes of the students this import queued: `sent`,
+  /// `failed`, `skipped`. Empty for imports that queued none.
+  final Map<String, int> emails;
 
   bool get needsAttention =>
       status == RosterImportHistoryStatus.pending ||
@@ -213,6 +218,7 @@ class RosterImportRecord {
       failureCode: code.isEmpty ? null : code,
       rowCount: _optionalNonNegativeInt(map['rowCount']),
       failedRowCount: _optionalNonNegativeInt(map['failedRowCount']),
+      emails: intMap(map['emails']),
     );
   }
 }

@@ -1142,6 +1142,10 @@ export const listStudentRosterImports = onCall(async (request) => {
       ...(failedRowCount !== undefined ? {failedRowCount} : {}),
       ...(failureCode ? {failureCode} : {}),
       counts: {new: Number(counts.new ?? 0), updated: Number(counts.updated ?? 0), linked: Number(counts.linked ?? 0)},
+      ...(data.emails && typeof data.emails === "object" ? {emails: {
+        sent: safeNonNegativeInt(data.emails.sent) ?? 0, failed: safeNonNegativeInt(data.emails.failed) ?? 0,
+        skipped: safeNonNegativeInt(data.emails.skipped) ?? 0,
+      }} : {}),
       importedByName: actors.get(String(data.actorId ?? "")) ?? "Administrator",
       importedAt: isoOf(data.createdAt),
     };

@@ -403,6 +403,19 @@ void main() {
     },
   );
 
+  test('RosterImportRecord.fromJson reads login email outcomes', () {
+    final record = RosterImportRecord.fromJson({
+      'id': 'i',
+      'fileName': 'f.csv',
+      'status': 'complete',
+      'counts': {'new': 2},
+      'emails': {'sent': 3, 'failed': 1, 'skipped': 0},
+      'importedByName': 'A',
+      'importedAt': '2026-12-04T00:00:00.000Z',
+    });
+    expect(record.emails, {'sent': 3, 'failed': 1, 'skipped': 0});
+  });
+
   test(
     'RosterImportRecord.fromJson parses known statuses and tolerates legacy or malformed fields',
     () {
