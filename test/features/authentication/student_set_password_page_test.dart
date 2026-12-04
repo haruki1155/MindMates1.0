@@ -164,6 +164,106 @@ void main() {
     expect(session.events.last, 'signOut');
   });
 
+  testWidgets(
+    'trims pasted spaces around the Student ID and temporary password',
+    (tester) async {
+      final repo = _Repo();
+      final session = _Session();
+      await _pump(tester, repo: repo, session: session);
+      await _fill(tester, id: '  2021-00123 ', temp: ' TempPass1234	');
+      expect(
+        session.events.first,
+        'signIn 202100123@students.mindmate.local TempPass1234',
+      );
+      expect(repo.changes, ['NewPassword1']);
+    },
+  );
+
+  testWidgets('shows the password rules before the student types', (
+    tester,
+  ) async {
+    await _pump(tester, repo: _Repo(), session: _Session());
+    expect(
+      find.text(
+        'At least 10 characters, with upper- and lower-case letters and a number.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the eye button reveals and hides the passwords', (tester) async {
+    await _pump(tester, repo: _Repo(), session: _Session());
+    bool obscured() => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: find.widgetWithText(TextFormField, 'New password'),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .obscureText;
+    expect(obscured(), isTrue);
+    await tester.tap(find.byTooltip('Show passwords'));
+    await tester.pump();
+    expect(obscured(), isFalse);
+    await tester.tap(find.byTooltip('Hide passwords'));
+    await tester.pump();
+    expect(obscured(), isTrue);
+  });
+
+  testWidgets('pressing Enter on the confirm field submits the form', (
+    tester,
+  ) async {
+    final repo = _Repo();
+    await _pump(tester, repo: repo, session: _Session(), id: '2021-00123');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Temporary password'),
+      'TempPass1234',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'New password'),
+      'NewPassword1',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Confirm new password'),
+      'NewPassword1',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(repo.changes, ['NewPassword1']);
+  });
+
+  testWidgets('too many attempts gets its own message', (tester) async {
+    final session = _Session()
+      ..signInError = FirebaseAuthException(code: 'too-many-requests');
+    await _pump(tester, repo: _Repo(), session: session);
+    await _fill(tester);
+    expect(
+      find.text('Too many attempts. Wait a few minutes, then try again.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('no connection gets its own message', (tester) async {
+    final session = _Session()
+      ..signInError = FirebaseAuthException(code: 'network-request-failed');
+    await _pump(tester, repo: _Repo(), session: session);
+    await _fill(tester);
+    expect(
+      find.text('No internet connection. Check it and try again.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('success screen tells the student what to do next', (
+    tester,
+  ) async {
+    await _pump(tester, repo: _Repo(), session: _Session());
+    await _fill(tester);
+    expect(find.text('Password set'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+    expect(find.byType(TextFormField), findsNothing);
+  });
+
   testWidgets('MindMateAdminApp routes /student/set-password to the page', (
     tester,
   ) async {
