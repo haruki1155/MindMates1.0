@@ -8,6 +8,8 @@ class AdminImportFile {
       name.contains('.') ? name.split('.').last.toLowerCase() : '';
 }
 
-Future<AdminImportFile?> pickAdminImportFile() async => null;
+Future<AdminImportFile?> pickAdminImportFile({
+  String accept = '.xlsx,.xls,.csv',
+}) async => null;
 
 void downloadImportTemplate() {}

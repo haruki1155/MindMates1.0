@@ -12,10 +12,12 @@ class AdminImportFile {
       name.contains('.') ? name.split('.').last.toLowerCase() : '';
 }
 
-Future<AdminImportFile?> pickAdminImportFile() async {
+Future<AdminImportFile?> pickAdminImportFile({
+  String accept = '.xlsx,.xls,.csv',
+}) async {
   final input = web.HTMLInputElement()
     ..type = 'file'
-    ..accept = '.xlsx,.xls,.csv'
+    ..accept = accept
     ..multiple = false;
   input.click();
   await input.onChange.first;
