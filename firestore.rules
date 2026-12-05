@@ -193,6 +193,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Requirement checklist records: callables only (functions/src/student_requirements.ts).
+    match /student_requirements/{id} {
+      allow read, write: if false;
+    }
+
     match /student_roster_imports/{id} {
       allow read, write: if false;
     }

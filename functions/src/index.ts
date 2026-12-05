@@ -1106,6 +1106,9 @@ const AUDIT_FEED_ACTION_LABELS: Record<string, string> = {
   POPULATION_SNAPSHOT_CREATED: "Population snapshot created",
   POPULATION_SNAPSHOT_UPDATED: "Population snapshot updated",
   STUDENT_ROSTER_IMPORTED: "Student roster imported",
+  STUDENT_REQUIREMENT_ITEMS_SAVED: "Student requirement list saved",
+  STUDENT_REQUIREMENT_MARKED: "Student requirement marked",
+  STUDENT_REQUIREMENT_FILE_UPLOADED: "Student requirement file uploaded",
   STUDENT_ACCOUNT_ACTIVATED: "Student account activated",
   STUDENT_CORRECTION_APPROVED: "Student correction request approved",
   STUDENT_CORRECTION_REJECTED: "Student correction request rejected",
@@ -3451,6 +3454,10 @@ export {
   revokeStudentActivation, setStudentRosterStatus, updateStudentRosterRecord,
 } from "./student_roster";
 export {importAcademicCatalog, previewAcademicCatalogImport} from "./academic_import";
+export {
+  downloadStudentRequirementFile, getStudentRequirementSummary, listStudentRequirements, saveStudentRequirementItems,
+  setStudentRequirementMark, uploadStudentRequirementFile,
+} from "./student_requirements";
 export {activateStudentAccount, activateStudentAccountDev} from "./student_activation";
 export {
   startStudentAccountSetup, startStudentAccountSetupDev, completeStudentAccountSetup, completeStudentAccountSetupDev,

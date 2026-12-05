@@ -38,6 +38,7 @@ import 'academic_structure_page.dart';
 import 'admin_college_assignments_page.dart';
 import 'counselor_assigned_colleges_page.dart';
 import 'student_roster_page.dart';
+import 'student_requirements_page.dart';
 import 'admin_operations_dashboard.dart';
 import '../../announcements/screens/manage_announcements_page.dart';
 import '../../insights/screens/manage_insights_page.dart';
@@ -81,6 +82,7 @@ enum AdminPortalPage {
   users,
   createAccount,
   studentRoster,
+  studentRequirements,
   academicStructure,
   collegeAssignments,
   profiling,
@@ -107,6 +109,7 @@ extension on AdminPortalPage {
     AdminPortalPage.users => 'User Management',
     AdminPortalPage.createAccount => 'Create Account',
     AdminPortalPage.studentRoster => 'Student Directory',
+    AdminPortalPage.studentRequirements => 'Student Requirements',
     AdminPortalPage.academicStructure => 'Academic Structure',
     AdminPortalPage.collegeAssignments => 'College Assignments',
     AdminPortalPage.profiling => 'Profiling Management',
@@ -139,6 +142,7 @@ extension on AdminPortalPage {
     AdminPortalPage.users => Icons.group_outlined,
     AdminPortalPage.createAccount => Icons.person_add_alt_1_outlined,
     AdminPortalPage.studentRoster => Icons.school_outlined,
+    AdminPortalPage.studentRequirements => Icons.checklist_outlined,
     AdminPortalPage.academicStructure => Icons.account_tree_outlined,
     AdminPortalPage.collegeAssignments => Icons.assignment_ind_outlined,
     AdminPortalPage.profiling => Icons.badge_outlined,
@@ -881,6 +885,9 @@ class _AdminPortalHomeState extends State<AdminPortalHome> {
     AdminPortalPage.studentRoster => StudentRosterPage(
       leaveGuard: _rosterLeaveGuard,
     ),
+    AdminPortalPage.studentRequirements => StudentRequirementsPage(
+      isSuperAdmin: _repository.isSuperAdmin,
+    ),
     AdminPortalPage.academicStructure => AcademicStructurePage(
       repository: _repository,
     ),
@@ -996,6 +1003,8 @@ class PortalWorkspaceNavigation extends StatelessWidget {
     AdminPortalPage.users => isSuperAdmin,
     AdminPortalPage.createAccount => isSuperAdmin,
     AdminPortalPage.studentRoster => isSuperAdmin,
+    AdminPortalPage.studentRequirements =>
+      accessRole == AccessRole.counselor || isSuperAdmin,
     AdminPortalPage.academicStructure => isSuperAdmin,
     AdminPortalPage.collegeAssignments =>
       accessRole == AccessRole.counselor || isSuperAdmin,
@@ -1036,6 +1045,7 @@ class PortalWorkspaceNavigation extends StatelessWidget {
         AdminPortalPage.users,
         AdminPortalPage.createAccount,
         AdminPortalPage.studentRoster,
+        AdminPortalPage.studentRequirements,
         AdminPortalPage.profiling,
         AdminPortalPage.academicStructure,
         AdminPortalPage.collegeAssignments,
