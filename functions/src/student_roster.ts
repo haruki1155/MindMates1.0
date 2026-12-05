@@ -24,6 +24,8 @@ const IMPORT_TIME_BUDGET_MS = 450_000;
 const MAX_FINALIZE_ATTEMPTS = 3;
 
 /** Test seam only: shrink batches, cap time budget, and inject step/finalize hooks. */
+export const CREDENTIAL_DISPATCH = "student_credential_dispatch";
+
 export const rosterTestHooks: {
   batchLimit?: number;
   afterClassify?: () => Promise<void>;
@@ -369,7 +371,7 @@ type NewBatchUnit = {
   studentNo: string;
   rosterRef: FirebaseFirestore.DocumentReference;
   v: OfficialFields;
-  opsCount: 1;
+  opsCount: number;
 };
 type UpdateBatchUnit = {
   mode: "batch";
@@ -541,7 +543,8 @@ export const importStudentRoster = onCall({timeoutSeconds: 540, memory: "512MiB"
         kind: "new",
         rosterRef,
         v,
-        opsCount: 1,
+        // A new row with an email also writes its credential dispatch in the same batch.
+        opsCount: v.contactEmail ? 2 : 1,
       };
     }
     if (c.kind === "link") {
@@ -633,6 +636,7 @@ export const importStudentRoster = onCall({timeoutSeconds: 540, memory: "512MiB"
     counts: {new: 0, updated: 0, linked: 0}, createdAt: FieldValue.serverTimestamp()});
 
   const counts = {new: 0, updated: 0, linked: 0};
+  let credentialEmailsQueued = 0;
   const codes: IssuedCode[] = [];
   const previous: Record<string, unknown>[] = [];
   let failedRows: {index: number; studentNo: string}[] = [];
@@ -668,6 +672,12 @@ export const importStudentRoster = onCall({timeoutSeconds: 540, memory: "512MiB"
               activationCode: null, importId: importRef.id,
               createdBy: actorId, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
             });
+            if (u.v.contactEmail) {
+              // Picked up by sendImportedStudentCredentials, which emails the login outside this callable's budget.
+              batch.set(db.collection(CREDENTIAL_DISPATCH).doc(u.v.studentKey), {
+                studentKey: u.v.studentKey, importId: importRef.id, state: "queued", createdAt: FieldValue.serverTimestamp(),
+              });
+            }
           } else {
             for (const op of u.ops) op(batch);
           }
@@ -689,6 +699,7 @@ export const importStudentRoster = onCall({timeoutSeconds: 540, memory: "512MiB"
         break;
       }
       for (const u of step.units) counts[u.kind] += 1;
+      credentialEmailsQueued += step.units.filter((u) => u.kind === "new" && u.v.contactEmail).length;
       codes.push(...batchCodes);
       if (rosterTestHooks.afterStep) await rosterTestHooks.afterStep(s);
       continue;
@@ -740,12 +751,13 @@ export const importStudentRoster = onCall({timeoutSeconds: 540, memory: "512MiB"
       importId: importRef.id,
       counts,
       codes,
+      credentialEmailsQueued,
       failedRows,
       ...(failureCode ? {failureCode} : {}),
       message: failureMessage ?? "Import stopped partway. Rows saved so far are listed; fix the file and re-import the rest.",
     };
   }
-  return {status: "complete", importId: importRef.id, counts, codes};
+  return {status: "complete", importId: importRef.id, counts, codes, credentialEmailsQueued};
 });
 
 // ------------------------------------------------------------------ management
@@ -1130,6 +1142,10 @@ export const listStudentRosterImports = onCall(async (request) => {
       ...(failedRowCount !== undefined ? {failedRowCount} : {}),
       ...(failureCode ? {failureCode} : {}),
       counts: {new: Number(counts.new ?? 0), updated: Number(counts.updated ?? 0), linked: Number(counts.linked ?? 0)},
+      ...(data.emails && typeof data.emails === "object" ? {emails: {
+        sent: safeNonNegativeInt(data.emails.sent) ?? 0, failed: safeNonNegativeInt(data.emails.failed) ?? 0,
+        skipped: safeNonNegativeInt(data.emails.skipped) ?? 0,
+      }} : {}),
       importedByName: actors.get(String(data.actorId ?? "")) ?? "Administrator",
       importedAt: isoOf(data.createdAt),
     };

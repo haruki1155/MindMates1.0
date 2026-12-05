@@ -742,3 +742,36 @@ test("an optional school email is stored on the roster row, and a later import w
   assert.equal(after.yearLevel, "3rd Year");
   assert.equal(after.contactEmail, "student.one@school.example", "an import without the column never erases the address");
 });
+
+test("import queues a credential dispatch for each new row with a contactEmail", async () => {
+  const result = await commit.run({auth, data: {fileName: "q.xlsx", rows: [
+    row("DQ1", {email: "dq1@school.example"}), row("DQ2", {email: "dq2@school.example"}), row("DQ3"),
+  ]}}) as Imported & {credentialEmailsQueued: number};
+  const dispatch = (n: string) => db.collection("student_credential_dispatch").doc(keyOf(`${run}-${n}`));
+  created.push(dispatch("DQ1"), dispatch("DQ2"), dispatch("DQ3"));
+  assert.equal(result.credentialEmailsQueued, 2);
+  for (const n of ["DQ1", "DQ2"]) {
+    const d = (await dispatch(n).get()).data();
+    assert.equal(d?.state, "queued");
+    assert.equal(d?.importId, result.importId);
+    assert.equal(d?.studentKey, keyOf(`${run}-${n}`));
+  }
+  assert.equal((await dispatch("DQ3").get()).exists, false, "a row without an email is never queued");
+
+  const before = (await dispatch("DQ1").get()).updateTime;
+  const again = await commit.run({auth, data: {fileName: "q.xlsx", rows: [
+    row("DQ1", {email: "dq1@school.example"}), row("DQ2", {email: "dq2@school.example"}), row("DQ3"),
+  ]}}) as Imported & {credentialEmailsQueued: number};
+  assert.equal(again.credentialEmailsQueued, 0, "re-import does not queue again");
+  assert.deepEqual((await dispatch("DQ1").get()).updateTime, before);
+});
+
+test("import history reports login email outcomes recorded on the import", async () => {
+  const result = await commit.run({auth, data: {fileName: "h.xlsx", rows: [row("HE1", {email: "he1@school.example"})]}}) as Imported;
+  created.push(db.collection("student_credential_dispatch").doc(keyOf(`${run}-HE1`)));
+  await db.collection("student_roster_imports").doc(result.importId).update({"emails.sent": 3, "emails.failed": 1});
+  const history = await (listStudentRosterImports as unknown as Callable).run({auth, data: {}}) as
+    {imports: {id: string; emails?: Record<string, number>}[]};
+  const entry = history.imports.find((i) => i.id === result.importId)!;
+  assert.deepEqual(entry.emails, {sent: 3, failed: 1, skipped: 0});
+});

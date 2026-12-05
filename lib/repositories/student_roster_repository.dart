@@ -31,7 +31,8 @@ typedef AcademicOptions = ({
 
 typedef AcademicOptionsLoader = Future<AcademicOptions> Function();
 
-enum StudentLoginRequestOutcome { sent, alreadyActivated }
+/// What a staff login resend did; anything unrecognised is [notSent].
+enum ResendLoginOutcome { sent, alreadyActivated, noEmail, inactive, notSent }
 
 class RecoveryCodeRequest {
   const RecoveryCodeRequest({
@@ -208,16 +209,18 @@ class StudentRosterRepository {
 
   // ----------------------------------------- student login by roster email
 
-  /// Asks for a login email. Returns [StudentLoginRequestOutcome.alreadyActivated]
-  /// only when the roster Student ID is already linked to a finished account;
-  /// otherwise returns [StudentLoginRequestOutcome.sent] identically for every ID.
-  Future<StudentLoginRequestOutcome> requestStudentLogin(String studentId) async {
-    final result = await _callMap('requestStudentLogin', {
-      'studentId': studentId.trim(),
+  /// Super administrator: emails the student a new temporary password.
+  Future<ResendLoginOutcome> resendLogin(String studentNo) async {
+    final result = await _callMap('resendStudentLogin', {
+      'studentNo': studentNo,
     });
-    return result['alreadyActivated'] == true
-        ? StudentLoginRequestOutcome.alreadyActivated
-        : StudentLoginRequestOutcome.sent;
+    return switch (result['outcome']) {
+      'sent' => ResendLoginOutcome.sent,
+      'already_activated' => ResendLoginOutcome.alreadyActivated,
+      'no_email' => ResendLoginOutcome.noEmail,
+      'inactive' => ResendLoginOutcome.inactive,
+      _ => ResendLoginOutcome.notSent,
+    };
   }
 
   /// Sets the permanent password on the server. The session that called it is
@@ -322,7 +325,12 @@ class StudentRosterRepository {
           ? RosterImportStatus.partial
           : RosterImportStatus.complete,
       importId: asText(result['importId']),
-      counts: intMap(result['counts']),
+      counts: {
+        ...intMap(result['counts']),
+        // Summed across chunks with the other counts by the import page.
+        'emailsQueued':
+            (result['credentialEmailsQueued'] as num?)?.toInt() ?? 0,
+      },
       codes: [
         for (final c in asList(result['codes']))
           IssuedActivationCode.fromJson(asStringMap(c)),

@@ -1112,6 +1112,7 @@ const AUDIT_FEED_ACTION_LABELS: Record<string, string> = {
   STUDENT_ROSTER_RECORD_UPDATED: "Student roster record updated",
   STUDENT_ROSTER_STATUS_CHANGED: "Student roster status changed",
   STUDENT_ACTIVATION_LOCK_RESET: "Student activation lock reset",
+  STUDENT_LOGIN_RESENT: "Student login email resent",
   STUDENT_ACTIVATION_CODES_ISSUED: "Student activation codes issued",
   STUDENT_ACTIVATION_REVOKED: "Student activation revoked",
   STUDENT_INFO_REQUIREMENT_BACKFILLED: "Student info requirement backfilled",
@@ -3464,8 +3465,10 @@ export {
 export {
   requestStudentLogin,
   requestStudentLoginDev,
+  resendStudentLogin,
   completeStudentPasswordChange,
   listStudentCredentialRequests,
+  sendImportedStudentCredentials,
 } from "./student_login";
 export {
   getMyStudentInformation, getStudentPersonalInfo, listStudentCorrectionRequests, requestStudentCorrection,

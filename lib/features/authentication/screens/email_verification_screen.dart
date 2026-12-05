@@ -265,7 +265,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen>
       await auth.cancelPendingRegistration();
       if (!mounted) return;
       Navigator.of(context).pushNamedAndRemoveUntil(
-        wasStudent ? RouteNames.studentLoginRequest : RouteNames.signup,
+        wasStudent ? RouteNames.login : RouteNames.signup,
         (route) => false,
       );
     } catch (_) {

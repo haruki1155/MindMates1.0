@@ -219,10 +219,6 @@ class _LoginBodyState extends State<_LoginBody> {
     Navigator.of(context).pushNamed(RouteNames.signup);
   }
 
-  void _openStudentActivation() {
-    Navigator.of(context).pushNamed(RouteNames.studentLoginRequest);
-  }
-
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -260,7 +256,6 @@ class _LoginBodyState extends State<_LoginBody> {
                           onTogglePath: _togglePath,
                           onForgotPassword: _openForgotPassword,
                           onEmployeeSignUp: _openSignup,
-                          onActivateStudent: _openStudentActivation,
                           onSignIn: _handleSignIn,
                           onGoogleSignIn: _handleGoogleSignIn,
                         );
@@ -346,7 +341,6 @@ class _LoginFormCard extends StatelessWidget {
     required this.onTogglePath,
     required this.onForgotPassword,
     required this.onEmployeeSignUp,
-    required this.onActivateStudent,
     required this.onSignIn,
     required this.onGoogleSignIn,
   });
@@ -358,7 +352,6 @@ class _LoginFormCard extends StatelessWidget {
   final VoidCallback onTogglePath;
   final VoidCallback onForgotPassword;
   final VoidCallback onEmployeeSignUp;
-  final VoidCallback onActivateStudent;
   final Future<void> Function() onSignIn;
   final Future<void> Function() onGoogleSignIn;
 
@@ -468,18 +461,29 @@ class _LoginFormCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 18),
-          FilledButton.tonalIcon(
-            onPressed: onActivateStudent,
-            icon: const Icon(Icons.school_outlined, size: 18),
-            label: const Text('Email me my login'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(46),
-              foregroundColor: _LoginColors.text,
-              backgroundColor: _LoginColors.softGreen.withAlpha(110),
-              textStyle: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w900,
-              ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: _LoginColors.softGreen.withAlpha(110),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.school_outlined, size: 18, color: _LoginColors.text),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Students: PACC emails your Student ID and temporary '
+                    'password. Lost it or it expired? Visit the PACC office.',
+                    style: TextStyle(
+                      color: _LoginColors.text,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 8),

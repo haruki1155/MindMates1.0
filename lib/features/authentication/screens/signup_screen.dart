@@ -60,8 +60,7 @@ class _SignupBodyState extends State<_SignupBody> {
     return email.isNotEmpty && !AuthRepository.isSyntheticAuthEmail(email);
   }
 
-  bool get _isNonTeaching =>
-      _selectedDepartment == nonTeachingDepartmentOption;
+  bool get _isNonTeaching => _selectedDepartment == nonTeachingDepartmentOption;
 
   /// Sign up is employee-only; students activate through the roster.
   AssessmentRole get _registrationRole =>
@@ -283,15 +282,12 @@ class _SignupBodyState extends State<_SignupBody> {
     } catch (_) {}
   }
 
-  Future<void> _openStudentActivation() async {
+  Future<void> _openStudentSignIn() async {
     final navigator = Navigator.of(context);
     // A Google sign-in without a profile leaves a live session behind;
-    // activation needs a clean one.
+    // Student ID sign in needs a clean one.
     await _signOutGoogleSession();
-    // Rebuild the stack on top of sign in rather than replacing this screen, so
-    // backing out of activation lands somewhere usable.
     navigator.pushNamedAndRemoveUntil(RouteNames.login, (route) => false);
-    navigator.pushNamed(RouteNames.studentLoginRequest);
   }
 
   Future<bool> _confirmRegistrationEmail(
@@ -401,7 +397,7 @@ class _SignupBodyState extends State<_SignupBody> {
                     },
                     onTermsTap: _handleTermsChanged,
                     onSignUp: _handleSignUp,
-                    onActivateStudent: _openStudentActivation,
+                    onStudentSignIn: _openStudentSignIn,
                     onBackToSignIn: _backToSignIn,
                     requiredValidator: _requiredValidator,
                     employeeNumberValidator: _employeeNumberValidator,
@@ -453,7 +449,7 @@ class _SignupFormCard extends StatelessWidget {
     required this.dateOfBirth,
     required this.onPickDateOfBirth,
     required this.emailController,
-    required this.onActivateStudent,
+    required this.onStudentSignIn,
     required this.onBackToSignIn,
   });
 
@@ -480,7 +476,7 @@ class _SignupFormCard extends StatelessWidget {
   final DateTime? dateOfBirth;
   final Future<void> Function() onPickDateOfBirth;
   final TextEditingController emailController;
-  final VoidCallback onActivateStudent;
+  final VoidCallback onStudentSignIn;
   final VoidCallback onBackToSignIn;
 
   @override
@@ -525,7 +521,7 @@ class _SignupFormCard extends StatelessWidget {
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton(
-                onPressed: onActivateStudent,
+                onPressed: onStudentSignIn,
                 style: TextButton.styleFrom(
                   foregroundColor: _SignupColors.text,
                   minimumSize: const Size(0, 32),
@@ -536,7 +532,7 @@ class _SignupFormCard extends StatelessWidget {
                     fontWeight: FontWeight.w900,
                   ),
                 ),
-                child: const Text('Student? Email me my login'),
+                child: const Text('Student? Sign in with your Student ID'),
               ),
             ),
             const SizedBox(height: 4),

@@ -4,7 +4,10 @@ import {getApps, initializeApp} from "firebase-admin/app";
 import {getAuth} from "firebase-admin/auth";
 import {Timestamp, getFirestore} from "firebase-admin/firestore";
 
-import {LoginDeps, completePasswordChange, requestLogin, requestStudentLoginDev} from "./student_login";
+import {
+  LoginDeps, completePasswordChange, processCredentialDispatch, requestLogin, requestStudentLoginDev, resendLogin,
+} from "./student_login";
+import {ensureAuthUser} from "./test_auth_helper";
 import {FIRST_LOGIN_CLAIM, passwordMatches} from "./student_login_domain";
 import {studentAuthAliasEmail} from "./student_auth_alias";
 import {RECOVERY_CONTACTS, RECOVERY_EMAILS, recoveryEmailHash} from "./student_recovery_contacts";
@@ -356,4 +359,139 @@ test("an interrupted completion is reconciled by the next sign-in with the new p
   assert.equal((await db.collection("users").doc(uid).get()).data()?.mustChangePassword, false);
   assert.equal((await getAuth().getUser(uid)).customClaims?.[FIRST_LOGIN_CLAIM], undefined);
   assert.equal((await issuanceOf(s)).state, "completed");
+});
+
+// ------------------------------------------------------------------ import dispatch
+
+const importRef = db.collection("student_roster_imports").doc(`${run}-imp`);
+const emailCount = async (state: string) => Number((await importRef.get()).data()?.emails?.[state] ?? 0);
+
+async function queueDispatch(key: string) {
+  const ref = db.collection("student_credential_dispatch").doc(key);
+  docs.push(ref, importRef);
+  if (!(await importRef.get()).exists) await importRef.set({fileName: "t.csv", status: "complete"});
+  await ref.set({studentKey: key, importId: importRef.id, state: "queued"});
+  return ref;
+}
+
+test("dispatch issues a login and emails id, temp password and set-password link", async () => {
+  process.env.ADMIN_WEB_URL = "https://portal.example";
+  const s = await seedRow("disp");
+  emails.push(s.alias);
+  docs.push(db.collection(RECOVERY_EMAILS).doc(recoveryEmailHash(s.email)));
+  const ref = await queueDispatch(s.key);
+  mails.length = 0;
+  await processCredentialDispatch(s.key, deps);
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, s.email);
+  assert.ok(mails[0].text.includes(`Student ID: ${s.studentNo}`));
+  assert.ok(mails[0].text.includes(`https://portal.example/student/set-password?id=${encodeURIComponent(s.studentNo)}`));
+  assert.ok(await signIn(s.alias, passwordIn(mails[0])));
+  const user = (await userOf(s.alias))!;
+  assert.equal((await db.collection("users").doc(user.uid).get()).data()?.mustChangePassword, true);
+  assert.equal((await ref.get()).data()?.state, "sent");
+  assert.equal(await emailCount("sent"), 1);
+});
+
+test("dispatch is a no-op for an already activated row", async () => {
+  const s = await seedRow("dispact", {activated: true, userId: "someone", claimMethod: "administrator-approval"});
+  const ref = await queueDispatch(s.key);
+  mails.length = 0;
+  await processCredentialDispatch(s.key, deps);
+  assert.equal(mails.length, 0);
+  assert.equal((await ref.get()).data()?.state, "skipped");
+  assert.equal(await emailCount("skipped"), 1);
+});
+
+test("dispatch records failure when SMTP fails and the student can still request a login", async () => {
+  const s = await seedRow("dispfail");
+  emails.push(s.alias);
+  docs.push(db.collection(RECOVERY_EMAILS).doc(recoveryEmailHash(s.email)));
+  const ref = await queueDispatch(s.key);
+  mails.length = 0;
+  failMail = true;
+  try {
+    await processCredentialDispatch(s.key, deps);
+  } finally {
+    failMail = false;
+  }
+  assert.equal((await ref.get()).data()?.state, "failed");
+  assert.equal(await emailCount("failed"), 1);
+  assert.equal((await db.collection("student_login_issuance").doc(s.key).get()).data()?.state, "send-failed");
+  await ask({studentId: s.studentNo});
+  assert.equal(mails.length, 1);
+  assert.ok(await signIn(s.alias, passwordIn(mails[0])));
+});
+
+// ------------------------------------------------------------------ staff resend
+
+const adminUid = process.env.SUPER_ADMIN_UID ?? "";
+let adminCreated = false;
+const resend = (studentNo: string, uid = adminUid) => resendLogin({auth: {uid}, data: {studentNo}}, deps);
+
+before(async () => {
+  assert.ok(adminUid, "SUPER_ADMIN_UID required");
+  await ensureAuthUser(adminUid, true);
+  const admin = db.collection("users").doc(adminUid);
+  if (!(await admin.get()).exists) {
+    adminCreated = true;
+    await admin.set({accessRole: "admin", firstName: "Test", lastName: "Admin", email: "a@example.com"});
+  }
+});
+
+after(async () => {
+  if (adminCreated) await db.collection("users").doc(adminUid).delete();
+});
+
+test("staff resend emails a login to a student who never got one", async () => {
+  const s = await seedRow("rs1");
+  emails.push(s.alias);
+  docs.push(db.collection(RECOVERY_EMAILS).doc(recoveryEmailHash(s.email)));
+  mails.length = 0;
+  assert.deepEqual(await resend(s.studentNo), {outcome: "sent"});
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, s.email);
+  assert.ok(await signIn(s.alias, passwordIn(mails[0])));
+});
+
+test("staff resend skips the request cooldown and replaces the old temporary password", async () => {
+  const s = await seedRow("rs2");
+  emails.push(s.alias);
+  docs.push(db.collection(RECOVERY_EMAILS).doc(recoveryEmailHash(s.email)));
+  mails.length = 0;
+  await resend(s.studentNo);
+  assert.deepEqual(await resend(s.studentNo), {outcome: "sent"});
+  assert.equal(mails.length, 2);
+  assert.equal(await signIn(s.alias, passwordIn(mails[0])), false);
+  assert.ok(await signIn(s.alias, passwordIn(mails[1])));
+});
+
+test("staff resend explains why nothing was sent", async () => {
+  const active = await seedRow("rs3", {activated: true, userId: "someone", claimMethod: "administrator-approval"});
+  const noEmail = await seedRow("rs4", {contactEmail: ""});
+  const inactive = await seedRow("rs5", {status: "deactivated"});
+  mails.length = 0;
+  assert.deepEqual(await resend(active.studentNo), {outcome: "already_activated"});
+  assert.deepEqual(await resend(noEmail.studentNo), {outcome: "no_email"});
+  assert.deepEqual(await resend(inactive.studentNo), {outcome: "inactive"});
+  assert.equal(mails.length, 0);
+  await assert.rejects(resend(`${run}-missing`), (e: {code?: unknown}) => e?.code === "not-found");
+});
+
+test("staff resend is for the super administrator only", async () => {
+  const s = await seedRow("rs6");
+  await assert.rejects(resend(s.studentNo, "not-the-admin"), (e: {code?: unknown}) => e?.code === "permission-denied");
+});
+
+test("staff resend reports an email that could not be sent", async () => {
+  const s = await seedRow("rs7");
+  emails.push(s.alias);
+  docs.push(db.collection(RECOVERY_EMAILS).doc(recoveryEmailHash(s.email)));
+  failMail = true;
+  try {
+    await assert.rejects(resend(s.studentNo), (e: {code?: unknown}) => e?.code === "unavailable");
+  } finally {
+    failMail = false;
+  }
+  assert.equal((await db.collection("student_login_issuance").doc(s.key).get()).data()?.state, "send-failed");
 });

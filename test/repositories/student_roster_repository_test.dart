@@ -31,6 +31,23 @@ void main() {
     'expiresAt': '2026-12-01T00:00:00.000Z',
   });
 
+  test('resendLogin calls resendStudentLogin and maps every outcome', () async {
+    final repo = build();
+    for (final (raw, outcome) in [
+      ('sent', ResendLoginOutcome.sent),
+      ('already_activated', ResendLoginOutcome.alreadyActivated),
+      ('no_email', ResendLoginOutcome.noEmail),
+      ('inactive', ResendLoginOutcome.inactive),
+      ('not_sent', ResendLoginOutcome.notSent),
+      ('something-new', ResendLoginOutcome.notSent),
+    ]) {
+      respond = (_) => _m({'outcome': raw});
+      expect(await repo.resendLogin('2021-001'), outcome);
+    }
+    expect(calls.last.$1, 'resendStudentLogin');
+    expect(calls.last.$2, {'studentNo': '2021-001'});
+  });
+
   test('previewImport maps kinds and changes', () async {
     final repo = build();
     respond = (_) => _m({
@@ -99,6 +116,20 @@ void main() {
     expect(r.failedRows.single.studentNo, '9');
     expect(r.message, 'stopped');
     expect(r.counts['new'], 1);
+  });
+
+  test('commitImport reports queued login emails in counts', () async {
+    final repo = build();
+    respond = (_) => _m({
+      'status': 'complete',
+      'importId': 'i',
+      'counts': _m({'new': 3, 'updated': 0, 'linked': 0}),
+      'codes': <Object?>[],
+      'credentialEmailsQueued': 2,
+    });
+    final r = await repo.commitImport('f', [{}]);
+    expect(r.counts['new'], 3);
+    expect(r.counts['emailsQueued'], 2);
   });
 
   test('commitImport complete has no failed rows', () async {
@@ -388,6 +419,19 @@ void main() {
       expect(recorded.last.$2, isNull);
     },
   );
+
+  test('RosterImportRecord.fromJson reads login email outcomes', () {
+    final record = RosterImportRecord.fromJson({
+      'id': 'i',
+      'fileName': 'f.csv',
+      'status': 'complete',
+      'counts': {'new': 2},
+      'emails': {'sent': 3, 'failed': 1, 'skipped': 0},
+      'importedByName': 'A',
+      'importedAt': '2026-12-04T00:00:00.000Z',
+    });
+    expect(record.emails, {'sent': 3, 'failed': 1, 'skipped': 0});
+  });
 
   test(
     'RosterImportRecord.fromJson parses known statuses and tolerates legacy or malformed fields',

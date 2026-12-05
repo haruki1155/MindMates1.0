@@ -6,6 +6,7 @@ import 'core/config/app_environment.dart';
 import 'features/admin/screens/admin_auth_gate.dart';
 import 'features/admin/screens/admin_email_action_screen.dart';
 import 'features/admin/theme/admin_theme.dart';
+import 'features/authentication/screens/student_set_password_page.dart';
 import 'firebase_options_selector.dart';
 import 'services/firebase/firebase_app_check_service.dart';
 
@@ -111,6 +112,11 @@ class MindMateAdminApp extends StatelessWidget {
         uri: uri,
         auth: auth,
         onReplaceLocation: onReplaceLocation,
+      );
+    }
+    if (StudentSetPasswordPage.supports(uri)) {
+      return StudentSetPasswordPage(
+        initialStudentId: uri.queryParameters['id'],
       );
     }
     return authGateBuilder?.call(context) ?? const AdminAuthGate();

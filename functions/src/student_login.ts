@@ -3,11 +3,12 @@ import {getApps, initializeApp} from "firebase-admin/app";
 import {getAuth} from "firebase-admin/auth";
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
 import {error as logError} from "firebase-functions/logger";
+import {onDocumentCreated} from "firebase-functions/v2/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 
-import {canonicalLoginId, smtpAppPassword} from "./account_recovery";
-import {requireSuperAdmin, requireUid} from "./access";
-import {AUDIT_CATEGORIES, writeAudit} from "./audit";
+import {canonicalLoginId, resolveStaffVerificationWebUrl, smtpAppPassword} from "./account_recovery";
+import {requireAdmin, requireSuperAdmin, requireUid, roleOf} from "./access";
+import {AUDIT_CATEGORIES, actorName, writeAudit, writeAuditBatch} from "./audit";
 import {
   RecoveryDeps, assertDevEndpointAllowed, callerIp, consumeWindow, currentProjectId, defaultRecoveryDeps,
 } from "./student_account_recovery";
@@ -19,6 +20,7 @@ import {
   isAlreadyActivatedRosterLogin, mayReissue, validatePermanentPassword,
 } from "./student_login_domain";
 import {rosterStudentProfile} from "./student_profile";
+import {CREDENTIAL_DISPATCH} from "./student_roster";
 import {RECOVERY_CONTACTS, RECOVERY_EMAILS, normalizeRecoveryContactEmail, recoveryEmailHash} from "./student_recovery_contacts";
 
 if (!getApps().length) initializeApp();
@@ -105,7 +107,10 @@ type Plan =
   | {kind: "create"; uid: string}
   | {kind: "reissue"; uid: string};
 
-async function issueIfEligible(key: string, deps: LoginDeps): Promise<"done" | "already_activated"> {
+/** `staff`: a PACC staff resend, which skips the cooldown and daily cap that guard the anonymous request. */
+export async function issueIfEligible(
+  key: string, deps: LoginDeps, opts: {staff?: boolean} = {},
+): Promise<"done" | "already_activated"> {
   const rosterRef = db().collection("student_roster").doc(key);
   const row = (await rosterRef.get()).data();
   const email = rosterEmail(row);
@@ -144,7 +149,7 @@ async function issueIfEligible(key: string, deps: LoginDeps): Promise<"done" | "
     const timing = {
       expiresAtMs: Number(d.expiresAtMs ?? 0), lastSentAtMs: Number(d.lastSentAtMs ?? 0), issuedInWindow: Number(d.issuedInWindow ?? 0),
     };
-    if (d.state !== "send-failed" && !mayReissue(timing, now)) return {kind: "none"};
+    if (d.state !== "send-failed" && !opts.staff && !mayReissue(timing, now)) return {kind: "none"};
     const freshWindow = now - Number(d.windowStartMs ?? 0) >= DAY_MS;
     transaction.update(issuanceRef, {
       lastSentAtMs: now, windowStartMs: freshWindow ? now : d.windowStartMs,
@@ -240,21 +245,130 @@ async function rotatePassword(
   await issuanceRef.update({state: "issued", ...stored, expiresAtMs: now + TEMP_PASSWORD_TTL_MS});
 }
 
+/** The web page where the student sets a permanent password, or null when this project has no portal URL. */
+function setPasswordLink(studentNo: string): string | null {
+  try {
+    return `${resolveStaffVerificationWebUrl()}/student/set-password?id=${encodeURIComponent(studentNo)}`;
+  } catch {
+    return null;
+  }
+}
+
 async function sendLoginMail(deps: LoginDeps, to: string, studentNo: string, password: string): Promise<void> {
+  const link = setPasswordLink(studentNo);
+  const howTo = link
+    ? "Open the link, enter your Student ID and temporary password, then choose your new password."
+    : "Sign in with these, then choose your own password.";
   const lines = [
     "Your MindMate login", "",
     `Student ID: ${studentNo}`, `Temporary password: ${password}`, "",
-    "Sign in with these, then choose your own password. The temporary password works for 24 hours.",
-    "If you did not ask for this, you can ignore this email.",
+    ...(link ? [`Set your password: ${link}`, ""] : []),
+    `${howTo} The temporary password works for 24 hours.`,
+    "If it expires, ask the PACC office to send you a new one.",
   ];
   await deps.sendMail({
     to, subject: "Your MindMate login", text: lines.join("\n"),
     html: `<div style="font-family:Arial,Helvetica,sans-serif;color:#242424"><h2>Your MindMate login</h2>`
       + `<p>Student ID: <strong>${escapeHtml(studentNo)}</strong><br>Temporary password: <strong style="font-family:monospace">${escapeHtml(password)}</strong></p>`
-      + `<p>Sign in with these, then choose your own password. The temporary password works for 24 hours.</p>`
-      + `<p style="color:#77736d;font-size:12px">If you did not ask for this, you can ignore this email.</p></div>`,
+      + (link ? `<p><a href="${escapeHtml(link)}">Set your password</a></p>` : "")
+      + `<p>${howTo} The temporary password works for 24 hours.</p>`
+      + `<p style="color:#77736d;font-size:12px">If it expires, ask the PACC office to send you a new one.</p></div>`,
   });
 }
+
+// ------------------------------------------------------------------ import dispatch
+
+/**
+ * Sends the login of one student queued by the roster import. Never throws: a trigger retry could send a second
+ * email, and a failed send is already recorded on the issuance (`send-failed`), which a staff resend recovers.
+ */
+export async function processCredentialDispatch(key: string, deps: LoginDeps = defaultLoginDeps): Promise<void> {
+  const ref = db().collection(CREDENTIAL_DISPATCH).doc(key);
+  let sent = false;
+  const tracked: LoginDeps = {...deps, sendMail: async (mail) => {
+    await deps.sendMail(mail);
+    sent = true;
+  }};
+  let state: "sent" | "skipped" | "failed";
+  try {
+    await issueIfEligible(key, tracked);
+    // Skipped: no longer eligible (deactivated, already activated, or the email belongs to another account).
+    state = sent ? "sent" : "skipped";
+  } catch (error) {
+    state = "failed";
+    logError("Imported student login could not be sent", {
+      correlationId: randomUUID(), error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  const importId = String((await ref.get().catch(() => null))?.data()?.importId ?? "");
+  await ref.update({state, processedAt: FieldValue.serverTimestamp()}).catch(() => undefined);
+  // Shown per import in Import history, so the registrar sees which emails did not go out.
+  if (importId) {
+    await db().collection("student_roster_imports").doc(importId)
+      .update({[`emails.${state}`]: FieldValue.increment(1)}).catch(() => undefined);
+  }
+}
+
+// ------------------------------------------------------------------ staff resend
+
+export type ResendOutcome = "sent" | "already_activated" | "no_email" | "inactive" | "not_sent";
+
+/**
+ * The super administrator re-sends a student's login (lost or expired email). Unlike the old student request it says
+ * why nothing was sent, because the caller is trusted staff looking at the roster anyway.
+ */
+export async function resendLogin(
+  request: {auth?: {uid: string} | null; data?: unknown}, deps: LoginDeps = defaultLoginDeps,
+): Promise<{outcome: ResendOutcome}> {
+  const actorId = requireUid(request);
+  const actor = await requireAdmin(actorId);
+  const raw = request.data && typeof request.data === "object" ? (request.data as {studentNo?: unknown}).studentNo : undefined;
+  let key: string | null = null;
+  try {
+    key = canonicalLoginId(raw);
+  } catch {
+    key = null;
+  }
+  if (!key) throw new HttpsError("invalid-argument", "Enter a valid Student No.");
+  const row = (await db().collection("student_roster").doc(key).get()).data();
+  if (!row) throw new HttpsError("not-found", "No roster record has this Student No.");
+
+  let outcome: ResendOutcome;
+  if (row.status !== "active") outcome = "inactive";
+  else if (!rosterEmail(row)) outcome = "no_email";
+  else {
+    let sent = false;
+    const tracked: LoginDeps = {...deps, minResponseMs: 0, sendMail: async (mail) => {
+      await deps.sendMail(mail);
+      sent = true;
+    }};
+    try {
+      const result = await issueIfEligible(key, tracked, {staff: true});
+      outcome = sent ? "sent" : result === "already_activated" ? "already_activated" : "not_sent";
+    } catch (error) {
+      logError("Staff login resend failed", {
+        correlationId: randomUUID(), error: error instanceof Error ? error.message : String(error),
+      });
+      throw new HttpsError("unavailable", "The login email could not be sent. Try again in a few minutes.");
+    }
+  }
+  const batch = db().batch();
+  writeAuditBatch(batch, db(), {
+    actorId, actorNameSnapshot: actorName(actor), actorRoleSnapshot: roleOf(actor) || "admin",
+    action: "STUDENT_LOGIN_RESENT", category: AUDIT_CATEGORIES.userManagement,
+    targetType: "student_roster", targetId: key, metadata: {studentKey: key, outcome},
+  });
+  await batch.commit();
+  return {outcome};
+}
+
+export const resendStudentLogin = onCall({secrets: [smtpAppPassword]}, (request) => resendLogin(request));
+
+// One at a time, so a large import does not burst past the SMTP account's sending rate.
+export const sendImportedStudentCredentials = onDocumentCreated(
+  {document: `${CREDENTIAL_DISPATCH}/{studentKey}`, secrets: [smtpAppPassword], maxInstances: 1, concurrency: 1},
+  (event) => processCredentialDispatch(event.params.studentKey),
+);
 
 // ------------------------------------------------------------------ permanent password
 
@@ -306,7 +420,7 @@ export async function completePasswordChange(request: PasswordChangeRequest, dep
       throw precondition("Sign in again with your new password.", "sign-in-again");
     }
   } else if (issuance.state === "issued") {
-    if (Number(issuance.expiresAtMs ?? 0) <= now) throw precondition("This temporary password has expired. Ask for a new login.", "expired");
+    if (Number(issuance.expiresAtMs ?? 0) <= now) throw precondition("This temporary password has expired. Ask the PACC office to send you a new login.", "expired");
     if (now / 1000 - authTimeMs / 1000 > RECENT_LOGIN_SECONDS) throw precondition("Sign in again to change your password.", "recent-login-required");
     const raw = request.data && typeof request.data === "object" ? (request.data as {newPassword?: unknown}).newPassword : undefined;
     validatePermanentPassword(raw, {studentKey: key, temporary: {hash: String(issuance.hash), salt: String(issuance.salt)}});

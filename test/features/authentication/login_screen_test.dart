@@ -64,21 +64,23 @@ void main() {
   });
 
   testWidgets(
-    'login offers an emailed student login and employee sign up, not Create account',
+    'login tells students their login is emailed by PACC and offers employee sign up',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(900, 1200));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       await tester.pumpWidget(_LoginHarness(authProvider: _FakeAuthProvider()));
 
-      expect(find.text('Email me my login'), findsOneWidget);
+      expect(find.text('Email me my login'), findsNothing);
+      expect(
+        find.text(
+          'Students: PACC emails your Student ID and temporary password. '
+          'Lost it or it expired? Visit the PACC office.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Employee sign up'), findsOneWidget);
       expect(find.text('Create account'), findsNothing);
-
-      await tester.ensureVisible(find.text('Email me my login'));
-      await tester.tap(find.text('Email me my login'));
-      await tester.pumpAndSettle();
-      expect(find.text('login request target'), findsOneWidget);
     },
   );
 
@@ -338,8 +340,6 @@ class _LoginHarness extends StatelessWidget {
         routes: {
           RouteNames.onboarding: (_) =>
               const Scaffold(body: Center(child: Text('onboarding target'))),
-          RouteNames.studentLoginRequest: (_) =>
-              const Scaffold(body: Center(child: Text('login request target'))),
           RouteNames.home: (_) =>
               const Scaffold(body: Center(child: Text('home target'))),
           RouteNames.signup: (_) =>

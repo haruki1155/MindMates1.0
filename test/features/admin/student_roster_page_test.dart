@@ -169,6 +169,14 @@ class _Repo extends StudentRosterRepository {
     calls.add('lock:$studentNo');
   }
 
+  ResendLoginOutcome resendOutcome = ResendLoginOutcome.sent;
+
+  @override
+  Future<ResendLoginOutcome> resendLogin(String studentNo) async {
+    calls.add('resend:$studentNo');
+    return resendOutcome;
+  }
+
   List<StudentAccountClaim> claims = [];
 
   @override
@@ -408,6 +416,31 @@ void main() {
     expect(_button(tester, 'Import').onPressed, isNull);
   });
 
+  testWidgets('import summary says how many login emails were queued', (
+    tester,
+  ) async {
+    final repo = _Repo()
+      ..commitOverride = (index) => const RosterImportResult(
+        status: RosterImportStatus.complete,
+        importId: 'imp-0',
+        counts: {'new': 2, 'updated': 0, 'linked': 0, 'emailsQueued': 2},
+        codes: [],
+      );
+    await _pump(
+      tester,
+      repo,
+      file: _csvFile([_csvRow('2021-001'), _csvRow('2021-002')]),
+    );
+    await _chooseAndPreview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Import'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('2 new · 0 updated · 0 linked · 2 login emails queued'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'import sends one call per chunk and summarises, with no activation codes',
     (tester) async {
@@ -536,6 +569,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Revoke activation'), findsOneWidget);
     expect(find.textContaining('activation code'), findsNothing);
+  });
+
+  testWidgets('every active row offers Resend login email', (tester) async {
+    await _pump(tester, _Repo());
+    for (final studentNo in ['2021-001', '2021-002']) {
+      await tester.tap(find.byTooltip('Actions for $studentNo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Resend login email'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('Resend login email sends and confirms it', (tester) async {
+    final repo = _Repo();
+    await _pump(tester, repo);
+    await openMenu(tester, '2021-001', 'Resend login email');
+    expect(repo.calls, contains('resend:2021-001'));
+    expect(
+      find.text("New login emailed to the student's email on file."),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Resend login email explains when nothing was sent', (
+    tester,
+  ) async {
+    final repo = _Repo()..resendOutcome = ResendLoginOutcome.alreadyActivated;
+    await _pump(tester, repo);
+    await openMenu(tester, '2021-002', 'Resend login email');
+    expect(
+      find.text(
+        'Not sent: this student already set a password. They can use '
+        'Forgot password in the app.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('edit, reset lock and deactivate call the repository', (
@@ -762,6 +832,7 @@ void main() {
             rowCount: 15,
             failedRowCount: 0,
             counts: const {'new': 10, 'updated': 3, 'linked': 2},
+            emails: const {'sent': 9, 'failed': 1, 'skipped': 0},
             importedByName: 'Admin A',
             importedAt: DateTime.utc(2026, 11, 2, 8),
           ),
@@ -818,6 +889,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('4 row(s) not imported'), findsOneWidget);
+      expect(
+        find.textContaining('Login emails: 9 sent · 1 failed · 0 skipped'),
+        findsOneWidget,
+      );
       expect(
         find.textContaining('Import outcome requires verification.'),
         findsWidgets,
