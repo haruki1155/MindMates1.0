@@ -30,7 +30,7 @@ void main() {
     expect(find.textContaining('JOT1234'), findsNothing);
     expect(find.textContaining('7 characters'), findsNothing);
     expect(find.textContaining('3 letters'), findsNothing);
-    expect(find.text('Student? Email me my login'), findsOneWidget);
+    expect(find.text('Student? Sign in with your Student ID'), findsOneWidget);
     expect(find.text('Employee No.'), findsWidgets);
     expect(find.text('Employee ID'), findsNothing);
     expect(find.text('Student account'), findsNothing);
@@ -260,7 +260,7 @@ void main() {
     },
   );
 
-  testWidgets('student link on sign up points to student activation', (
+  testWidgets('student link on sign up goes back to Student ID sign in', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(900, 1600));
@@ -269,10 +269,12 @@ void main() {
     await tester.pumpWidget(_SignupHarness(authProvider: _FakeAuthProvider()));
     await _settleSignup(tester);
 
-    await tester.ensureVisible(find.text('Student? Email me my login'));
-    await tester.tap(find.text('Student? Email me my login'));
+    await tester.ensureVisible(
+      find.text('Student? Sign in with your Student ID'),
+    );
+    await tester.tap(find.text('Student? Sign in with your Student ID'));
     await tester.pumpAndSettle();
-    expect(find.text('login request target'), findsOneWidget);
+    expect(find.text('login target'), findsOneWidget);
   });
 
   testWidgets('a Google profile setup can always get back to sign in', (
@@ -295,7 +297,7 @@ void main() {
   });
 
   testWidgets(
-    'student activation from a Google profile setup keeps login reachable',
+    'the student link from a Google profile setup signs out and goes to sign in',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(900, 1600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -304,16 +306,13 @@ void main() {
       await tester.pumpWidget(_SignupHarness(authProvider: authProvider));
       await _settleSignup(tester);
 
-      await tester.ensureVisible(find.text('Student? Email me my login'));
-      await tester.tap(find.text('Student? Email me my login'));
+      await tester.ensureVisible(
+        find.text('Student? Sign in with your Student ID'),
+      );
+      await tester.tap(find.text('Student? Sign in with your Student ID'));
       await tester.pumpAndSettle();
 
       expect(authProvider.signOutCalls, 1);
-      expect(find.text('login request target'), findsOneWidget);
-
-      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-      navigator.pop();
-      await tester.pumpAndSettle();
       expect(find.text('login target'), findsOneWidget);
     },
   );
@@ -456,8 +455,6 @@ class _SignupHarness extends StatelessWidget {
       child: MaterialApp(
         home: const SignupScreen(),
         routes: {
-          RouteNames.studentLoginRequest: (_) =>
-              const Scaffold(body: Center(child: Text('login request target'))),
           RouteNames.onboarding: (_) =>
               const Scaffold(body: Center(child: Text('onboarding target'))),
           RouteNames.profileSetup: (_) =>

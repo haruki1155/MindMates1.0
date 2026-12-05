@@ -169,6 +169,14 @@ class _Repo extends StudentRosterRepository {
     calls.add('lock:$studentNo');
   }
 
+  ResendLoginOutcome resendOutcome = ResendLoginOutcome.sent;
+
+  @override
+  Future<ResendLoginOutcome> resendLogin(String studentNo) async {
+    calls.add('resend:$studentNo');
+    return resendOutcome;
+  }
+
   List<StudentAccountClaim> claims = [];
 
   @override
@@ -561,6 +569,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Revoke activation'), findsOneWidget);
     expect(find.textContaining('activation code'), findsNothing);
+  });
+
+  testWidgets('every active row offers Resend login email', (tester) async {
+    await _pump(tester, _Repo());
+    for (final studentNo in ['2021-001', '2021-002']) {
+      await tester.tap(find.byTooltip('Actions for $studentNo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Resend login email'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('Resend login email sends and confirms it', (tester) async {
+    final repo = _Repo();
+    await _pump(tester, repo);
+    await openMenu(tester, '2021-001', 'Resend login email');
+    expect(repo.calls, contains('resend:2021-001'));
+    expect(
+      find.text("New login emailed to the student's email on file."),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Resend login email explains when nothing was sent', (
+    tester,
+  ) async {
+    final repo = _Repo()..resendOutcome = ResendLoginOutcome.alreadyActivated;
+    await _pump(tester, repo);
+    await openMenu(tester, '2021-002', 'Resend login email');
+    expect(
+      find.text(
+        'Not sent: this student already set a password. They can use '
+        'Forgot password in the app.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('edit, reset lock and deactivate call the repository', (

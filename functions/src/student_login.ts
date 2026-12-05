@@ -7,8 +7,8 @@ import {onDocumentCreated} from "firebase-functions/v2/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 
 import {canonicalLoginId, resolveStaffVerificationWebUrl, smtpAppPassword} from "./account_recovery";
-import {requireSuperAdmin, requireUid} from "./access";
-import {AUDIT_CATEGORIES, writeAudit} from "./audit";
+import {requireAdmin, requireSuperAdmin, requireUid, roleOf} from "./access";
+import {AUDIT_CATEGORIES, actorName, writeAudit, writeAuditBatch} from "./audit";
 import {
   RecoveryDeps, assertDevEndpointAllowed, callerIp, consumeWindow, currentProjectId, defaultRecoveryDeps,
 } from "./student_account_recovery";
@@ -107,7 +107,10 @@ type Plan =
   | {kind: "create"; uid: string}
   | {kind: "reissue"; uid: string};
 
-export async function issueIfEligible(key: string, deps: LoginDeps): Promise<"done" | "already_activated"> {
+/** `staff`: a PACC staff resend, which skips the cooldown and daily cap that guard the anonymous request. */
+export async function issueIfEligible(
+  key: string, deps: LoginDeps, opts: {staff?: boolean} = {},
+): Promise<"done" | "already_activated"> {
   const rosterRef = db().collection("student_roster").doc(key);
   const row = (await rosterRef.get()).data();
   const email = rosterEmail(row);
@@ -146,7 +149,7 @@ export async function issueIfEligible(key: string, deps: LoginDeps): Promise<"do
     const timing = {
       expiresAtMs: Number(d.expiresAtMs ?? 0), lastSentAtMs: Number(d.lastSentAtMs ?? 0), issuedInWindow: Number(d.issuedInWindow ?? 0),
     };
-    if (d.state !== "send-failed" && !mayReissue(timing, now)) return {kind: "none"};
+    if (d.state !== "send-failed" && !opts.staff && !mayReissue(timing, now)) return {kind: "none"};
     const freshWindow = now - Number(d.windowStartMs ?? 0) >= DAY_MS;
     transaction.update(issuanceRef, {
       lastSentAtMs: now, windowStartMs: freshWindow ? now : d.windowStartMs,
@@ -261,7 +264,7 @@ async function sendLoginMail(deps: LoginDeps, to: string, studentNo: string, pas
     `Student ID: ${studentNo}`, `Temporary password: ${password}`, "",
     ...(link ? [`Set your password: ${link}`, ""] : []),
     `${howTo} The temporary password works for 24 hours.`,
-    "If you did not ask for this, you can ignore this email.",
+    "If it expires, ask the PACC office to send you a new one.",
   ];
   await deps.sendMail({
     to, subject: "Your MindMate login", text: lines.join("\n"),
@@ -269,7 +272,7 @@ async function sendLoginMail(deps: LoginDeps, to: string, studentNo: string, pas
       + `<p>Student ID: <strong>${escapeHtml(studentNo)}</strong><br>Temporary password: <strong style="font-family:monospace">${escapeHtml(password)}</strong></p>`
       + (link ? `<p><a href="${escapeHtml(link)}">Set your password</a></p>` : "")
       + `<p>${howTo} The temporary password works for 24 hours.</p>`
-      + `<p style="color:#77736d;font-size:12px">If you did not ask for this, you can ignore this email.</p></div>`,
+      + `<p style="color:#77736d;font-size:12px">If it expires, ask the PACC office to send you a new one.</p></div>`,
   });
 }
 
@@ -277,7 +280,7 @@ async function sendLoginMail(deps: LoginDeps, to: string, studentNo: string, pas
 
 /**
  * Sends the login of one student queued by the roster import. Never throws: a trigger retry could send a second
- * email, and a failed send is already recorded on the issuance (`send-failed`), which "Request login" recovers.
+ * email, and a failed send is already recorded on the issuance (`send-failed`), which a staff resend recovers.
  */
 export async function processCredentialDispatch(key: string, deps: LoginDeps = defaultLoginDeps): Promise<void> {
   const ref = db().collection(CREDENTIAL_DISPATCH).doc(key);
@@ -305,6 +308,61 @@ export async function processCredentialDispatch(key: string, deps: LoginDeps = d
       .update({[`emails.${state}`]: FieldValue.increment(1)}).catch(() => undefined);
   }
 }
+
+// ------------------------------------------------------------------ staff resend
+
+export type ResendOutcome = "sent" | "already_activated" | "no_email" | "inactive" | "not_sent";
+
+/**
+ * The super administrator re-sends a student's login (lost or expired email). Unlike the old student request it says
+ * why nothing was sent, because the caller is trusted staff looking at the roster anyway.
+ */
+export async function resendLogin(
+  request: {auth?: {uid: string} | null; data?: unknown}, deps: LoginDeps = defaultLoginDeps,
+): Promise<{outcome: ResendOutcome}> {
+  const actorId = requireUid(request);
+  const actor = await requireAdmin(actorId);
+  const raw = request.data && typeof request.data === "object" ? (request.data as {studentNo?: unknown}).studentNo : undefined;
+  let key: string | null = null;
+  try {
+    key = canonicalLoginId(raw);
+  } catch {
+    key = null;
+  }
+  if (!key) throw new HttpsError("invalid-argument", "Enter a valid Student No.");
+  const row = (await db().collection("student_roster").doc(key).get()).data();
+  if (!row) throw new HttpsError("not-found", "No roster record has this Student No.");
+
+  let outcome: ResendOutcome;
+  if (row.status !== "active") outcome = "inactive";
+  else if (!rosterEmail(row)) outcome = "no_email";
+  else {
+    let sent = false;
+    const tracked: LoginDeps = {...deps, minResponseMs: 0, sendMail: async (mail) => {
+      await deps.sendMail(mail);
+      sent = true;
+    }};
+    try {
+      const result = await issueIfEligible(key, tracked, {staff: true});
+      outcome = sent ? "sent" : result === "already_activated" ? "already_activated" : "not_sent";
+    } catch (error) {
+      logError("Staff login resend failed", {
+        correlationId: randomUUID(), error: error instanceof Error ? error.message : String(error),
+      });
+      throw new HttpsError("unavailable", "The login email could not be sent. Try again in a few minutes.");
+    }
+  }
+  const batch = db().batch();
+  writeAuditBatch(batch, db(), {
+    actorId, actorNameSnapshot: actorName(actor), actorRoleSnapshot: roleOf(actor) || "admin",
+    action: "STUDENT_LOGIN_RESENT", category: AUDIT_CATEGORIES.userManagement,
+    targetType: "student_roster", targetId: key, metadata: {studentKey: key, outcome},
+  });
+  await batch.commit();
+  return {outcome};
+}
+
+export const resendStudentLogin = onCall({secrets: [smtpAppPassword]}, (request) => resendLogin(request));
 
 // One at a time, so a large import does not burst past the SMTP account's sending rate.
 export const sendImportedStudentCredentials = onDocumentCreated(
@@ -362,7 +420,7 @@ export async function completePasswordChange(request: PasswordChangeRequest, dep
       throw precondition("Sign in again with your new password.", "sign-in-again");
     }
   } else if (issuance.state === "issued") {
-    if (Number(issuance.expiresAtMs ?? 0) <= now) throw precondition("This temporary password has expired. Ask for a new login.", "expired");
+    if (Number(issuance.expiresAtMs ?? 0) <= now) throw precondition("This temporary password has expired. Ask the PACC office to send you a new login.", "expired");
     if (now / 1000 - authTimeMs / 1000 > RECENT_LOGIN_SECONDS) throw precondition("Sign in again to change your password.", "recent-login-required");
     const raw = request.data && typeof request.data === "object" ? (request.data as {newPassword?: unknown}).newPassword : undefined;
     validatePermanentPassword(raw, {studentKey: key, temporary: {hash: String(issuance.hash), salt: String(issuance.salt)}});

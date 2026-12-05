@@ -31,6 +31,23 @@ void main() {
     'expiresAt': '2026-12-01T00:00:00.000Z',
   });
 
+  test('resendLogin calls resendStudentLogin and maps every outcome', () async {
+    final repo = build();
+    for (final (raw, outcome) in [
+      ('sent', ResendLoginOutcome.sent),
+      ('already_activated', ResendLoginOutcome.alreadyActivated),
+      ('no_email', ResendLoginOutcome.noEmail),
+      ('inactive', ResendLoginOutcome.inactive),
+      ('not_sent', ResendLoginOutcome.notSent),
+      ('something-new', ResendLoginOutcome.notSent),
+    ]) {
+      respond = (_) => _m({'outcome': raw});
+      expect(await repo.resendLogin('2021-001'), outcome);
+    }
+    expect(calls.last.$1, 'resendStudentLogin');
+    expect(calls.last.$2, {'studentNo': '2021-001'});
+  });
+
   test('previewImport maps kinds and changes', () async {
     final repo = build();
     respond = (_) => _m({

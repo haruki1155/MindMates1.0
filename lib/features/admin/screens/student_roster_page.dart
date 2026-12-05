@@ -388,7 +388,9 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
           selectedCount: 0,
           activeStatusFilter: _statusFilter,
           onToggleStatusFilter: (next) {
-            if (_statusFilter == next && !_rosterLoading && _rosterError == null) {
+            if (_statusFilter == next &&
+                !_rosterLoading &&
+                _rosterError == null) {
               return;
             }
             setState(() => _statusFilter = next);
@@ -521,10 +523,7 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
       decoration: BoxDecoration(
         color: AdminColors.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: AdminColors.border,
-          width: 1,
-        ),
+        border: Border.all(color: AdminColors.border, width: 1),
       ),
       child: ListTile(
         title: Text(
@@ -559,6 +558,11 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
                 onSelected: (v) => _rowAction(row, v),
                 itemBuilder: (_) => [
                   const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                  if (!deactivated)
+                    const PopupMenuItem(
+                      value: 'resend',
+                      child: Text('Resend login email'),
+                    ),
                   if (!row.activated)
                     const PopupMenuItem(
                       value: 'lock',
@@ -589,6 +593,25 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
           course: row.course,
           yearLevel: row.yearLevel,
         );
+      case 'resend':
+        await _guarded(row.studentNo, () async {
+          final outcome = await _repo.resendLogin(row.studentNo);
+          _toast(switch (outcome) {
+            ResendLoginOutcome.sent =>
+              "New login emailed to the student's email on file.",
+            ResendLoginOutcome.alreadyActivated =>
+              'Not sent: this student already set a password. They can use '
+                  'Forgot password in the app.',
+            ResendLoginOutcome.noEmail =>
+              'Not sent: no email on file. Re-import this student with an '
+                  'Email to add one.',
+            ResendLoginOutcome.inactive =>
+              'Not sent: this student is deactivated.',
+            ResendLoginOutcome.notSent =>
+              'Not sent: the email on file belongs to another account, or a '
+                  'login is being created. Try again in a few minutes.',
+          });
+        });
       case 'lock':
         await _guarded(row.studentNo, () async {
           await _repo.resetActivationLock(row.studentNo);
@@ -1482,10 +1505,7 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
                 child: Text('No preview rows match the selected filter.'),
               )
             else if (filteredRows.length > 8)
-              SizedBox(
-                height: 420,
-                child: SingleChildScrollView(child: table),
-              )
+              SizedBox(height: 420, child: SingleChildScrollView(child: table))
             else
               table,
             const SizedBox(height: 12),
@@ -1895,7 +1915,9 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
         if (list.isEmpty && _credentialLogsError == null)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 16),
-            child: Text('No student login credential requests have been recorded yet.'),
+            child: Text(
+              'No student login credential requests have been recorded yet.',
+            ),
           ),
         for (final log in list) _credentialLogCard(log),
       ],
