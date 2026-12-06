@@ -54,6 +54,7 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
   bool _loading = true;
   String? _error;
   final _busy = <String>{};
+  final _pending = <String>{};
 
   @override
   void initState() {
@@ -79,13 +80,16 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
   Future<void> _load({bool more = false}) => _run(() async {
     setState(() => _loading = true);
     try {
+      // The list and the completion summary load in parallel.
+      final summaryFuture = widget.isSuperAdmin && !more
+          ? _repo.summary()
+          : Future.value(_summary);
+      summaryFuture.ignore(); // still awaited below; only if list() throws
       final page = await _repo.list(
         search: _search.text,
         pageToken: more ? _nextPageToken : null,
       );
-      final summary = widget.isSuperAdmin && !more
-          ? await _repo.summary()
-          : _summary;
+      final summary = await summaryFuture;
       if (!mounted) return;
       setState(() {
         _items = page.items;
@@ -126,7 +130,12 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
     if (mounted) setState(() => _busy.remove(key));
   }
 
-  void _applyMark(RequirementRow row, String itemId, RequirementMark mark) {
+  void _applyMark(RequirementRow stale, String itemId, RequirementMark mark) {
+    // Read the live row: another tick on it may have landed since.
+    final row = _rows.firstWhere(
+      (r) => r.studentKey == stale.studentKey,
+      orElse: () => stale,
+    );
     final marks = {...row.marks, itemId: mark};
     final complete = row
         .itemsOf(_items)
@@ -139,16 +148,35 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
     );
   }
 
-  Future<void> _setMark(RequirementRow row, RequirementItem item, bool done) =>
-      _withBusy('${row.studentKey}/${item.id}', () async {
+  /// Ticks at once and saves in the background; a failed save puts the
+  /// previous mark back. Taps on an item still saving are ignored.
+  Future<void> _setMark(RequirementRow row, RequirementItem item, bool done) {
+    final key = '${row.studentKey}/${item.id}';
+    if (_pending.contains(key)) return Future.value();
+    final previous = row.marks[item.id];
+    _pending.add(key);
+    _applyMark(
+      row,
+      item.id,
+      RequirementMark(done: done, fileName: previous?.fileName),
+    );
+    return _run(() async {
+      try {
         await _repo.setMark(row.studentKey, item.id, done);
-        if (!mounted) return;
-        _applyMark(
-          row,
-          item.id,
-          RequirementMark(done: done, fileName: row.marks[item.id]?.fileName),
-        );
-      });
+      } catch (_) {
+        if (mounted) {
+          _applyMark(
+            row,
+            item.id,
+            previous ?? const RequirementMark(done: false),
+          );
+        }
+        rethrow;
+      } finally {
+        _pending.remove(key);
+      }
+    });
+  }
 
   Future<void> _setTransferee(RequirementRow row, bool transferee) =>
       _withBusy('${row.studentKey}/track', () async {
