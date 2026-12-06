@@ -1098,32 +1098,15 @@ class PortalWorkspaceNavigation extends StatelessWidget {
                   if (!collapsed) const SizedBox(width: 12),
                   if (!collapsed)
                     const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'MindMate',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          Text(
-                            'ADMIN PORTAL',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: AdminColors.muted,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.1,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        'MindMate',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w900,
+                        ),
                       ),
                     ),
                   if (compact)
@@ -3936,6 +3919,17 @@ class _AppointmentCard extends StatelessWidget {
                           studentId: item.userId,
                           studentName: item.fullName,
                         ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        key: Key('appointment-requirements-${item.id}'),
+                        onPressed: () => showStudentRequirementsDialog(
+                          context,
+                          userId: item.userId,
+                          studentName: item.fullName,
+                        ),
+                        icon: const Icon(Icons.checklist_outlined, size: 17),
+                        label: const Text('Review Requirements'),
+                      ),
                     ],
                   ),
                 ),

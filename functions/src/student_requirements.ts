@@ -10,19 +10,34 @@ import {AUDIT_CATEGORIES, actorName, writeAudit} from "./audit";
 if (!getApps().length) initializeApp();
 
 /**
- * Student requirements checklist. The super administrator manages the item list; counselors tick items and upload the
- * student's submitted file, only for students of their assigned colleges. Every read and write goes through these
- * callables: `student_requirements` and its Storage prefix have no client access.
+ * Student requirements checklist. The lists are fixed: Regular students and Transferees each have their own documents,
+ * and a counselor sets which list applies to a student. Counselors tick items and upload the student's submitted file,
+ * only for students of their assigned colleges. Every read and write goes through these callables:
+ * `student_requirements` and its Storage prefix have no client access.
  */
 const db = () => getFirestore();
-const CONFIG = () => db().collection("system_config").doc("student_requirements");
 const RECORDS = "student_requirements";
 const PAGE_SIZE = 50;
-const MAX_ITEMS = 30;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MIME_BY_EXTENSION: Record<string, string> = {pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png"};
 
-export type RequirementItem = {id: string; label: string; requiresFile: boolean; active: boolean};
+export type RequirementItem = {id: string; label: string; regular: boolean; transferee: boolean};
+const both = {regular: true, transferee: true};
+/** Display order of both lists. Ids are stored on student records: never rename one. */
+export const REQUIREMENT_ITEMS: readonly RequirementItem[] = [
+  {id: "form-138", label: "Form 138/137", regular: true, transferee: false},
+  {id: "transcript-of-records", label: "Official Transcript of Records (OTR)/Copy of Grades (if OTR is not yet available)",
+    regular: false, transferee: true},
+  {id: "honorable-dismissal", label: "Honorable Dismissal/Transfer Credentials", regular: false, transferee: true},
+  {id: "good-moral", label: "Certificate of Good Moral Character", ...both},
+  {id: "barangay-clearance", label: "Barangay Clearance", ...both},
+  {id: "psa-birth-certificate", label: "PSA copy of Birth Certificate (photocopy only)", ...both},
+  {id: "passport-photo", label: "Passport size Picture (3pcs)", ...both},
+  {id: "medical-certificate", label: "Medical Certificate with results of the following: Chest X-ray, CBC, and Urinalysis",
+    ...both},
+];
+const itemsFor = (transferee: boolean) => REQUIREMENT_ITEMS.filter((i) => transferee ? i.transferee : i.regular);
+
 type Mark = {
   done?: boolean; file?: {path: string; name: string; contentType: string; size: number}; updatedAt?: Timestamp; updatedBy?: string;
 };
@@ -38,15 +53,11 @@ const text = (raw: Record<string, unknown>, field: string, max = 120): string =>
   return value.trim();
 };
 
-async function loadItems(): Promise<RequirementItem[]> {
-  const raw = (await CONFIG().get()).data()?.items;
-  return Array.isArray(raw) ? raw as RequirementItem[] : [];
-}
-
-function completion(marks: Record<string, Mark> | undefined, items: RequirementItem[]) {
-  const active = items.filter((i) => i.active);
-  const completedCount = active.filter((i) => marks?.[i.id]?.done === true).length;
-  return {completedCount, complete: active.length > 0 && completedCount === active.length};
+/** Stored as `requirementsComplete`: records written for the earlier editable list keep a stale `complete` flag. */
+function completion(marks: Record<string, Mark> | undefined, transferee: boolean) {
+  const items = itemsFor(transferee);
+  const completedCount = items.filter((i) => marks?.[i.id]?.done === true).length;
+  return {completedCount, requirementsComplete: completedCount === items.length};
 }
 
 async function clinicalActor(request: {auth?: {uid: string} | null}): Promise<Actor> {
@@ -72,100 +83,39 @@ async function requireStudentInScope(actor: Actor, studentKey: string): Promise<
   return row;
 }
 
-function activeItem(items: RequirementItem[], itemId: string): RequirementItem {
-  const item = items.find((i) => i.id === itemId && i.active);
-  if (!item) throw new HttpsError("invalid-argument", "itemId is not an active requirement.");
-  return item;
-}
-
-/** Writes one item's mark and the record's completion in a transaction, with an audit row. */
-async function writeMark(actor: Actor, row: FirebaseFirestore.DocumentData, itemId: string, mark: Mark, action: string) {
+/**
+ * Applies `change` to the student's record and rewrites its completion in a transaction, with an audit row.
+ * `change` may throw to refuse the write.
+ */
+async function writeRecord(actor: Actor, row: FirebaseFirestore.DocumentData, action: string,
+  metadata: Record<string, unknown>,
+  change: (current: {marks: Record<string, Mark>; transferee: boolean}) => {marks: Record<string, Mark>; transferee: boolean}) {
   const key = String(row.studentKey);
   const ref = db().collection(RECORDS).doc(key);
   return db().runTransaction(async (transaction) => {
-    const [record, config] = await Promise.all([transaction.get(ref), transaction.get(CONFIG())]);
-    const items = Array.isArray(config.data()?.items) ? config.data()!.items as RequirementItem[] : [];
-    const item = activeItem(items, itemId);
-    const marks = {...(record.data()?.marks ?? {}) as Record<string, Mark>};
-    if (item.requiresFile && mark.done === true && !mark.file && !marks[itemId]?.file) {
-      throw new HttpsError("failed-precondition", "Upload the file before marking this requirement done.");
-    }
-    marks[itemId] = {...marks[itemId], ...mark, updatedAt: Timestamp.now(), updatedBy: actor.uid};
-    const result = completion(marks, items);
-    transaction.set(ref, {studentKey: key, collegeId: String(row.collegeId ?? ""), marks, ...result,
-      updatedAt: FieldValue.serverTimestamp()});
+    const data = (await transaction.get(ref)).data();
+    const next = change({marks: {...(data?.marks ?? {}) as Record<string, Mark>}, transferee: data?.transferee === true});
+    const result = completion(next.marks, next.transferee);
+    transaction.set(ref, {studentKey: key, collegeId: String(row.collegeId ?? ""), marks: next.marks,
+      transferee: next.transferee, ...result, updatedAt: FieldValue.serverTimestamp()});
     writeAudit(transaction, db(), {
       actorId: actor.uid, actorNameSnapshot: actorName(actor.profile), actorRoleSnapshot: roleOf(actor.profile),
-      action, category: AUDIT_CATEGORIES.profiling, targetType: "student", targetId: key,
-      metadata: {itemId, done: mark.done === true, ...(mark.file ? {fileName: mark.file.name} : {})},
+      action, category: AUDIT_CATEGORIES.profiling, targetType: "student", targetId: key, metadata,
     });
     return result;
   });
 }
 
-// ------------------------------------------------------------------ items (super administrator)
-
-function slug(label: string): string {
-  const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
-  return `${base}-${randomBytes(3).toString("hex")}`;
-}
-
-/**
- * Rewrites every record's completion for `items`. Runs on every save, so a save also repairs records an interrupted
- * earlier run left stale. A record a counselor changed since it was read keeps its write and is recomputed again in a
- * transaction instead of being overwritten.
- */
-async function recomputeAll(items: RequirementItem[]): Promise<void> {
-  const records = await db().collection(RECORDS).get();
-  const raced: FirebaseFirestore.DocumentReference[] = [];
-  const writer = db().bulkWriter();
-  writer.onWriteError((error) => {
-    if (error.code !== 9 /* FAILED_PRECONDITION */) return error.failedAttempts < 5;
-    raced.push(error.documentRef as FirebaseFirestore.DocumentReference);
-    return false;
-  });
-  for (const doc of records.docs) {
-    writer.update(doc.ref, completion(doc.data().marks, items), {lastUpdateTime: doc.updateTime})
-      .catch(() => undefined);
-  }
-  await writer.close();
-  for (const ref of raced) {
-    await db().runTransaction(async (transaction) => {
-      const [record, config] = await Promise.all([transaction.get(ref), transaction.get(CONFIG())]);
-      const live = Array.isArray(config.data()?.items) ? config.data()!.items as RequirementItem[] : items;
-      if (record.exists) transaction.update(ref, completion(record.data()?.marks, live));
+/** Writes one item's mark; the item must be on the student's list. */
+function writeMark(actor: Actor, row: FirebaseFirestore.DocumentData, itemId: string, mark: Mark, action: string) {
+  return writeRecord(actor, row, action, {itemId, done: mark.done === true, ...(mark.file ? {fileName: mark.file.name} : {})},
+    ({marks, transferee}) => {
+      if (!itemsFor(transferee).some((i) => i.id === itemId)) {
+        throw new HttpsError("invalid-argument", "itemId is not a requirement for this student.");
+      }
+      return {transferee, marks: {...marks, [itemId]: {...marks[itemId], ...mark, updatedAt: Timestamp.now(), updatedBy: actor.uid}}};
     });
-  }
 }
-
-export const saveStudentRequirementItems = onCall({timeoutSeconds: 540}, async (request) => {
-  const uid = requireUid(request);
-  const actor = await requireAdmin(uid);
-  const raw = payload(request.data).items;
-  if (!Array.isArray(raw) || raw.length > MAX_ITEMS) throw new HttpsError("invalid-argument", "items is invalid.");
-  const previous = await loadItems();
-  const seen = new Set<string>();
-  const items: RequirementItem[] = raw.map((entry) => {
-    const e = payload(entry);
-    const label = text(e, "label", 80);
-    const known = typeof e.id === "string" ? previous.find((p) => p.id === e.id) : undefined;
-    const id = known?.id ?? slug(label);
-    if (seen.has(id)) throw new HttpsError("invalid-argument", "items has a duplicate id.");
-    seen.add(id);
-    return {id, label, requiresFile: e.requiresFile === true, active: e.active !== false};
-  });
-  // An item left out is archived, never deleted: its marks and files stay on student records.
-  for (const p of previous) if (!seen.has(p.id)) items.push({...p, active: false});
-  await CONFIG().set({items, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid});
-
-  await recomputeAll(items);
-  await db().runTransaction(async (transaction) => writeAudit(transaction, db(), {
-    actorId: uid, actorNameSnapshot: actorName(actor), actorRoleSnapshot: roleOf(actor),
-    action: "STUDENT_REQUIREMENT_ITEMS_SAVED", category: AUDIT_CATEGORIES.profiling, targetType: "system_config",
-    targetId: "student_requirements", metadata: {items: items.map((i) => ({id: i.id, label: i.label, active: i.active}))},
-  }));
-  return {items};
-});
 
 // ------------------------------------------------------------------ checklist (counselor / super administrator)
 
@@ -179,15 +129,18 @@ export const listStudentRequirements = onCall(async (request) => {
   if (collegeId && !actor.superAdmin && !assigned.includes(collegeId)) {
     throw new HttpsError("permission-denied", "That college is not assigned to you.");
   }
+  const userId = typeof raw.userId === "string" ? raw.userId.trim() : "";
   const scope = collegeId ? [collegeId] : actor.superAdmin ? null : assigned.slice(0, 30);
-  const items = (await loadItems()).filter((i) => i.active);
+  const items = REQUIREMENT_ITEMS;
   if (scope && scope.length === 0) return {items, rows: [], nextPageToken: null};
 
   let rosterDocs: FirebaseFirestore.DocumentSnapshot[];
   let nextPageToken: string | null = null;
-  if (search) {
-    const snap = await db().collection("student_roster").doc(search).get();
-    const row = snap.data();
+  if (search || userId) {
+    // userId finds the roster row linked to an app account, e.g. from an appointment.
+    const snap = search ? await db().collection("student_roster").doc(search).get() :
+      (await db().collection("student_roster").where("userId", "==", userId).limit(1).get()).docs[0];
+    const row = snap?.data();
     const visible = row?.status === "active" && (!scope || scope.includes(String(row.collegeId ?? "")));
     rosterDocs = visible ? [snap] : [];
   } else {
@@ -204,18 +157,20 @@ export const listStudentRequirements = onCall(async (request) => {
   const recordById = new Map(records.map((r) => [r.id, r.data()]));
   const rows = rosterDocs.map((doc) => {
     const r = doc.data() ?? {};
-    const marks = (recordById.get(doc.id)?.marks ?? {}) as Record<string, Mark>;
+    const record = recordById.get(doc.id);
+    const marks = (record?.marks ?? {}) as Record<string, Mark>;
+    const transferee = record?.transferee === true;
     const given = [r.firstName, r.middleName].map((v) => String(v ?? "").trim()).filter(Boolean).join(" ");
     const surname = String(r.surname ?? "").trim();
     return {
       studentKey: doc.id, studentNo: String(r.studentNo ?? doc.id),
       name: surname && given ? `${surname}, ${given}` : surname || given || String(r.studentNo ?? doc.id),
-      college: String(r.college ?? ""), course: String(r.course ?? ""), yearLevel: String(r.yearLevel ?? ""),
+      college: String(r.college ?? ""), transferee, course: String(r.course ?? ""), yearLevel: String(r.yearLevel ?? ""),
       marks: Object.fromEntries(Object.entries(marks).map(([id, m]) => [id, {
         done: m.done === true, ...(m.file ? {fileName: m.file.name} : {}),
         ...(m.updatedAt instanceof Timestamp ? {updatedAt: m.updatedAt.toDate().toISOString()} : {}),
       }])),
-      complete: completion(marks, items).complete,
+      complete: completion(marks, transferee).requirementsComplete,
     };
   });
   return {items, rows, nextPageToken};
@@ -226,8 +181,21 @@ export const setStudentRequirementMark = onCall(async (request) => {
   const raw = payload(request.data);
   const row = await requireStudentInScope(actor, text(raw, "studentKey", 60));
   if (typeof raw.done !== "boolean") throw new HttpsError("invalid-argument", "done is invalid.");
-  const {complete} = await writeMark(actor, row, text(raw, "itemId"), {done: raw.done}, "STUDENT_REQUIREMENT_MARKED");
-  return {complete};
+  const {requirementsComplete} = await writeMark(actor, row, text(raw, "itemId"), {done: raw.done},
+    "STUDENT_REQUIREMENT_MARKED");
+  return {complete: requirementsComplete};
+});
+
+export const setStudentRequirementTrack = onCall(async (request) => {
+  const actor = await clinicalActor(request);
+  const raw = payload(request.data);
+  const row = await requireStudentInScope(actor, text(raw, "studentKey", 60));
+  if (typeof raw.transferee !== "boolean") throw new HttpsError("invalid-argument", "transferee is invalid.");
+  const transferee = raw.transferee;
+  // Marks of items off the new list are kept, so switching back restores them.
+  const {requirementsComplete} = await writeRecord(actor, row, "STUDENT_REQUIREMENT_TRACK_SET", {transferee},
+    ({marks}) => ({marks, transferee}));
+  return {complete: requirementsComplete};
 });
 
 export const uploadStudentRequirementFile = onCall(async (request) => {
@@ -235,9 +203,7 @@ export const uploadStudentRequirementFile = onCall(async (request) => {
   const raw = payload(request.data);
   const row = await requireStudentInScope(actor, text(raw, "studentKey", 60));
   const itemId = text(raw, "itemId");
-  if (!activeItem(await loadItems(), itemId).requiresFile) {
-    throw new HttpsError("invalid-argument", "This requirement does not take a file.");
-  }
+  if (!REQUIREMENT_ITEMS.some((i) => i.id === itemId)) throw new HttpsError("invalid-argument", "itemId is invalid.");
   const name = text(raw, "name");
   const extension = name.split(".").pop()?.toLowerCase() ?? "";
   const contentType = MIME_BY_EXTENSION[extension];
@@ -278,20 +244,17 @@ export const getStudentRequirementSummary = onCall(async (request) => {
   const count = async (query: FirebaseFirestore.Query) => (await query.count().get()).data().count;
   const roster = db().collection("student_roster").where("status", "==", "active");
   const records = db().collection(RECORDS);
-  const items = (await loadItems()).filter((i) => i.active);
   const colleges = (await db().collection("colleges").get()).docs.filter((d) => d.data().active !== false);
-  const [activeStudents, completeStudents, itemCounts, collegeCounts] = await Promise.all([
+  const [activeStudents, completeStudents, collegeCounts] = await Promise.all([
     count(roster),
-    count(records.where("complete", "==", true)),
-    Promise.all(items.map((i) => count(records.where(`marks.${i.id}.done`, "==", true)))),
+    count(records.where("requirementsComplete", "==", true)),
     Promise.all(colleges.map((c) => Promise.all([
       count(roster.where("collegeId", "==", c.id)),
-      count(records.where("collegeId", "==", c.id).where("complete", "==", true)),
+      count(records.where("collegeId", "==", c.id).where("requirementsComplete", "==", true)),
     ]))),
   ]);
   return {
     activeStudents, completeStudents,
-    items: items.map((i, n) => ({id: i.id, label: i.label, doneCount: itemCounts[n]})),
     colleges: colleges.map((c, n) => ({
       collegeId: c.id, college: String(c.data().name ?? c.id), total: collegeCounts[n][0], complete: collegeCounts[n][1],
     })),

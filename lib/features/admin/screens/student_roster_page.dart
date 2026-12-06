@@ -909,6 +909,9 @@ class _StudentRosterPageState extends State<StudentRosterPage> {
         });
         _imports = null;
         _loadRoster();
+        if (_importError == null && _partial == null && totals.isNotEmpty) {
+          _toast('Roster imported successfully.');
+        }
       }
     }
   }

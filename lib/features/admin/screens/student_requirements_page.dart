@@ -1,5 +1,4 @@
 import 'package:cloud_functions/cloud_functions.dart';
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../../../repositories/student_requirements_repository.dart';
@@ -12,9 +11,19 @@ typedef RequirementFilePicker = Future<AdminImportFile?> Function();
 Future<AdminImportFile?> _pickRequirementFile() =>
     pickAdminImportFile(accept: '.pdf,.jpg,.jpeg,.png');
 
-/// Counselors tick each student's requirements and upload the submitted file
-/// (students of their assigned colleges only, enforced on the server). The
-/// super administrator also manages the item list and sees completion.
+String _requirementError(Object e) {
+  final message = e is FirebaseFunctionsException ? e.message : null;
+  return message != null && message.isNotEmpty
+      ? message
+      : 'Something went wrong. Please try again.';
+}
+
+String _trackLabel(bool transferee) => transferee ? 'Transferee' : 'Regular';
+
+/// Counselors tick each student's enrollment documents and upload the
+/// submitted file (students of their assigned colleges only, enforced on the
+/// server). The lists are fixed; a student is on the Regular or the
+/// Transferee list. The super administrator also sees completion.
 class StudentRequirementsPage extends StatefulWidget {
   const StudentRequirementsPage({
     super.key,
@@ -38,7 +47,6 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
   late final StudentRequirementsRepository _repo =
       widget.repository ?? StudentRequirementsRepository();
   final _search = TextEditingController();
-  final _newItem = TextEditingController();
   List<RequirementItem> _items = const [];
   List<RequirementRow> _rows = const [];
   String? _nextPageToken;
@@ -56,7 +64,6 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
   @override
   void dispose() {
     _search.dispose();
-    _newItem.dispose();
     super.dispose();
   }
 
@@ -65,15 +72,8 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
       await action();
       if (mounted) setState(() => _error = null);
     } catch (e) {
-      if (mounted) setState(() => _error = _messageOf(e));
+      if (mounted) setState(() => _error = _requirementError(e));
     }
-  }
-
-  String _messageOf(Object e) {
-    final message = e is FirebaseFunctionsException ? e.message : null;
-    return message != null && message.isNotEmpty
-        ? message
-        : 'Something went wrong. Please try again.';
   }
 
   Future<void> _load({bool more = false}) => _run(() async {
@@ -98,24 +98,27 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
     }
   });
 
-  void _replaceMark(String studentKey, String itemId, RequirementMark mark) {
-    _rows = [
-      for (final r in _rows)
-        r.studentKey == studentKey
-            ? RequirementRow(
-                studentKey: r.studentKey,
-                studentNo: r.studentNo,
-                name: r.name,
-                college: r.college,
-                marks: {...r.marks, itemId: mark},
-                complete: _items.every(
-                  (i) =>
-                      i.id == itemId ? mark.done : r.marks[i.id]?.done == true,
-                ),
-              )
-            : r,
-    ];
+  void _replaceRow(
+    String studentKey,
+    RequirementRow Function(RequirementRow) change,
+  ) {
+    _rows = [for (final r in _rows) r.studentKey == studentKey ? change(r) : r];
   }
+
+  RequirementRow _copy(
+    RequirementRow r, {
+    Map<String, RequirementMark>? marks,
+    bool? transferee,
+    required bool complete,
+  }) => RequirementRow(
+    studentKey: r.studentKey,
+    studentNo: r.studentNo,
+    name: r.name,
+    college: r.college,
+    marks: marks ?? r.marks,
+    complete: complete,
+    transferee: transferee ?? r.transferee,
+  );
 
   Future<void> _withBusy(String key, Future<void> Function() action) async {
     setState(() => _busy.add(key));
@@ -123,15 +126,38 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
     if (mounted) setState(() => _busy.remove(key));
   }
 
+  void _applyMark(RequirementRow row, String itemId, RequirementMark mark) {
+    final marks = {...row.marks, itemId: mark};
+    final complete = row
+        .itemsOf(_items)
+        .every((i) => marks[i.id]?.done == true);
+    setState(
+      () => _replaceRow(
+        row.studentKey,
+        (r) => _copy(r, marks: marks, complete: complete),
+      ),
+    );
+  }
+
   Future<void> _setMark(RequirementRow row, RequirementItem item, bool done) =>
       _withBusy('${row.studentKey}/${item.id}', () async {
         await _repo.setMark(row.studentKey, item.id, done);
         if (!mounted) return;
+        _applyMark(
+          row,
+          item.id,
+          RequirementMark(done: done, fileName: row.marks[item.id]?.fileName),
+        );
+      });
+
+  Future<void> _setTransferee(RequirementRow row, bool transferee) =>
+      _withBusy('${row.studentKey}/track', () async {
+        final complete = await _repo.setTransferee(row.studentKey, transferee);
+        if (!mounted) return;
         setState(
-          () => _replaceMark(
+          () => _replaceRow(
             row.studentKey,
-            item.id,
-            RequirementMark(done: done, fileName: row.marks[item.id]?.fileName),
+            (r) => _copy(r, transferee: transferee, complete: complete),
           ),
         );
       });
@@ -142,13 +168,7 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
     await _withBusy('${row.studentKey}/${item.id}', () async {
       final name = await _repo.upload(row.studentKey, item.id, file);
       if (!mounted) return;
-      setState(
-        () => _replaceMark(
-          row.studentKey,
-          item.id,
-          RequirementMark(done: true, fileName: name),
-        ),
-      );
+      _applyMark(row, item.id, RequirementMark(done: true, fileName: name));
     });
   }
 
@@ -158,350 +178,416 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
         widget.download(file.fileName, file.bytes, file.contentType);
       });
 
-  Future<void> _saveItems(List<RequirementItem> next) => _run(() async {
-    final saved = await _repo.saveItems(next);
-    if (!mounted) return;
-    setState(() => _items = saved.where((i) => i.active).toList());
-    await _load();
-  });
-
-  Future<void> _addItem() async {
-    final label = _newItem.text.trim();
-    if (label.isEmpty) return;
-    _newItem.clear();
-    await _saveItems([
-      ..._items,
-      RequirementItem(id: '', label: label, requiresFile: false, active: true),
-    ]);
-  }
-
-  Future<void> _archive(RequirementItem item) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Archive "${item.label}"?'),
-        content: const Text(
-          'It leaves the checklist. Marks and files already recorded are '
-          'kept.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Archive'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    await _saveItems([
-      for (final i in _items) i.id == item.id ? i.copyWith(active: false) : i,
-    ]);
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(32),
       children: [
         Text(
           'Student Requirements',
           style: Theme.of(context).textTheme.headlineSmall,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 8),
+        const Text(
+          'Track the enrollment documents each student has submitted.',
+          style: TextStyle(color: AdminColors.muted),
+        ),
+        const SizedBox(height: 32),
         if (_error != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.only(bottom: 24),
             child: Text(
               _error!,
               style: const TextStyle(color: AdminColors.danger),
             ),
           ),
-        if (widget.isSuperAdmin) ...[
-          if (_summary != null) _summaryCard(_summary!),
-          _itemsCard(),
+        if (widget.isSuperAdmin && _summary != null) ...[
+          _summaryCard(_summary!),
+          const SizedBox(height: 24),
         ],
-        _checklistCard(),
+        if (_items.isNotEmpty) ...[_listsCard(), const SizedBox(height: 24)],
+        _studentsCard(),
       ],
     );
   }
+
+  Widget _card({
+    required String title,
+    String? subtitle,
+    required Widget child,
+  }) => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 8),
+            Text(subtitle, style: const TextStyle(color: AdminColors.muted)),
+          ],
+          const SizedBox(height: 24),
+          child,
+        ],
+      ),
+    ),
+  );
 
   Widget _summaryCard(RequirementSummary summary) {
     final percent = summary.activeStudents == 0
         ? 0
         : (summary.completeStudents * 100 / summary.activeStudents).round();
-    final maxY = summary.colleges.fold<int>(
-      1,
-      (m, c) => c.total > m ? c.total : m,
-    );
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Completion',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '${summary.completeStudents} of ${summary.activeStudents} '
-              'students completed ($percent%)',
-            ),
-            const SizedBox(height: 8),
-            const Row(
-              children: [
-                _Legend(color: AdminColors.success, label: 'Completed'),
-                SizedBox(width: 16),
-                _Legend(color: AdminColors.border, label: 'Active students'),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 240,
-              child: BarChart(
-                BarChartData(
-                  maxY: maxY.toDouble(),
-                  gridData: const FlGridData(drawVerticalLine: false),
-                  borderData: FlBorderData(show: false),
-                  titlesData: FlTitlesData(
-                    topTitles: const AxisTitles(),
-                    rightTitles: const AxisTitles(),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 32,
-                        getTitlesWidget: (value, meta) {
-                          final i = value.toInt();
-                          if (i < 0 || i >= summary.colleges.length) {
-                            return const SizedBox.shrink();
-                          }
-                          return SideTitleWidget(
-                            meta: meta,
-                            child: Text(
-                              summary.colleges[i].college,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                          );
-                        },
+    return _card(
+      title: 'Completion',
+      subtitle:
+          '${summary.completeStudents} of ${summary.activeStudents} '
+          'students completed ($percent%)',
+      child: Column(
+        children: [
+          for (final c in summary.colleges)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Text(
+                      c.college,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    flex: 5,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(
+                        value: c.total == 0 ? 0 : c.complete / c.total,
+                        minHeight: 8,
+                        color: AdminColors.success,
+                        backgroundColor: AdminColors.surfaceMuted,
                       ),
                     ),
                   ),
-                  barGroups: [
-                    for (var i = 0; i < summary.colleges.length; i++)
-                      BarChartGroupData(
-                        x: i,
-                        barRods: [
-                          BarChartRodData(
-                            toY: summary.colleges[i].complete.toDouble(),
-                            color: AdminColors.success,
-                            width: 14,
-                          ),
-                          BarChartRodData(
-                            toY: summary.colleges[i].total.toDouble(),
-                            color: AdminColors.border,
-                            width: 14,
-                          ),
-                        ],
-                      ),
-                  ],
-                ),
+                  const SizedBox(width: 16),
+                  SizedBox(
+                    width: 64,
+                    child: Text(
+                      '${c.complete}/${c.total}',
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
 
-  Widget _itemsCard() => Card(
-    margin: const EdgeInsets.only(bottom: 16),
-    child: Padding(
-      padding: const EdgeInsets.all(16),
+  Widget _listsCard() {
+    Widget list(String title, List<RequirementItem> items) => SizedBox(
+      width: 400,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Requirement items',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-          ),
-          for (final item in _items)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(item.label),
-              subtitle: Row(
-                children: [
-                  Switch(
-                    value: item.requiresFile,
-                    onChanged: (v) => _saveItems([
-                      for (final i in _items)
-                        i.id == item.id ? i.copyWith(requiresFile: v) : i,
-                    ]),
-                  ),
-                  const Text('Needs a file'),
-                ],
-              ),
-              trailing: IconButton(
-                key: Key('archive-${item.id}'),
-                tooltip: 'Archive',
-                icon: const Icon(Icons.archive_outlined),
-                onPressed: () => _archive(item),
-              ),
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          for (var i = 0; i < items.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('${i + 1}. ${items[i].label}'),
             ),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: const Key('new-item-label'),
-                  controller: _newItem,
-                  maxLength: 80,
-                  decoration: const InputDecoration(labelText: 'New item'),
-                  onSubmitted: (_) => _addItem(),
-                ),
-              ),
-              const SizedBox(width: 12),
-              FilledButton(onPressed: _addItem, child: const Text('Add item')),
-            ],
-          ),
         ],
       ),
-    ),
-  );
-
-  Widget _checklistCard() => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    );
+    return _card(
+      title: 'Requirements',
+      child: Wrap(
+        spacing: 32,
+        runSpacing: 24,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _search,
-                  decoration: const InputDecoration(
-                    labelText: 'Student No.',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                  onSubmitted: (_) => _load(),
+          list('Regular students', [
+            for (final i in _items)
+              if (i.regular) i,
+          ]),
+          list('Transferees', [
+            for (final i in _items)
+              if (i.transferee) i,
+          ]),
+        ],
+      ),
+    );
+  }
+
+  Widget _studentsCard() => _card(
+    title: 'Students',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _search,
+                decoration: const InputDecoration(
+                  labelText: 'Student No.',
+                  prefixIcon: Icon(Icons.search),
                 ),
-              ),
-              const SizedBox(width: 12),
-              OutlinedButton(onPressed: _load, child: const Text('Search')),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (_items.isEmpty && !_loading)
-            const Text('No requirement items yet.')
-          else if (_rows.isEmpty && !_loading)
-            const Text('No students found.')
-          else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                columns: [
-                  const DataColumn(label: Text('Student')),
-                  const DataColumn(label: Text('College')),
-                  for (final item in _items)
-                    DataColumn(label: Text(item.label)),
-                  const DataColumn(label: Text('Status')),
-                ],
-                rows: [
-                  for (final row in _rows)
-                    DataRow(
-                      cells: [
-                        DataCell(
-                          Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [Text(row.name), Text(row.studentNo)],
-                          ),
-                        ),
-                        DataCell(Text(row.college)),
-                        for (final item in _items) DataCell(_cell(row, item)),
-                        DataCell(
-                          Text(
-                            row.complete ? 'Complete' : 'Incomplete',
-                            style: TextStyle(
-                              color: row.complete
-                                  ? AdminColors.success
-                                  : AdminColors.muted,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
+                onSubmitted: (_) => _load(),
               ),
             ),
-          if (_loading) const LinearProgressIndicator(),
-          if (_nextPageToken != null && !_loading)
-            TextButton(
+            const SizedBox(width: 16),
+            OutlinedButton(onPressed: _load, child: const Text('Search')),
+          ],
+        ),
+        const SizedBox(height: 24),
+        if (_rows.isEmpty && !_loading)
+          const Text(
+            'No students found.',
+            style: TextStyle(color: AdminColors.muted),
+          ),
+        for (final row in _rows)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _studentTile(row),
+          ),
+        if (_loading) const LinearProgressIndicator(),
+        if (_nextPageToken != null && !_loading)
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: TextButton(
               onPressed: () => _load(more: true),
               child: const Text('Load more'),
             ),
-        ],
-      ),
+          ),
+      ],
     ),
   );
 
-  Widget _cell(RequirementRow row, RequirementItem item) {
-    final mark = row.marks[item.id];
-    final busy = _busy.contains('${row.studentKey}/${item.id}');
-    final id = '${row.studentKey}-${item.id}';
+  Widget _studentTile(RequirementRow row) {
+    final trackBusy = _busy.contains('${row.studentKey}/track');
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: AdminColors.border),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: ExpansionTile(
+        key: PageStorageKey('student-${row.studentKey}'),
+        shape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        title: Text(
+          row.name,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          '${row.studentNo} · ${row.college}',
+          style: const TextStyle(color: AdminColors.muted),
+        ),
+        trailing: _RequirementProgress(row: row, items: _items),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<bool>(
+              key: Key('track-${row.studentKey}'),
+              segments: const [
+                ButtonSegment(value: false, label: Text('Regular')),
+                ButtonSegment(value: true, label: Text('Transferee')),
+              ],
+              selected: {row.transferee},
+              showSelectedIcon: false,
+              onSelectionChanged: trackBusy
+                  ? null
+                  : (v) => _setTransferee(row, v.single),
+            ),
+          ),
+          const SizedBox(height: 16),
+          StudentRequirementChecklist(
+            row: row,
+            items: _items,
+            busy: (item) => _busy.contains('${row.studentKey}/${item.id}'),
+            onMark: (item, done) => _setMark(row, item, done),
+            onUpload: (item) => _upload(row, item),
+            onDownload: (item) => _download(row, item),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RequirementProgress extends StatelessWidget {
+  const _RequirementProgress({required this.row, required this.items});
+
+  final RequirementRow row;
+  final List<RequirementItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final mine = row.itemsOf(items);
+    final done = mine.where((i) => row.marks[i.id]?.done == true).length;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Checkbox(
-          key: Key('mark-$id'),
-          value: mark?.done == true,
-          // A file item is ticked by uploading; unticking stays possible.
-          onChanged:
-              busy ||
-                  (item.requiresFile &&
-                      mark?.fileName == null &&
-                      mark?.done != true)
-              ? null
-              : (v) => _setMark(row, item, v == true),
+        Text(
+          '${_trackLabel(row.transferee)} · $done/${mine.length}',
+          style: const TextStyle(color: AdminColors.muted),
         ),
-        if (item.requiresFile)
-          IconButton(
-            key: Key('upload-$id'),
-            tooltip: 'Upload file',
-            icon: const Icon(Icons.upload_file),
-            onPressed: busy ? null : () => _upload(row, item),
+        const SizedBox(width: 16),
+        Text(
+          row.complete ? 'Complete' : 'Incomplete',
+          style: TextStyle(
+            color: row.complete ? AdminColors.success : AdminColors.muted,
+            fontWeight: FontWeight.w700,
           ),
-        if (mark?.fileName != null)
-          TextButton(
-            key: Key('download-$id'),
-            onPressed: busy ? null : () => _download(row, item),
-            child: Text(mark!.fileName!),
-          ),
+        ),
       ],
     );
   }
 }
 
-class _Legend extends StatelessWidget {
-  const _Legend({required this.color, required this.label});
+/// The documents of one student's list. Without [onMark] it is read-only.
+class StudentRequirementChecklist extends StatelessWidget {
+  const StudentRequirementChecklist({
+    super.key,
+    required this.row,
+    required this.items,
+    this.busy,
+    this.onMark,
+    this.onUpload,
+    this.onDownload,
+  });
 
-  final Color color;
-  final String label;
+  final RequirementRow row;
+  final List<RequirementItem> items;
+  final bool Function(RequirementItem item)? busy;
+  final void Function(RequirementItem item, bool done)? onMark;
+  final void Function(RequirementItem item)? onUpload;
+  final void Function(RequirementItem item)? onDownload;
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(width: 12, height: 12, color: color),
-      const SizedBox(width: 6),
-      Text(label),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final mine = row.itemsOf(items);
+    return Column(children: [for (final item in mine) _itemRow(item)]);
+  }
+
+  Widget _itemRow(RequirementItem item) {
+    final mark = row.marks[item.id];
+    final done = mark?.done == true;
+    final isBusy = busy?.call(item) ?? false;
+    final id = '${row.studentKey}-${item.id}';
+    final fileName = mark?.fileName;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          if (onMark != null)
+            Checkbox(
+              key: Key('mark-$id'),
+              value: done,
+              onChanged: isBusy ? null : (v) => onMark!(item, v == true),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(
+                done ? Icons.check_circle : Icons.radio_button_unchecked,
+                key: Key('status-$id'),
+                size: 24,
+                color: done ? AdminColors.success : AdminColors.muted,
+                semanticLabel: done ? 'Submitted' : 'Not submitted',
+              ),
+            ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(item.label)),
+          if (fileName != null)
+            onDownload == null
+                ? Text(
+                    fileName,
+                    style: const TextStyle(color: AdminColors.muted),
+                  )
+                : TextButton(
+                    key: Key('download-$id'),
+                    onPressed: isBusy ? null : () => onDownload!(item),
+                    child: Text(fileName),
+                  ),
+          if (onUpload != null)
+            IconButton(
+              key: Key('upload-$id'),
+              tooltip: 'Upload file',
+              icon: const Icon(Icons.upload_file),
+              onPressed: isBusy ? null : () => onUpload!(item),
+            ),
+        ],
+      ),
+    );
+  }
 }
+
+/// Read-only view of the requirements of the student linked to [userId], as
+/// opened from an appointment.
+Future<void> showStudentRequirementsDialog(
+  BuildContext context, {
+  required String userId,
+  required String studentName,
+  StudentRequirementsRepository? repository,
+}) => showDialog<void>(
+  context: context,
+  builder: (context) => AlertDialog(
+    title: Text('Requirements · $studentName'),
+    content: SizedBox(
+      width: 560,
+      child: FutureBuilder<RequirementPage>(
+        future: (repository ?? StudentRequirementsRepository()).list(
+          userId: userId,
+        ),
+        builder: (context, snap) {
+          if (snap.hasError) return Text(_requirementError(snap.error!));
+          final page = snap.data;
+          if (page == null) {
+            return const SizedBox(
+              height: 64,
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (page.rows.isEmpty) {
+            return const Text(
+              'No roster record is linked to this student, or the student is '
+              'outside your assigned colleges.',
+            );
+          }
+          final row = page.rows.single;
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${row.studentNo} · ${row.college}',
+                  style: const TextStyle(color: AdminColors.muted),
+                ),
+                const SizedBox(height: 8),
+                _RequirementProgress(row: row, items: page.items),
+                const SizedBox(height: 16),
+                StudentRequirementChecklist(row: row, items: page.items),
+              ],
+            ),
+          );
+        },
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Close'),
+      ),
+    ],
+  ),
+);

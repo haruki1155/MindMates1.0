@@ -4,16 +4,16 @@ import {getApps, initializeApp} from "firebase-admin/app";
 import {getFirestore} from "firebase-admin/firestore";
 
 import {
-  downloadStudentRequirementFile, getStudentRequirementSummary, listStudentRequirements, saveStudentRequirementItems,
-  setStudentRequirementMark, uploadStudentRequirementFile,
+  REQUIREMENT_ITEMS, downloadStudentRequirementFile, getStudentRequirementSummary, listStudentRequirements,
+  setStudentRequirementMark, setStudentRequirementTrack, uploadStudentRequirementFile,
 } from "./student_requirements";
 import {ensureAuthUser} from "./test_auth_helper";
 
 if (!getApps().length) initializeApp({projectId: process.env.GCLOUD_PROJECT});
 
 type Callable = {run: (request: {auth?: {uid: string}; data?: unknown}) => Promise<unknown>};
-type Item = {id: string; label: string; requiresFile: boolean; active: boolean};
-type Row = {studentKey: string; studentNo: string; name: string; complete: boolean;
+type Item = {id: string; label: string; regular: boolean; transferee: boolean};
+type Row = {studentKey: string; studentNo: string; name: string; complete: boolean; transferee: boolean;
   marks: Record<string, {done: boolean; fileName?: string}>};
 
 const db = getFirestore();
@@ -29,7 +29,6 @@ const keyA = `${run}A1`.toUpperCase();
 const keyB = `${run}A2`.toUpperCase();
 const keyOther = `${run}B1`.toUpperCase();
 const refs: FirebaseFirestore.DocumentReference[] = [];
-let savedConfig: FirebaseFirestore.DocumentData | undefined;
 let adminCreated = false;
 
 async function denied(p: Promise<unknown>, code: string) {
@@ -51,10 +50,6 @@ async function seedRoster(key: string, collegeId: string, surname: string) {
     status: "active", activated: false});
 }
 
-async function saveItems(items: Partial<Item>[]): Promise<Item[]> {
-  return ((await call(saveStudentRequirementItems, adminUid, {items})) as {items: Item[]}).items;
-}
-
 async function listFor(uid: string, data: Record<string, unknown> = {}) {
   return (await call(listStudentRequirements, uid, data)) as {items: Item[]; rows: Row[]; nextPageToken: string | null};
 }
@@ -67,7 +62,6 @@ const upload = (uid: string, key: string, itemId: string, extra: Record<string, 
 before(async () => {
   assert.ok(process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_STORAGE_EMULATOR_HOST && adminUid,
     "emulators + SUPER_ADMIN_UID required");
-  savedConfig = (await db.collection("system_config").doc("student_requirements").get()).data();
   await ensureAuthUser(adminUid, true);
   if (!(await db.collection("users").doc(adminUid).get()).exists) {
     adminCreated = true;
@@ -85,137 +79,118 @@ before(async () => {
   await seedRoster(keyA, c1, "Alpha");
   await seedRoster(keyB, c1, "Bravo");
   await seedRoster(keyOther, c2, "Charlie");
+  await db.collection("student_roster").doc(keyA).update({userId: student});
 });
 
 after(async () => {
   await Promise.all(refs.map((r) => r.delete()));
-  const config = db.collection("system_config").doc("student_requirements");
-  await (savedConfig ? config.set(savedConfig) : config.delete());
   if (adminCreated) await db.collection("users").doc(adminUid).delete();
 });
+
+const regular = REQUIREMENT_ITEMS.filter((i) => i.regular).map((i) => i.id);
+const transfer = REQUIREMENT_ITEMS.filter((i) => i.transferee).map((i) => i.id);
+const markAll = (uid: string, key: string, ids: string[], done = true) =>
+  Promise.all(ids.map((itemId) => call(setStudentRequirementMark, uid, {studentKey: key, itemId, done})));
 
 test("portalStaff and students are denied every callable", async () => {
   for (const uid of [staff, student]) {
     await denied(call(listStudentRequirements, uid), "permission-denied");
-    await denied(call(setStudentRequirementMark, uid, {studentKey: keyA, itemId: "x", done: true}), "permission-denied");
-    await denied(upload(uid, keyA, "x"), "permission-denied");
-    await denied(call(downloadStudentRequirementFile, uid, {studentKey: keyA, itemId: "x"}), "permission-denied");
+    await denied(call(setStudentRequirementMark, uid, {studentKey: keyA, itemId: "form-138", done: true}), "permission-denied");
+    await denied(call(setStudentRequirementTrack, uid, {studentKey: keyA, transferee: true}), "permission-denied");
+    await denied(upload(uid, keyA, "form-138"), "permission-denied");
+    await denied(call(downloadStudentRequirementFile, uid, {studentKey: keyA, itemId: "form-138"}), "permission-denied");
     await denied(call(getStudentRequirementSummary, uid), "permission-denied");
-    await denied(call(saveStudentRequirementItems, uid, {items: [{label: "X", requiresFile: false, active: true}]}),
-      "permission-denied");
   }
-  await denied(call(saveStudentRequirementItems, counselor, {items: []}), "permission-denied");
   await denied(call(getStudentRequirementSummary, counselor), "permission-denied");
 });
 
-test("item labels are validated", async () => {
-  await denied(call(saveStudentRequirementItems, adminUid, {items: [{label: " ", requiresFile: false, active: true}]}),
-    "invalid-argument");
-  await denied(call(saveStudentRequirementItems, adminUid,
-    {items: Array.from({length: 31}, (_, i) => ({label: `L${i}`, requiresFile: false, active: true}))}), "invalid-argument");
+test("the fixed lists: 6 regular and 7 transferee documents", () => {
+  assert.equal(regular.length, 6);
+  assert.equal(transfer.length, 7);
+  assert.ok(regular.includes("form-138") && !transfer.includes("form-138"));
+  assert.ok(transfer.includes("transcript-of-records") && transfer.includes("honorable-dismissal"));
 });
 
-test("counselor lists only assigned-college students", async () => {
-  const items = await saveItems([
-    {label: "Individual Inventory Form", requiresFile: true, active: true},
-    {label: "Consent Form", requiresFile: false, active: true},
-  ]);
-  assert.equal(items.length, 2);
-  assert.ok(items.every((i) => i.id && i.active));
+test("counselor lists only assigned-college students, by search or by linked account", async () => {
   const result = await listFor(counselor);
   const keys = result.rows.map((r) => r.studentKey);
   assert.ok(keys.includes(keyA) && keys.includes(keyB));
   assert.ok(!keys.includes(keyOther));
-  assert.equal(result.items.length, 2);
+  assert.equal(result.items.length, REQUIREMENT_ITEMS.length);
   const a = result.rows.find((r) => r.studentKey === keyA)!;
   assert.equal(a.name, "Alpha, Ana");
   assert.equal(a.complete, false);
+  assert.equal(a.transferee, false);
   await denied(listFor(counselor, {collegeId: c2}), "permission-denied");
-  const searched = await listFor(counselor, {search: keyB});
-  assert.deepEqual(searched.rows.map((r) => r.studentKey), [keyB]);
+  assert.deepEqual((await listFor(counselor, {search: keyB})).rows.map((r) => r.studentKey), [keyB]);
+  assert.deepEqual((await listFor(counselor, {userId: student})).rows.map((r) => r.studentKey), [keyA]);
+  assert.deepEqual((await listFor(counselor, {userId: `${run}-nobody`})).rows, []);
   const admin = await listFor(adminUid, {collegeId: c2});
   assert.deepEqual(admin.rows.map((r) => r.studentKey), [keyOther]);
 });
 
-test("counselor marks and unmarks; complete is true only when all active items are done", async () => {
-  const [form, consent] = (await listFor(counselor)).items;
-  await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: consent.id, done: true});
-  let b = (await listFor(counselor, {search: keyB})).rows[0];
-  assert.equal(b.marks[consent.id].done, true);
-  assert.equal(b.complete, false);
-  await upload(counselor, keyB, form.id);
-  await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: form.id, done: false});
-  const res = await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: form.id, done: true}) as {complete: boolean};
+test("complete follows the student's list; switching list keeps marks", async () => {
+  await markAll(counselor, keyB, regular.slice(0, -1));
+  assert.equal((await listFor(counselor, {search: keyB})).rows[0].complete, false);
+  const res = await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: regular.at(-1), done: true}) as
+    {complete: boolean};
   assert.equal(res.complete, true);
-  await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: form.id, done: false});
-  b = (await listFor(counselor, {search: keyB})).rows[0];
-  assert.equal(b.complete, false);
+  // A transferee item is not on a regular student's list.
+  await denied(call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: "honorable-dismissal", done: true}),
+    "invalid-argument");
   await denied(call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: "nope", done: true}), "invalid-argument");
+  const switched = await call(setStudentRequirementTrack, counselor, {studentKey: keyB, transferee: true}) as {complete: boolean};
+  assert.equal(switched.complete, false);
+  let b = (await listFor(counselor, {search: keyB})).rows[0];
+  assert.equal(b.transferee, true);
+  assert.equal(b.marks["form-138"].done, true, "marks off the list are kept");
+  await markAll(counselor, keyB, ["transcript-of-records", "honorable-dismissal"]);
+  b = (await listFor(counselor, {search: keyB})).rows[0];
+  assert.equal(b.complete, true);
+  await denied(call(setStudentRequirementTrack, counselor, {studentKey: keyB, transferee: "yes"}), "invalid-argument");
 });
 
 test("counselor upload stores file and marks done; download returns same bytes", async () => {
-  const [form] = (await listFor(counselor)).items;
-  const res = await upload(counselor, keyA, form.id) as {fileName: string};
+  const res = await upload(counselor, keyA, "form-138") as {fileName: string};
   assert.equal(res.fileName, "form.pdf");
   const a = (await listFor(counselor, {search: keyA})).rows[0];
-  assert.equal(a.marks[form.id].done, true);
-  assert.equal(a.marks[form.id].fileName, "form.pdf");
-  const file = await call(downloadStudentRequirementFile, counselor, {studentKey: keyA, itemId: form.id}) as
+  assert.equal(a.marks["form-138"].done, true);
+  assert.equal(a.marks["form-138"].fileName, "form.pdf");
+  const file = await call(downloadStudentRequirementFile, counselor, {studentKey: keyA, itemId: "form-138"}) as
     {fileName: string; contentType: string; dataBase64: string};
   assert.equal(file.contentType, "application/pdf");
   assert.equal(file.fileName, "form.pdf");
   assert.deepEqual(Buffer.from(file.dataBase64, "base64"), pdf);
 });
 
-test("upload rejects mime/extension mismatch, bad data and >5 MiB", async () => {
-  const [form, consent] = (await listFor(counselor)).items;
-  await denied(upload(counselor, keyA, form.id, {name: "form.png"}), "invalid-argument");
-  await denied(upload(counselor, keyA, form.id, {name: "form.exe", contentType: "application/octet-stream"}),
+test("upload rejects mime/extension mismatch, bad data, >5 MiB and unknown items", async () => {
+  await denied(upload(counselor, keyA, "form-138", {name: "form.png"}), "invalid-argument");
+  await denied(upload(counselor, keyA, "form-138", {name: "form.exe", contentType: "application/octet-stream"}),
     "invalid-argument");
-  await denied(upload(counselor, keyA, form.id, {dataBase64: "not base64!"}), "invalid-argument");
+  await denied(upload(counselor, keyA, "form-138", {dataBase64: "not base64!"}), "invalid-argument");
   const big = Buffer.alloc(5 * 1024 * 1024 + 1).toString("base64");
-  await denied(upload(counselor, keyA, form.id, {dataBase64: big}), "invalid-argument");
-  await denied(upload(counselor, keyA, consent.id), "invalid-argument");
+  await denied(upload(counselor, keyA, "form-138", {dataBase64: big}), "invalid-argument");
+  await denied(upload(counselor, keyA, "nope"), "invalid-argument");
 });
 
-test("counselor cannot mark/upload/download a student outside assigned colleges", async () => {
-  const [form] = (await listFor(counselor)).items;
-  await denied(call(setStudentRequirementMark, counselor, {studentKey: keyOther, itemId: form.id, done: true}),
+test("counselor cannot act on a student outside assigned colleges", async () => {
+  await denied(call(setStudentRequirementMark, counselor, {studentKey: keyOther, itemId: "form-138", done: true}),
     "permission-denied");
-  await denied(upload(counselor, keyOther, form.id), "permission-denied");
-  await upload(adminUid, keyOther, form.id);
-  await denied(call(downloadStudentRequirementFile, counselor, {studentKey: keyOther, itemId: form.id}), "permission-denied");
-  await denied(call(setStudentRequirementMark, counselor, {studentKey: `${run}NOPE`, itemId: form.id, done: true}),
+  await denied(call(setStudentRequirementTrack, counselor, {studentKey: keyOther, transferee: true}), "permission-denied");
+  await denied(upload(counselor, keyOther, "form-138"), "permission-denied");
+  await upload(adminUid, keyOther, "form-138");
+  await denied(call(downloadStudentRequirementFile, counselor, {studentKey: keyOther, itemId: "form-138"}),
+    "permission-denied");
+  await denied(call(setStudentRequirementMark, counselor, {studentKey: `${run}NOPE`, itemId: "form-138", done: true}),
     "permission-denied");
 });
 
-test("archiving an item recomputes complete and keeps its marks and file", async () => {
-  const items = (await listFor(counselor)).items;
-  const [form, consent] = items;
-  await call(setStudentRequirementMark, counselor, {studentKey: keyA, itemId: consent.id, done: true});
-  assert.equal((await listFor(counselor, {search: keyA})).rows[0].complete, true);
-  // keyB has consent done, form not done: archiving form makes it complete.
-  const saved = await saveItems([{...form, active: false}, consent]);
-  assert.equal(saved.find((i) => i.id === form.id)?.active, false);
-  const afterArchive = await listFor(counselor);
-  assert.deepEqual(afterArchive.items.map((i) => i.id), [consent.id]);
-  const a = afterArchive.rows.find((r) => r.studentKey === keyA)!;
-  assert.equal(a.complete, true);
-  assert.equal(a.marks[form.id].fileName, "form.pdf", "archived marks and files stay");
-  assert.equal(afterArchive.rows.find((r) => r.studentKey === keyB)!.complete, true);
-  // An item left out of the list is archived, never deleted.
-  const omitted = await saveItems([consent]);
-  assert.equal(omitted.find((i) => i.id === form.id)?.active, false);
-  const withNew = await saveItems([...omitted, {label: "Photo", requiresFile: true, active: true}]);
-  assert.equal(withNew.length, 3);
-  assert.equal((await listFor(counselor, {search: keyA})).rows[0].complete, false);
-  await saveItems(withNew.filter((i) => i.label !== "Photo").concat(withNew.filter((i) => i.label === "Photo")
-    .map((i) => ({...i, active: false}))));
-});
-
-test("summary counts active students, complete students, per item and per college", async () => {
+test("summary counts active and complete students per college", async () => {
+  await markAll(counselor, keyA, regular);
+  // A record left by the earlier editable list does not count as complete.
+  await db.collection("student_requirements").doc(keyOther).update({complete: true});
   const summary = await call(getStudentRequirementSummary, adminUid) as {
-    activeStudents: number; completeStudents: number; items: {id: string; label: string; doneCount: number}[];
+    activeStudents: number; completeStudents: number;
     colleges: {collegeId: string; college: string; total: number; complete: number}[];
   };
   assert.ok(summary.activeStudents >= 3);
@@ -223,29 +198,4 @@ test("summary counts active students, complete students, per item and per colleg
   const two = summary.colleges.find((c) => c.collegeId === c2)!;
   assert.deepEqual({total: one.total, complete: one.complete, college: one.college}, {total: 2, complete: 2, college: "College One"});
   assert.deepEqual({total: two.total, complete: two.complete}, {total: 1, complete: 0});
-  const consent = summary.items.find((i) => i.label === "Consent Form")!;
-  assert.ok(consent.doneCount >= 2);
-  assert.ok(!summary.items.some((i) => i.label === "Individual Inventory Form"), "archived items are not charted");
-});
-
-test("a file requirement cannot be marked done until a file is uploaded", async () => {
-  const items = await saveItems([
-    ...(await listFor(counselor)).items, {label: "Signed Contract", requiresFile: true, active: true},
-  ]);
-  const contract = items.find((i) => i.label === "Signed Contract")!;
-  await denied(call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: contract.id, done: true}),
-    "failed-precondition");
-  await upload(counselor, keyB, contract.id);
-  await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: contract.id, done: false});
-  await call(setStudentRequirementMark, counselor, {studentKey: keyB, itemId: contract.id, done: true});
-  assert.equal((await listFor(counselor, {search: keyB})).rows[0].marks[contract.id].done, true);
-  await saveItems(items.map((i) => i.id === contract.id ? {...i, active: false} : i));
-});
-
-test("saving the item list repairs a stale complete flag even when the active items did not change", async () => {
-  const items = (await listFor(counselor)).items;
-  await db.collection("student_requirements").doc(keyA).update({complete: false, completedCount: 0});
-  await saveItems(items);
-  const record = (await db.collection("student_requirements").doc(keyA).get()).data()!;
-  assert.equal(record.complete, true);
 });
