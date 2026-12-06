@@ -17,7 +17,7 @@ void main() {
   test('list maps items, rows and marks', () async {
     respond = (_) => {
       'items': [
-        {'id': 'form', 'label': 'Form', 'requiresFile': true, 'active': true},
+        {'id': 'form', 'label': 'Form', 'regular': true, 'transferee': false},
       ],
       'rows': [
         {
@@ -29,6 +29,7 @@ void main() {
             'form': {'done': true, 'fileName': 'f.pdf'},
           },
           'complete': true,
+          'transferee': true,
         },
       ],
       'nextPageToken': 'S1',
@@ -36,7 +37,10 @@ void main() {
     final page = await build().list(search: ' 2021-1 ', pageToken: 'S0');
     expect(sent.single.$1, 'listStudentRequirements');
     expect(sent.single.$2, {'search': '2021-1', 'pageToken': 'S0'});
-    expect(page.items.single.requiresFile, isTrue);
+    expect(page.items.single.regular, isTrue);
+    expect(page.items.single.transferee, isFalse);
+    expect(page.rows.single.transferee, isTrue);
+    expect(page.rows.single.itemsOf(page.items), isEmpty);
     expect(page.rows.single.marks['form']!.fileName, 'f.pdf');
     expect(page.rows.single.complete, isTrue);
     expect(page.nextPageToken, 'S1');
@@ -54,13 +58,13 @@ void main() {
     expect(sent.single.$2['dataBase64'], 'AQID');
   });
 
-  test('saveItems omits the id of a new item', () async {
-    respond = (_) => {'items': <Object?>[]};
-    await build().saveItems(const [
-      RequirementItem(id: '', label: 'Photo', requiresFile: true, active: true),
-    ]);
-    expect(sent.single.$2['items'], [
-      {'label': 'Photo', 'requiresFile': true, 'active': true},
-    ]);
+  test('list by userId and setTransferee send the right callables', () async {
+    respond = (name) =>
+        name == 'setStudentRequirementTrack' ? {'complete': true} : {};
+    await build().list(userId: 'u1');
+    expect(await build().setTransferee('S1', true), isTrue);
+    expect(sent[0].$2, {'userId': 'u1'});
+    expect(sent[1].$1, 'setStudentRequirementTrack');
+    expect(sent[1].$2, {'studentKey': 'S1', 'transferee': true});
   });
 }

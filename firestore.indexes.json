@@ -317,6 +317,14 @@
       ]
     },
     {
+      "collectionGroup": "student_requirements",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "collegeId", "order": "ASCENDING" },
+        { "fieldPath": "requirementsComplete", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "student_roster",
       "queryScope": "COLLECTION",
       "fields": [

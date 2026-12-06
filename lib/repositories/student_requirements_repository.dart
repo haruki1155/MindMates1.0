@@ -9,42 +9,28 @@ import '../models/student_personal_info.dart';
 import '../services/firebase/firebase_callable_router.dart';
 import 'student_roster_repository.dart' show StudentRosterCallableInvoker;
 
+/// One document of the fixed lists; [regular] and [transferee] say which
+/// list it is on.
 class RequirementItem {
   const RequirementItem({
     required this.id,
     required this.label,
-    required this.requiresFile,
-    required this.active,
+    this.regular = true,
+    this.transferee = true,
   });
 
   factory RequirementItem.fromJson(Map<String, Object?> json) =>
       RequirementItem(
         id: asText(json['id']),
         label: asText(json['label']),
-        requiresFile: json['requiresFile'] == true,
-        active: json['active'] != false,
+        regular: json['regular'] == true,
+        transferee: json['transferee'] == true,
       );
 
-  /// An empty [id] asks the server to create the item.
   final String id;
   final String label;
-  final bool requiresFile;
-  final bool active;
-
-  RequirementItem copyWith({bool? requiresFile, bool? active}) =>
-      RequirementItem(
-        id: id,
-        label: label,
-        requiresFile: requiresFile ?? this.requiresFile,
-        active: active ?? this.active,
-      );
-
-  Map<String, Object?> toJson() => {
-    if (id.isNotEmpty) 'id': id,
-    'label': label,
-    'requiresFile': requiresFile,
-    'active': active,
-  };
+  final bool regular;
+  final bool transferee;
 }
 
 class RequirementMark {
@@ -62,6 +48,7 @@ class RequirementRow {
     required this.college,
     required this.marks,
     required this.complete,
+    this.transferee = false,
   });
 
   final String studentKey;
@@ -70,6 +57,13 @@ class RequirementRow {
   final String college;
   final Map<String, RequirementMark> marks;
   final bool complete;
+  final bool transferee;
+
+  /// The documents of this student's list, in display order.
+  List<RequirementItem> itemsOf(List<RequirementItem> all) => [
+    for (final i in all)
+      if (transferee ? i.transferee : i.regular) i,
+  ];
 }
 
 class RequirementPage {
@@ -144,9 +138,15 @@ class StudentRequirementsRepository {
 
   static int _int(Object? value) => (value as num?)?.toInt() ?? 0;
 
-  Future<RequirementPage> list({String search = '', String? pageToken}) async {
+  /// [userId] finds the roster row linked to an app account.
+  Future<RequirementPage> list({
+    String search = '',
+    String? pageToken,
+    String? userId,
+  }) async {
     final result = await _call('listStudentRequirements', {
       if (search.trim().isNotEmpty) 'search': search.trim(),
+      'userId': ?userId,
       'pageToken': ?pageToken,
     });
     return RequirementPage(
@@ -171,6 +171,7 @@ class StudentRequirementsRepository {
                   ),
               },
               complete: r['complete'] == true,
+              transferee: r['transferee'] == true,
             );
           }(),
       ],
@@ -178,7 +179,7 @@ class StudentRequirementsRepository {
     );
   }
 
-  /// Returns whether the student now has every active item done.
+  /// Returns whether the student now has every document of their list.
   Future<bool> setMark(String studentKey, String itemId, bool done) async {
     final result = await _call('setStudentRequirementMark', {
       'studentKey': studentKey,
@@ -218,19 +219,13 @@ class StudentRequirementsRepository {
     );
   }
 
-  Future<List<RequirementItem>> saveItems(List<RequirementItem> items) async {
-    // Saving recomputes every student's completion on the server.
-    final result = await _call(
-      'saveStudentRequirementItems',
-      {
-        'items': [for (final i in items) i.toJson()],
-      },
-      HttpsCallableOptions(timeout: const Duration(minutes: 9)),
-    );
-    return [
-      for (final i in asList(result['items']))
-        RequirementItem.fromJson(asStringMap(i)),
-    ];
+  /// Returns whether the student now has every document of the new list.
+  Future<bool> setTransferee(String studentKey, bool transferee) async {
+    final result = await _call('setStudentRequirementTrack', {
+      'studentKey': studentKey,
+      'transferee': transferee,
+    });
+    return result['complete'] == true;
   }
 
   Future<RequirementSummary> summary() async {

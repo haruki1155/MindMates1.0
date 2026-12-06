@@ -1,56 +1,55 @@
 import 'dart:typed_data';
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/admin/screens/student_requirements_page.dart';
 import 'package:mind_mates/features/admin/services/admin_import_file_picker.dart';
 import 'package:mind_mates/repositories/student_requirements_repository.dart';
 
+const _items = [
+  RequirementItem(id: 'form-138', label: 'Form 138/137', transferee: false),
+  RequirementItem(id: 'otr', label: 'Transcript', regular: false),
+  RequirementItem(id: 'good-moral', label: 'Good Moral'),
+];
+
 class _Repo extends StudentRequirementsRepository {
   _Repo() : super(invoker: (_, _) async => null);
 
-  List<RequirementItem> items = const [
-    RequirementItem(
-      id: 'form',
-      label: 'Inventory Form',
-      requiresFile: true,
-      active: true,
-    ),
-    RequirementItem(
-      id: 'consent',
-      label: 'Consent Form',
-      requiresFile: false,
-      active: true,
-    ),
-  ];
-  final marks = <String, Map<String, RequirementMark>>{'S1': {}};
+  final marks = <String, RequirementMark>{};
+  var transferee = false;
   final calls = <String>[];
-  List<RequirementItem>? savedItems;
+
+  RequirementRow get row => RequirementRow(
+    studentKey: 'S1',
+    studentNo: '2021-001',
+    name: 'Alpha, Ana',
+    college: 'College One',
+    marks: Map.of(marks),
+    complete: false,
+    transferee: transferee,
+  );
 
   @override
-  Future<RequirementPage> list({String search = '', String? pageToken}) async {
-    calls.add('list');
-    return RequirementPage(
-      items: items.where((i) => i.active).toList(),
-      rows: [
-        RequirementRow(
-          studentKey: 'S1',
-          studentNo: '2021-001',
-          name: 'Alpha, Ana',
-          college: 'College One',
-          marks: Map.of(marks['S1']!),
-          complete: false,
-        ),
-      ],
-      nextPageToken: null,
-    );
+  Future<RequirementPage> list({
+    String search = '',
+    String? pageToken,
+    String? userId,
+  }) async {
+    calls.add('list $userId');
+    return RequirementPage(items: _items, rows: [row], nextPageToken: null);
   }
 
   @override
   Future<bool> setMark(String studentKey, String itemId, bool done) async {
     calls.add('setMark $studentKey $itemId $done');
-    marks[studentKey]![itemId] = RequirementMark(done: done);
+    marks[itemId] = RequirementMark(done: done);
+    return false;
+  }
+
+  @override
+  Future<bool> setTransferee(String studentKey, bool value) async {
+    calls.add('setTransferee $studentKey $value');
+    transferee = value;
     return false;
   }
 
@@ -61,18 +60,7 @@ class _Repo extends StudentRequirementsRepository {
     AdminImportFile file,
   ) async {
     calls.add('upload $studentKey $itemId ${file.name}');
-    marks[studentKey]![itemId] = RequirementMark(
-      done: true,
-      fileName: file.name,
-    );
     return file.name;
-  }
-
-  @override
-  Future<List<RequirementItem>> saveItems(List<RequirementItem> next) async {
-    savedItems = next;
-    items = next;
-    return next;
   }
 
   @override
@@ -112,92 +100,97 @@ Future<void> _pump(
   await tester.pumpAndSettle();
 }
 
+Future<void> _expand(WidgetTester tester) async {
+  await tester.tap(find.text('Alpha, Ana'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
-  testWidgets('counselor sees the checklist but no item editor or graph', (
+  testWidgets('counselor sees both lists and the student, no completion', (
     tester,
   ) async {
     await _pump(tester, _Repo());
+    expect(find.text('Regular students'), findsOneWidget);
+    expect(find.text('Transferees'), findsOneWidget);
+    expect(find.text('1. Form 138/137'), findsOneWidget);
+    expect(find.text('1. Transcript'), findsOneWidget);
     expect(find.text('Alpha, Ana'), findsOneWidget);
-    expect(find.text('Inventory Form'), findsOneWidget);
-    expect(find.text('Consent Form'), findsOneWidget);
-    expect(find.text('Requirement items'), findsNothing);
-    expect(find.byType(BarChart), findsNothing);
+    expect(find.text('Regular · 0/2'), findsOneWidget);
+    expect(find.text('Completion'), findsNothing);
   });
 
-  testWidgets('ticking a checkbox calls setMark and updates the row', (
+  testWidgets('a regular student gets only the regular documents', (
     tester,
   ) async {
     final repo = _Repo();
     await _pump(tester, repo);
-    await tester.tap(find.byKey(const Key('mark-S1-consent')));
+    await _expand(tester);
+    expect(find.byKey(const Key('mark-S1-form-138')), findsOneWidget);
+    expect(find.byKey(const Key('mark-S1-otr')), findsNothing);
+    await tester.tap(find.byKey(const Key('mark-S1-good-moral')));
     await tester.pumpAndSettle();
-    expect(repo.calls, contains('setMark S1 consent true'));
-    final box = tester.widget<Checkbox>(
-      find.byKey(const Key('mark-S1-consent')),
+    expect(repo.calls, contains('setMark S1 good-moral true'));
+    expect(
+      tester
+          .widget<Checkbox>(find.byKey(const Key('mark-S1-good-moral')))
+          .value,
+      isTrue,
     );
-    expect(box.value, isTrue);
+    expect(find.text('Regular · 1/2'), findsOneWidget);
   });
 
-  testWidgets('a file item cannot be ticked until a file is uploaded', (
-    tester,
-  ) async {
-    await _pump(tester, _Repo());
-    Checkbox box() =>
-        tester.widget<Checkbox>(find.byKey(const Key('mark-S1-form')));
-    expect(box().onChanged, isNull);
-    await tester.tap(find.byKey(const Key('upload-S1-form')));
+  testWidgets('switching to Transferee swaps the list', (tester) async {
+    final repo = _Repo();
+    await _pump(tester, repo);
+    await _expand(tester);
+    await tester.tap(find.text('Transferee').last);
     await tester.pumpAndSettle();
-    expect(box().onChanged, isNotNull);
+    expect(repo.calls, contains('setTransferee S1 true'));
+    expect(find.byKey(const Key('mark-S1-otr')), findsOneWidget);
+    expect(find.byKey(const Key('mark-S1-form-138')), findsNothing);
   });
 
-  testWidgets('a file item uploads and then shows the file name', (
+  testWidgets('upload marks the document done and shows the file name', (
     tester,
   ) async {
     final repo = _Repo();
     await _pump(tester, repo);
-    expect(find.byKey(const Key('upload-S1-consent')), findsNothing);
-    await tester.tap(find.byKey(const Key('upload-S1-form')));
+    await _expand(tester);
+    await tester.tap(find.byKey(const Key('upload-S1-form-138')));
     await tester.pumpAndSettle();
-    expect(repo.calls, contains('upload S1 form form.pdf'));
+    expect(repo.calls, contains('upload S1 form-138 form.pdf'));
     expect(find.text('form.pdf'), findsOneWidget);
   });
 
-  testWidgets('super admin sees the item editor and a per-college bar chart', (
-    tester,
-  ) async {
+  testWidgets('super admin sees completion per college', (tester) async {
     await _pump(tester, _Repo(), superAdmin: true);
-    expect(find.text('Requirement items'), findsOneWidget);
     expect(find.text('4 of 10 students completed (40%)'), findsOneWidget);
-    final chart = tester.widget<BarChart>(find.byType(BarChart));
-    expect(chart.data.barGroups.length, 2);
+    expect(find.text('3/6'), findsOneWidget);
+    expect(find.text('1/4'), findsOneWidget);
   });
 
-  testWidgets('archiving an item asks first and saves it as inactive', (
-    tester,
-  ) async {
-    final repo = _Repo();
-    await _pump(tester, repo, superAdmin: true);
-    await tester.tap(find.byKey(const Key('archive-consent')));
-    await tester.pumpAndSettle();
-    expect(repo.savedItems, isNull, reason: 'nothing saved before confirming');
-    await tester.tap(find.widgetWithText(FilledButton, 'Archive'));
-    await tester.pumpAndSettle();
-    expect(
-      repo.savedItems!.firstWhere((i) => i.id == 'consent').active,
-      isFalse,
+  testWidgets('the appointment dialog is read-only', (tester) async {
+    final repo = _Repo()..marks['form-138'] = const RequirementMark(done: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showStudentRequirementsDialog(
+              context,
+              userId: 'u1',
+              studentName: 'Ana',
+              repository: repo,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
     );
-    expect(find.byKey(const Key('mark-S1-consent')), findsNothing);
-  });
-
-  testWidgets('adding an item saves it with an empty id', (tester) async {
-    final repo = _Repo();
-    await _pump(tester, repo, superAdmin: true);
-    await tester.enterText(find.byKey(const Key('new-item-label')), 'Photo');
-    await tester.tap(find.widgetWithText(FilledButton, 'Add item'));
+    await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    final added = repo.savedItems!.last;
-    expect(added.label, 'Photo');
-    expect(added.id, isEmpty);
-    expect(added.active, isTrue);
+    expect(repo.calls, contains('list u1'));
+    expect(find.byKey(const Key('status-S1-form-138')), findsOneWidget);
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byIcon(Icons.upload_file), findsNothing);
   });
 }

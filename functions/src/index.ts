@@ -1109,6 +1109,7 @@ const AUDIT_FEED_ACTION_LABELS: Record<string, string> = {
   STUDENT_REQUIREMENT_ITEMS_SAVED: "Student requirement list saved",
   STUDENT_REQUIREMENT_MARKED: "Student requirement marked",
   STUDENT_REQUIREMENT_FILE_UPLOADED: "Student requirement file uploaded",
+  STUDENT_REQUIREMENT_TRACK_SET: "Student requirement list changed",
   STUDENT_ACCOUNT_ACTIVATED: "Student account activated",
   STUDENT_CORRECTION_APPROVED: "Student correction request approved",
   STUDENT_CORRECTION_REJECTED: "Student correction request rejected",
@@ -3455,8 +3456,8 @@ export {
 } from "./student_roster";
 export {importAcademicCatalog, previewAcademicCatalogImport} from "./academic_import";
 export {
-  downloadStudentRequirementFile, getStudentRequirementSummary, listStudentRequirements, saveStudentRequirementItems,
-  setStudentRequirementMark, uploadStudentRequirementFile,
+  downloadStudentRequirementFile, getStudentRequirementSummary, listStudentRequirements, setStudentRequirementMark,
+  setStudentRequirementTrack, uploadStudentRequirementFile,
 } from "./student_requirements";
 export {activateStudentAccount, activateStudentAccountDev} from "./student_activation";
 export {
