@@ -1,5 +1,6 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../models/profile_roles.dart';
 import '../../../repositories/admin_portal_repository.dart';
@@ -309,21 +310,22 @@ class _AcademicYearManagementPageState
       barrierDismissible: false,
       builder: (_) => _VoidAcademicYearDialog(
         schoolYear: year.schoolYear,
-        onConfirm: ({required String reason, required String confirmation}) async {
-          setState(() => _submitting = true);
-          try {
-            return await widget.repository.voidAcademicYear(
-              schoolYear: year.schoolYear,
-              reason: reason,
-              confirmationText: confirmation,
-              expectedRevision: year.revision,
-            );
-          } finally {
-            if (mounted) {
-              setState(() => _submitting = false);
-            }
-          }
-        },
+        onConfirm:
+            ({required String reason, required String confirmation}) async {
+              setState(() => _submitting = true);
+              try {
+                return await widget.repository.voidAcademicYear(
+                  schoolYear: year.schoolYear,
+                  reason: reason,
+                  confirmationText: confirmation,
+                  expectedRevision: year.revision,
+                );
+              } finally {
+                if (mounted) {
+                  setState(() => _submitting = false);
+                }
+              }
+            },
       ),
     );
     if (!mounted || updated == null) return;
@@ -399,7 +401,9 @@ class _AcademicYearManagementPageState
                 children: [
                   _buildHeader(compact: compact),
                   const SizedBox(height: 20),
-                  if (!widget.repository.isExtendedAcademicYearLifecycleEnabled) ...[
+                  if (!widget
+                      .repository
+                      .isExtendedAcademicYearLifecycleEnabled) ...[
                     const _InlineMessageBanner(
                       message:
                           'Extended lifecycle transitions (Planned future years, activation, and voiding) are currently disabled until updated report analytics deploy.',
@@ -441,10 +445,9 @@ class _AcademicYearManagementPageState
                           compact: compact,
                           busy: _submitting,
                           isSuperAdmin: _isSuperAdmin,
-                          extendedLifecycleEnabled:
-                              widget
-                                  .repository
-                                  .isExtendedAcademicYearLifecycleEnabled,
+                          extendedLifecycleEnabled: widget
+                              .repository
+                              .isExtendedAcademicYearLifecycleEnabled,
                           hasActiveCurrentYear: hasActiveCurrent,
                           todayManila: manilaTodayDateKey(now),
                           onActivate: () => _openActivateDialog(year),
@@ -466,11 +469,7 @@ class _AcademicYearManagementPageState
   Widget _buildHeader({required bool compact}) {
     const titleBlock = Text(
       'Configure counseling academic periods, enforce single-active-year boundaries, and lock completed years for historical reporting.',
-      style: TextStyle(
-        fontSize: 13.5,
-        color: AdminColors.muted,
-        height: 1.4,
-      ),
+      style: TextStyle(fontSize: 13.5, color: AdminColors.muted, height: 1.4),
     );
 
     final createButton = FilledButton.icon(
@@ -672,9 +671,7 @@ class _CreateAcademicYearDialog extends StatefulWidget {
 }
 
 class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
-  final _schoolYearController = TextEditingController();
-  final _startDateController = TextEditingController();
-  final _endDateController = TextEditingController();
+  final _fromYearController = TextEditingController();
   final _reinstateReasonController = TextEditingController();
   bool _copyPopulation = false;
   bool _saving = false;
@@ -682,15 +679,24 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
 
   @override
   void dispose() {
-    _schoolYearController.dispose();
-    _startDateController.dispose();
-    _endDateController.dispose();
+    _fromYearController.dispose();
     _reinstateReasonController.dispose();
     super.dispose();
   }
 
+  int? get _fromYear {
+    final text = _fromYearController.text.trim();
+    return text.length == 4 ? int.tryParse(text) : null;
+  }
+
+  /// "YYYY-YYYY" built from the From year; the To year is always From + 1.
+  String get _schoolYear {
+    final from = _fromYear;
+    return from == null ? '' : '$from-${from + 1}';
+  }
+
   AcademicYearRecord? get _matchingExistingYear {
-    final target = _schoolYearController.text.trim();
+    final target = _schoolYear;
     for (final item in widget.existingYears) {
       if (item.schoolYear == target) return item;
     }
@@ -698,12 +704,11 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
   }
 
   String? get _liveValidationHint {
-    final schoolYear = _schoolYearController.text.trim();
-    final startText = _startDateController.text.trim();
-    final endText = _endDateController.text.trim();
-    if (schoolYear.isEmpty && startText.isEmpty && endText.isEmpty) {
-      return null;
-    }
+    if (_fromYearController.text.trim().isEmpty) return null;
+    if (_fromYear == null) return 'Enter a 4-digit start year (e.g. 2026).';
+    final schoolYear = _schoolYear;
+    const startText = '';
+    const endText = '';
     final formatError = _AcademicYearManagementPageState.validateCreateInputs(
       schoolYear: schoolYear,
       startText: startText,
@@ -715,7 +720,8 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
     if (existing != null && !existing.isVoided) {
       return 'Academic year ${existing.schoolYear} already exists (${existing.status}).';
     }
-    if (!widget.extendedLifecycleEnabled && _isFutureStartInput(schoolYear, startText)) {
+    if (!widget.extendedLifecycleEnabled &&
+        _isFutureStartInput(schoolYear, startText)) {
       return 'Creating planned future academic years is disabled until updated report analytics are deployed.';
     }
     return null;
@@ -730,9 +736,13 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
   }
 
   Future<void> _submit() async {
-    final schoolYear = _schoolYearController.text.trim();
-    final startText = _startDateController.text.trim();
-    final endText = _endDateController.text.trim();
+    if (_fromYear == null) {
+      setState(() => _error = 'Enter a 4-digit start year (e.g. 2026).');
+      return;
+    }
+    final schoolYear = _schoolYear;
+    const startText = '';
+    const endText = '';
     final reinstateReason = _reinstateReasonController.text.trim();
 
     final validationError =
@@ -764,12 +774,11 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
     try {
       final updated = await widget.onSubmit(
         schoolYear: schoolYear,
-        startDate: startText.isEmpty ? null : startText,
-        endDate: endText.isEmpty ? null : endText,
+        startDate: null,
+        endDate: null,
         copyFrom: _copyPopulation ? widget.copySourceYear : null,
         copyPopulation: _copyPopulation && widget.copySourceYear != null,
-        reinstateReason:
-            isReinstating && reinstateReason.isNotEmpty
+        reinstateReason: isReinstating && reinstateReason.isNotEmpty
             ? reinstateReason
             : null,
         expectedRevision: isReinstating ? existing?.revision : null,
@@ -798,9 +807,7 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
   Widget build(BuildContext context) {
     final existingMatch = _matchingExistingYear;
     final isReinstating = existingMatch?.isVoided == true;
-    final schoolYearText = _schoolYearController.text.trim();
-    final startText = _startDateController.text.trim();
-    final willBeFutureStart = _isFutureStartInput(schoolYearText, startText);
+    final willBeFutureStart = _isFutureStartInput(_schoolYear, '');
     final hasOtherCurrent = widget.existingYears.any(
       (y) => y.isCurrent && y.schoolYear != existingMatch?.schoolYear,
     );
@@ -819,7 +826,7 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
             children: [
               Text(
                 widget.extendedLifecycleEnabled
-                    ? 'Define a consecutive academic year up to ${currentStart + 1}-${currentStart + 2}. Leave dates blank for June 1 – May 31 (Asia/Manila). Future years are created as Planned until activated.'
+                    ? 'Define a consecutive academic year up to ${currentStart + 1}-${currentStart + 2}. Enter the start year; the end year fills in automatically. The year runs June 1 – May 31 (Asia/Manila). Future years are created as Planned until activated.'
                     : 'Define a consecutive academic year up to ${currentStart + 1}-${currentStart + 2}. Future planned years are disabled until updated report analytics deploy.',
                 style: const TextStyle(
                   fontSize: 13,
@@ -828,34 +835,40 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: _schoolYearController,
-                enabled: !_saving,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'School year',
-                  hintText: '${currentStart + 1}-${currentStart + 2}',
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _startDateController,
-                enabled: !_saving,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'Start date (YYYY-MM-DD)',
-                  hintText: '${currentStart + 1}-06-01',
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _endDateController,
-                enabled: !_saving,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'End date (YYYY-MM-DD)',
-                  hintText: '${currentStart + 2}-05-31',
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('academic-year-from'),
+                      controller: _fromYearController,
+                      enabled: !_saving,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(4),
+                      ],
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'School year from',
+                        hintText: '${currentStart + 1}',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: InputDecorator(
+                      key: const ValueKey('academic-year-to'),
+                      decoration: const InputDecoration(
+                        labelText: 'School year to',
+                        enabled: false,
+                      ),
+                      child: Text(
+                        _fromYear == null ? '—' : '${_fromYear! + 1}',
+                      ),
+                    ),
+                  ),
+                ],
               ),
               if (isReinstating) ...[
                 const SizedBox(height: 12),
@@ -1350,7 +1363,8 @@ class _AcademicYearRowCard extends StatelessWidget {
     if (hasActiveCurrentYear) {
       return 'Close the active current academic year before activating ${year.schoolYear}.';
     }
-    if (year.startDate.isNotEmpty && todayManila.compareTo(year.startDate) < 0) {
+    if (year.startDate.isNotEmpty &&
+        todayManila.compareTo(year.startDate) < 0) {
       return 'Activation opens on ${year.startDate} (Asia/Manila: $todayManila).';
     }
     return null;
@@ -1397,8 +1411,7 @@ class _AcademicYearRowCard extends StatelessWidget {
             label: const Text('Void year'),
           )
         : null;
-    final voidDisabledNote =
-        isSuperAdmin && !extendedLifecycleEnabled
+    final voidDisabledNote = isSuperAdmin && !extendedLifecycleEnabled
         ? Padding(
             padding: const EdgeInsets.only(top: 6),
             child: ConstrainedBox(
@@ -1424,8 +1437,9 @@ class _AcademicYearRowCard extends StatelessWidget {
     }
     if (periodState == AcademicYearPeriodState.unknown) {
       return Column(
-        crossAxisAlignment:
-            compact ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+        crossAxisAlignment: compact
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
           Wrap(
@@ -1448,8 +1462,9 @@ class _AcademicYearRowCard extends StatelessWidget {
     if (periodState == AcademicYearPeriodState.planned) {
       final disabledReason = _activationDisabledReason();
       return Column(
-        crossAxisAlignment:
-            compact ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+        crossAxisAlignment: compact
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
           Wrap(
@@ -1484,8 +1499,9 @@ class _AcademicYearRowCard extends StatelessWidget {
         ? 'Closure opens after ${year.endDate} (Asia/Manila: $todayManila).'
         : null;
     return Column(
-      crossAxisAlignment:
-          compact ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+      crossAxisAlignment: compact
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.end,
       mainAxisSize: MainAxisSize.min,
       children: [
         Wrap(

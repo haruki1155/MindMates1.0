@@ -387,46 +387,29 @@ void main() {
     await tester.tap(find.text('Create academic year'));
     await tester.pumpAndSettle();
 
-    // Invalid school year shows inline validation without calling backend.
+    // Incomplete start year shows inline validation without calling backend.
     await tester.enterText(
-      find.widgetWithText(TextField, 'School year'),
-      '2026-2029',
+      find.byKey(const ValueKey('academic-year-from')),
+      '202',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('consecutive years'), findsOneWidget);
-    expect(repo.createCalls, isEmpty);
-
-    // Reversed start/end date range shows inline validation without calling backend.
-    await tester.enterText(
-      find.widgetWithText(TextField, 'School year'),
-      '2026-2027',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Start date (YYYY-MM-DD)'),
-      '2026-06-01',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'End date (YYYY-MM-DD)'),
-      '2026-05-31',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Start date must be earlier'), findsOneWidget);
+    expect(find.textContaining('4-digit start year'), findsWidgets);
     expect(repo.createCalls, isEmpty);
 
     // Valid school year submits and shows the created year.
     await tester.enterText(
-      find.widgetWithText(TextField, 'School year'),
-      '2026-2027',
+      find.byKey(const ValueKey('academic-year-from')),
+      '2026',
     );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Start date (YYYY-MM-DD)'),
-      '2026-06-01',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'End date (YYYY-MM-DD)'),
-      '2027-05-31',
+    await tester.pump();
+    // The end year fills in automatically from the start year.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('academic-year-to')),
+        matching: find.text('2027'),
+      ),
+      findsOneWidget,
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));
     await tester.pumpAndSettle();
@@ -446,88 +429,92 @@ void main() {
     await tester.tap(find.text('Create academic year'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'School year'),
-      '2027-2028',
+      find.byKey(const ValueKey('academic-year-from')),
+      '2027',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Close active academic year'), findsOneWidget);
   });
 
-  testWidgets('admin closes an active academic year only after endDate with confirmation', (
-    tester,
-  ) async {
-    final repo = _AcademicYearFakeRepository(
-      initialYears: const [
-        AcademicYearRecord(
-          schoolYear: '2026-2027',
-          startDate: '2026-06-01',
-          endDate: '2027-05-31',
-          status: 'current',
-          revision: 2,
-        ),
-      ],
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AdminTheme.data,
-        home: Scaffold(
-          body: AcademicYearManagementPage(
-            key: const ValueKey('early-close-check'),
-            repository: repo,
-            nowProvider: () => DateTime.utc(2026, 11, 16),
+  testWidgets(
+    'admin closes an active academic year only after endDate with confirmation',
+    (tester) async {
+      final repo = _AcademicYearFakeRepository(
+        initialYears: const [
+          AcademicYearRecord(
+            schoolYear: '2026-2027',
+            startDate: '2026-06-01',
+            endDate: '2027-05-31',
+            status: 'current',
+            revision: 2,
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AdminTheme.data,
+          home: Scaffold(
+            body: AcademicYearManagementPage(
+              key: const ValueKey('early-close-check'),
+              repository: repo,
+              nowProvider: () => DateTime.utc(2026, 11, 16),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    // Before 2027-05-31 endDate, Close year is disabled with explanation.
-    expect(
-      tester
-          .widget<OutlinedButton>(
-            find.widgetWithText(OutlinedButton, 'Close year'),
-          )
-          .onPressed,
-      isNull,
-    );
-    expect(find.textContaining('Closure opens after 2027-05-31'), findsOneWidget);
+      // Before 2027-05-31 endDate, Close year is disabled with explanation.
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, 'Close year'),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        find.textContaining('Closure opens after 2027-05-31'),
+        findsOneWidget,
+      );
 
-    // After endDate (June 1, 2027 Manila), Close year enables and sends confirmation + expectedRevision.
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AdminTheme.data,
-        home: Scaffold(
-          body: AcademicYearManagementPage(
-            key: const ValueKey('after-end-close-check'),
-            repository: repo,
-            nowProvider: () => DateTime.utc(2027, 6, 1),
+      // After endDate (June 1, 2027 Manila), Close year enables and sends confirmation + expectedRevision.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AdminTheme.data,
+          home: Scaffold(
+            body: AcademicYearManagementPage(
+              key: const ValueKey('after-end-close-check'),
+              repository: repo,
+              nowProvider: () => DateTime.utc(2027, 6, 1),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Close year'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Close year'));
+      await tester.pumpAndSettle();
 
-    final lockButton = find.widgetWithText(FilledButton, 'Lock year');
-    expect(tester.widget<FilledButton>(lockButton).onPressed, isNull);
+      final lockButton = find.widgetWithText(FilledButton, 'Lock year');
+      expect(tester.widget<FilledButton>(lockButton).onPressed, isNull);
 
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Confirmation'),
-      'CLOSE 2026-2027',
-    );
-    await tester.pump();
-    await tester.tap(lockButton);
-    await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Confirmation'),
+        'CLOSE 2026-2027',
+      );
+      await tester.pump();
+      await tester.tap(lockButton);
+      await tester.pumpAndSettle();
 
-    expect(repo.closeCalls, ['2026-2027']);
-    expect(repo.closeCallPayloads.single['confirmation'], 'CLOSE 2026-2027');
-    expect(repo.closeCallPayloads.single['expectedRevision'], 2);
-    expect(find.text('Locked · read-only'), findsOneWidget);
-    expect(find.text('Close year'), findsNothing);
-  });
+      expect(repo.closeCalls, ['2026-2027']);
+      expect(repo.closeCallPayloads.single['confirmation'], 'CLOSE 2026-2027');
+      expect(repo.closeCallPayloads.single['expectedRevision'], 2);
+      expect(find.text('Locked · read-only'), findsOneWidget);
+      expect(find.text('Close year'), findsNothing);
+    },
+  );
 
   testWidgets(
     'Reports keeps Academic Year selection while management controls moved out',
@@ -615,10 +602,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Planned row displays Activate year disabled with explicit explanation while 2026-2027 is current.
-      final activateFinder = find.widgetWithText(
-        FilledButton,
-        'Activate year',
-      );
+      final activateFinder = find.widgetWithText(FilledButton, 'Activate year');
       expect(activateFinder, findsOneWidget);
       expect(tester.widget<FilledButton>(activateFinder).onPressed, isNull);
       expect(
@@ -630,8 +614,8 @@ void main() {
       await tester.tap(find.text('Create academic year'));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextField, 'School year'),
-        '2028-2029',
+        find.byKey(const ValueKey('academic-year-from')),
+        '2028',
       );
       await tester.pump();
       expect(find.textContaining('too far in the future'), findsOneWidget);
@@ -663,7 +647,10 @@ void main() {
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Lock year'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Activation opens on 2027-07-01'), findsOneWidget);
+      expect(
+        find.textContaining('Activation opens on 2027-07-01'),
+        findsOneWidget,
+      );
 
       // On July 1, 2027 Manila time, Activate year enables and confirms cleanly.
       await tester.pumpWidget(
@@ -787,8 +774,8 @@ void main() {
       await tester.tap(find.text('Create academic year'));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextField, 'School year'),
-        '2027-2028',
+        find.byKey(const ValueKey('academic-year-from')),
+        '2027',
       );
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -909,8 +896,8 @@ void main() {
       await tester.tap(find.text('Create academic year'));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextField, 'School year'),
-        '2028-2029',
+        find.byKey(const ValueKey('academic-year-from')),
+        '2028',
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('activates it as Current'), findsOneWidget);
@@ -973,7 +960,9 @@ void main() {
       expect(find.text('2026-2027'), findsOneWidget);
       expect(find.text('2025-2026'), findsOneWidget);
       expect(
-        find.textContaining('Extended lifecycle transitions (Planned future years'),
+        find.textContaining(
+          'Extended lifecycle transitions (Planned future years',
+        ),
         findsOneWidget,
       );
       expect(

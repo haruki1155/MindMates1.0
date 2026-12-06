@@ -217,15 +217,18 @@ class _SurveyProgressHeader extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(
-                'SECTION ${sectionIndex + 1} OF ${guidanceSurveySections.length}',
-                style: const TextStyle(
-                  fontSize: 11,
-                  letterSpacing: 1,
-                  fontWeight: FontWeight.w900,
+              Expanded(
+                child: Text(
+                  'SECTION ${sectionIndex + 1} OF ${guidanceSurveySections.length}',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 1,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Text(
                 '$answeredCount of $questionCount answered',
                 style: const TextStyle(
@@ -322,6 +325,9 @@ class _RatingLegend extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: ExpansionTile(
+        // Own storage key: without it the tile reads the ListView's saved
+        // scroll offset (a double) as its expanded flag and throws on rebuild.
+        key: const PageStorageKey('guidance-survey-rating-guide'),
         tilePadding: EdgeInsets.zero,
         childrenPadding: EdgeInsets.zero,
         dense: true,

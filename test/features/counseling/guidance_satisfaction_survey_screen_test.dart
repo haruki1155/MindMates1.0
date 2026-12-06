@@ -71,4 +71,20 @@ void main() {
     expect(find.textContaining('Secure submission'), findsOneWidget);
     expect(find.text('Return to services'), findsOneWidget);
   });
+
+  testWidgets('scrolling down and back up does not throw', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(home: GuidanceSatisfactionSurveyScreen()),
+    );
+
+    await tester.drag(find.byType(ListView), const Offset(0, -3000));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, 3000));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('View rating guide'), findsOneWidget);
+  });
 }

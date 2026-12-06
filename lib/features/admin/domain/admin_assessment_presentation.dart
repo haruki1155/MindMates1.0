@@ -79,9 +79,9 @@ class AssessmentParticipantCounts {
             : person.college;
         students[college] = (students[college] ?? 0) + 1;
       } else {
-        final label = switch (role) {
-          'teaching' || 'faculty' || 'teachingpersonnel' => 'Teaching',
-          'nonteaching' || 'staff' || 'nonteachingpersonnel' => 'Non-Teaching',
+        final label = switch (assessmentRoleLabel(role)) {
+          'Teaching' => 'Teaching',
+          'Non-Teaching' => 'Non-Teaching',
           _ => 'Other / Unknown',
         };
         personnel[label] = (personnel[label] ?? 0) + 1;
@@ -89,6 +89,18 @@ class AssessmentParticipantCounts {
     }
     return AssessmentParticipantCounts(students, personnel);
   }
+}
+
+/// Display label for a stored role value such as `nonTeaching` or `staff`.
+String assessmentRoleLabel(String? role) {
+  final key = (role ?? '').toLowerCase().replaceAll(RegExp(r'[\s_-]'), '');
+  return switch (key) {
+    '' => 'Unknown',
+    'student' => 'Student',
+    'teaching' || 'faculty' || 'teachingpersonnel' => 'Teaching',
+    'nonteaching' || 'staff' || 'nonteachingpersonnel' => 'Non-Teaching',
+    _ => role!.trim(),
+  };
 }
 
 bool matchesAssessmentView(AdminAssessmentRecord record, AssessmentView view) =>

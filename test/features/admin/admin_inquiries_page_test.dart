@@ -195,6 +195,29 @@ void main() {
       expect(yNew, lessThan(yProg));
       expect(yProg, lessThan(yAck));
       expect(yAck, lessThan(yRes));
+
+      // Clicking a summary tile filters the queue to that status.
+      await tester.tap(find.byKey(const ValueKey('summary-filter-Pending')));
+      await tester.pumpAndSettle();
+      expect(find.text('Legacy In Progress'), findsOneWidget);
+      expect(find.text('Confirmed Pending Older'), findsOneWidget);
+      expect(find.text('New Unconfirmed'), findsNothing);
+      expect(find.text('Resolved Old'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('summary-filter-New')));
+      await tester.pumpAndSettle();
+      expect(find.text('New Unconfirmed'), findsOneWidget);
+      expect(find.text('Legacy In Progress'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('summary-filter-Resolved')));
+      await tester.pumpAndSettle();
+      expect(find.text('Resolved Old'), findsOneWidget);
+      expect(find.text('New Unconfirmed'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('summary-filter-Total')));
+      await tester.pumpAndSettle();
+      expect(find.text('New Unconfirmed'), findsOneWidget);
+      expect(find.text('Resolved Old'), findsOneWidget);
     },
   );
 

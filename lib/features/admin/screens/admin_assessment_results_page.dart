@@ -173,7 +173,7 @@ class _AdminAssessmentResultsPageState
             ..sort();
       final roles =
           scoped
-              .map((r) => r.role ?? 'Unknown')
+              .map((r) => assessmentRoleLabel(r.role))
               .where((r) => r != 'All Roles')
               .toSet()
               .toList()
@@ -195,7 +195,7 @@ class _AdminAssessmentResultsPageState
                         ).label ==
                         effectiveStatus) &&
                 (effectiveRole == 'All Roles' ||
-                    (record.role ?? 'Unknown') == effectiveRole),
+                    assessmentRoleLabel(record.role) == effectiveRole),
           )
           .toList();
       return FutureBuilder<Map<String, AssessmentParticipantInfo>>(
@@ -565,7 +565,7 @@ class _AssessmentTable extends StatelessWidget {
                       compact: true,
                     ),
                   ),
-                  DataCell(Text(assessment.role ?? 'Unknown')),
+                  DataCell(Text(assessmentRoleLabel(assessment.role))),
                   DataCell(
                     Text(
                       assessment.isQuickAssessment
