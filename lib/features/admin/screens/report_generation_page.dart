@@ -4010,7 +4010,10 @@ class _ReportPreviewDialogState extends State<_ReportPreviewDialog> {
               child:
                   widget.pdfPreviewBuilder?.call(context, widget.pdfBytes) ??
                   PdfPreview(
-                    build: (format) async => widget.pdfBytes,
+                    // pdf.js transfers (detaches) the buffer it renders on
+                    // web; hand it a copy so Download/Print keep the data.
+                    build: (format) async =>
+                        Uint8List.fromList(widget.pdfBytes),
                     allowPrinting: false,
                     allowSharing: false,
                     canChangeOrientation: false,
