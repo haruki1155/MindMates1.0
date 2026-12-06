@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -39,9 +40,14 @@ class _Repo extends StudentRequirementsRepository {
     return RequirementPage(items: _items, rows: [row], nextPageToken: null);
   }
 
+  Completer<void>? gate;
+  var failMark = false;
+
   @override
   Future<bool> setMark(String studentKey, String itemId, bool done) async {
     calls.add('setMark $studentKey $itemId $done');
+    await gate?.future;
+    if (failMark) throw Exception('offline');
     marks[itemId] = RequirementMark(done: done);
     return false;
   }
@@ -192,5 +198,28 @@ void main() {
     expect(find.byKey(const Key('status-S1-form-138')), findsOneWidget);
     expect(find.byType(Checkbox), findsNothing);
     expect(find.byIcon(Icons.upload_file), findsNothing);
+  });
+
+  testWidgets('a tick shows at once and reverts if the save fails', (
+    tester,
+  ) async {
+    final repo = _Repo()
+      ..gate = Completer<void>()
+      ..failMark = true;
+    await _pump(tester, repo);
+    await _expand(tester);
+    Checkbox box() =>
+        tester.widget<Checkbox>(find.byKey(const Key('mark-S1-good-moral')));
+    await tester.tap(find.byKey(const Key('mark-S1-good-moral')));
+    await tester.pump();
+    expect(box().value, isTrue, reason: 'ticked before the server answers');
+    expect(box().onChanged, isNotNull, reason: 'not greyed out while saving');
+    repo.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(box().value, isFalse);
+    expect(
+      find.text('Something went wrong. Please try again.'),
+      findsOneWidget,
+    );
   });
 }

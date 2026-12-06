@@ -75,12 +75,21 @@ async function clinicalActor(request: {auth?: {uid: string} | null}): Promise<Ac
 const assignedColleges = (actor: Actor): string[] =>
   Array.isArray(actor.profile.assignedCollegeIds) ? actor.profile.assignedCollegeIds.filter((c) => typeof c === "string") : [];
 
-/** The active roster row of a student this actor may act on. A missing row and an out-of-scope row look the same. */
-async function requireStudentInScope(actor: Actor, studentKey: string): Promise<FirebaseFirestore.DocumentData> {
-  const row = /^[A-Z0-9]{1,60}$/.test(studentKey) ? (await db().collection("student_roster").doc(studentKey).get()).data() : undefined;
+/**
+ * The caller and the active roster row of `data.studentKey`, read in parallel (each Firestore round trip counts).
+ * A missing row and an out-of-scope row look the same.
+ */
+async function actorAndStudent(request: {auth?: {uid: string} | null; data: unknown}) {
+  const raw = payload(request.data);
+  const key = typeof raw.studentKey === "string" ? raw.studentKey.trim() : "";
+  const [actor, snap] = await Promise.all([
+    clinicalActor(request),
+    /^[A-Z0-9]{1,60}$/.test(key) ? db().collection("student_roster").doc(key).get() : undefined,
+  ]);
+  const row = snap?.data();
   const allowed = row?.status === "active" && (actor.superAdmin || assignedColleges(actor).includes(String(row.collegeId ?? "")));
   if (!row || !allowed) throw new HttpsError("permission-denied", "You cannot manage this student's requirements.");
-  return row;
+  return {actor, row, raw};
 }
 
 /**
@@ -177,9 +186,7 @@ export const listStudentRequirements = onCall(async (request) => {
 });
 
 export const setStudentRequirementMark = onCall(async (request) => {
-  const actor = await clinicalActor(request);
-  const raw = payload(request.data);
-  const row = await requireStudentInScope(actor, text(raw, "studentKey", 60));
+  const {actor, row, raw} = await actorAndStudent(request);
   if (typeof raw.done !== "boolean") throw new HttpsError("invalid-argument", "done is invalid.");
   const {requirementsComplete} = await writeMark(actor, row, text(raw, "itemId"), {done: raw.done},
     "STUDENT_REQUIREMENT_MARKED");
@@ -187,9 +194,7 @@ export const setStudentRequirementMark = onCall(async (request) => {
 });
 
 export const setStudentRequirementTrack = onCall(async (request) => {
-  const actor = await clinicalActor(request);
-  const raw = payload(request.data);
-  const row = await requireStudentInScope(actor, text(raw, "studentKey", 60));
+  const {actor, row, raw} = await actorAndStudent(request);
   if (typeof raw.transferee !== "boolean") throw new HttpsError("invalid-argument", "transferee is invalid.");
   const transferee = raw.transferee;
   // Marks of items off the new list are kept, so switching back restores them.
@@ -199,9 +204,7 @@ export const setStudentRequirementTrack = onCall(async (request) => {
 });
 
 export const uploadStudentRequirementFile = onCall(async (request) => {
-  const actor = await clinicalActor(request);
-  const raw = payload(request.data);
-  const row = await requireStudentInScope(actor, text(raw, "studentKey", 60));
+  const {actor, row, raw} = await actorAndStudent(request);
   const itemId = text(raw, "itemId");
   if (!REQUIREMENT_ITEMS.some((i) => i.id === itemId)) throw new HttpsError("invalid-argument", "itemId is invalid.");
   const name = text(raw, "name");
@@ -227,9 +230,7 @@ export const uploadStudentRequirementFile = onCall(async (request) => {
 });
 
 export const downloadStudentRequirementFile = onCall(async (request) => {
-  const actor = await clinicalActor(request);
-  const raw = payload(request.data);
-  const row = await requireStudentInScope(actor, text(raw, "studentKey", 60));
+  const {actor, row, raw} = await actorAndStudent(request);
   const itemId = text(raw, "itemId");
   const file = ((await db().collection(RECORDS).doc(String(row.studentKey)).get()).data()?.marks?.[itemId] as Mark | undefined)?.file;
   if (!file) throw new HttpsError("not-found", "No file was uploaded for this requirement.");
@@ -240,11 +241,11 @@ export const downloadStudentRequirementFile = onCall(async (request) => {
 // ------------------------------------------------------------------ completion summary (super administrator)
 
 export const getStudentRequirementSummary = onCall(async (request) => {
-  await requireAdmin(requireUid(request));
   const count = async (query: FirebaseFirestore.Query) => (await query.count().get()).data().count;
   const roster = db().collection("student_roster").where("status", "==", "active");
   const records = db().collection(RECORDS);
-  const colleges = (await db().collection("colleges").get()).docs.filter((d) => d.data().active !== false);
+  const [, collegeSnap] = await Promise.all([requireAdmin(requireUid(request)), db().collection("colleges").get()]);
+  const colleges = collegeSnap.docs.filter((d) => d.data().active !== false);
   const [activeStudents, completeStudents, collegeCounts] = await Promise.all([
     count(roster),
     count(records.where("requirementsComplete", "==", true)),
