@@ -1,11 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/utils/student_identity_formatter.dart';
+import '../../../models/profile_roles.dart';
+import '../../../models/user_model.dart';
+import '../../../providers/user_provider.dart';
 import '../../../repositories/inquiry_repository.dart';
 
 class ClientFeedbackFormScreen extends StatefulWidget {
-  const ClientFeedbackFormScreen({super.key});
+  const ClientFeedbackFormScreen({super.key, this.user});
+
+  /// Signed-in profile used to prefill steps 1 and 2; read from
+  /// [UserProvider] when omitted.
+  final UserModel? user;
 
   @override
   State<ClientFeedbackFormScreen> createState() =>
@@ -27,6 +36,40 @@ class _ClientFeedbackFormScreenState extends State<ClientFeedbackFormScreen> {
   bool _submitting = false;
   String? _clientType;
   String? _sex;
+  bool _prefilled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_prefilled) return;
+    UserModel? user = widget.user;
+    if (user == null) {
+      try {
+        user = context.read<UserProvider>().user;
+      } on ProviderNotFoundException {
+        user = null;
+      }
+    }
+    if (user == null) return;
+    _prefilled = true;
+    final pop = user.effectivePopulationRole;
+    if (pop == PopulationRole.student) {
+      _clientType = 'Student';
+    } else if (pop == PopulationRole.teaching ||
+        pop == PopulationRole.nonTeaching) {
+      _clientType = 'UCU / City Hall Employee';
+    }
+    final gender = user.gender?.trim();
+    if (gender == 'Male' || gender == 'Female') _sex = gender;
+    _nameController.text = user.displayName.trim();
+    _courseController.text =
+        (pop == PopulationRole.student
+                ? user.course
+                : (user.department ?? user.sector))
+            ?.trim() ??
+        '';
+    _emailController.text = visibleContactEmail(user.email);
+  }
 
   @override
   void dispose() {
