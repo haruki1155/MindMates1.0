@@ -2357,6 +2357,13 @@ class _UserReport extends StatelessWidget {
     ];
     return Column(
       children: [
+        _ChartPanel(
+          title: '${selected?.label ?? 'Overall app users'} activity',
+          subtitle: 'Percentages only | portal accounts excluded',
+          data: data,
+          chartType: chartType,
+        ),
+        const SizedBox(height: 18),
         _SummaryCards(
           cards: [
             _SummaryValue(
@@ -2380,13 +2387,6 @@ class _UserReport extends StatelessWidget {
               badgeLabel: 'Population',
             ),
           ],
-        ),
-        const SizedBox(height: 18),
-        _ChartPanel(
-          title: '${selected?.label ?? 'Overall app users'} activity',
-          subtitle: 'Percentages only | portal accounts excluded',
-          data: data,
-          chartType: chartType,
         ),
         const SizedBox(height: 18),
         _PercentageTable(
@@ -2454,6 +2454,37 @@ class _AppointmentReport extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 14),
+        if (!report.population.configured)
+          const SizedBox.shrink()
+        else if (report.totalAppointments == 0)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: _panelDecoration,
+            child: const Text(
+              'No counseling appointments matched the selected filters.',
+              style: TextStyle(color: AdminColors.muted),
+            ),
+          )
+        else if (report.uniqueStudentsServed < 5)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: _panelDecoration,
+            child: const Text(
+              'Distribution details are hidden because this report contains fewer than 5 unique students. Aggregate totals remain available.',
+              style: TextStyle(color: AdminColors.muted),
+            ),
+          )
+        else
+          _ChartPanel(
+            title: 'Appointments by $label',
+            subtitle:
+                '${report.appointmentDepartmentScopeLabel} only | share within selected scope',
+            data: items,
+            chartType: items.length > 6 ? ReportChartType.bar : chartType,
+          ),
+        const SizedBox(height: 22),
         _SummaryCards(
           cards: [
             _SummaryValue(
@@ -2527,37 +2558,6 @@ class _AppointmentReport extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 22),
-        if (!report.population.configured)
-          const SizedBox.shrink()
-        else if (report.totalAppointments == 0)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(18),
-            decoration: _panelDecoration,
-            child: const Text(
-              'No counseling appointments matched the selected filters.',
-              style: TextStyle(color: AdminColors.muted),
-            ),
-          )
-        else if (report.uniqueStudentsServed < 5)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(18),
-            decoration: _panelDecoration,
-            child: const Text(
-              'Distribution details are hidden because this report contains fewer than 5 unique students. Aggregate totals remain available.',
-              style: TextStyle(color: AdminColors.muted),
-            ),
-          )
-        else
-          _ChartPanel(
-            title: 'Appointments by $label',
-            subtitle:
-                '${report.appointmentDepartmentScopeLabel} only | share within selected scope',
-            data: items,
-            chartType: items.length > 6 ? ReportChartType.bar : chartType,
-          ),
         const SizedBox(height: 18),
         if (report.population.configured &&
             report.totalAppointments > 0 &&

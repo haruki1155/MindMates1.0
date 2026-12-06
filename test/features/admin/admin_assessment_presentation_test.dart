@@ -448,4 +448,17 @@ void main() {
       }
     },
   );
+
+  test('role filter labels use Non-Teaching for every stored spelling', () {
+    for (final stored in [
+      'nonTeaching',
+      'non_teaching',
+      'staff',
+      'Non-teaching',
+    ]) {
+      expect(assessmentRoleLabel(stored), 'Non-Teaching');
+    }
+    expect(assessmentRoleLabel('teaching'), 'Teaching');
+    expect(assessmentRoleLabel(null), 'Unknown');
+  });
 }

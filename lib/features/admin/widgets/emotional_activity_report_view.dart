@@ -416,6 +416,44 @@ class _EmotionalActivityReportViewState
           _SmallSampleNoticeBanner(summary: summary),
           const SizedBox(height: 16),
         ],
+        if (activeChartBuckets.isNotEmpty) ...[
+          _MoodDistributionPanel(
+            title: displayingMoodChart
+                ? 'Mood Check-in Distribution'
+                : 'Emotional Mood Groups',
+            subtitle: displayingMoodChart
+                ? (summary.moodCheckInCount > 0
+                      ? 'All logged MindMate app moods across ${_plural(summary.moodCheckInCount, 'check-in')} from ${_plural(summary.moodParticipantCount, 'user')}'
+                      : 'Distribution of logged MindMate app moods')
+                : 'Check-ins and assessments grouped into Positive, Low Energy (Tired), and Negative / Strained',
+            buckets: activeChartBuckets,
+            chartType: widget.chartType,
+            totalRecords: chartTotalRecords,
+            centerUnitLabel: displayingMoodChart ? 'Check-ins' : 'Records',
+            trailing: canToggleChartMode
+                ? Wrap(
+                    key: const Key('emotional_chart_mode_toggle'),
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('All 7 Moods'),
+                        selected: displayingMoodChart,
+                        onSelected: (_) =>
+                            setState(() => _showMoodStatesChart = true),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Mood Groups'),
+                        selected: !displayingMoodChart,
+                        onSelected: (_) =>
+                            setState(() => _showMoodStatesChart = false),
+                      ),
+                    ],
+                  )
+                : null,
+          ),
+          const SizedBox(height: 18),
+        ],
         _KpiSummaryRow(
           report: report,
           emotional: emotional,
@@ -461,44 +499,6 @@ class _EmotionalActivityReportViewState
           dateRange: widget.dateRange,
         ),
         const SizedBox(height: 18),
-        if (activeChartBuckets.isNotEmpty) ...[
-          _MoodDistributionPanel(
-            title: displayingMoodChart
-                ? 'Mood Check-in Distribution'
-                : 'Emotional Mood Groups',
-            subtitle: displayingMoodChart
-                ? (summary.moodCheckInCount > 0
-                      ? 'All logged MindMate app moods across ${_plural(summary.moodCheckInCount, 'check-in')} from ${_plural(summary.moodParticipantCount, 'user')}'
-                      : 'Distribution of logged MindMate app moods')
-                : 'Check-ins and assessments grouped into Positive, Low Energy (Tired), and Negative / Strained',
-            buckets: activeChartBuckets,
-            chartType: widget.chartType,
-            totalRecords: chartTotalRecords,
-            centerUnitLabel: displayingMoodChart ? 'Check-ins' : 'Records',
-            trailing: canToggleChartMode
-                ? Wrap(
-                    key: const Key('emotional_chart_mode_toggle'),
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('All 7 Moods'),
-                        selected: displayingMoodChart,
-                        onSelected: (_) =>
-                            setState(() => _showMoodStatesChart = true),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Mood Groups'),
-                        selected: !displayingMoodChart,
-                        onSelected: (_) =>
-                            setState(() => _showMoodStatesChart = false),
-                      ),
-                    ],
-                  )
-                : null,
-          ),
-          const SizedBox(height: 18),
-        ],
         _ResponsiveTwoColumn(
           left: emotional.moodBreakdown.isNotEmpty
               ? _ProportionBreakdownCard(

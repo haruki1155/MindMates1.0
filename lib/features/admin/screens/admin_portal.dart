@@ -6439,8 +6439,14 @@ class _AssessmentsPage extends StatelessWidget {
 }
 
 class _CompactSummaryStrip extends StatelessWidget {
-  const _CompactSummaryStrip({required this.values});
+  const _CompactSummaryStrip({
+    required this.values,
+    this.selected,
+    this.onSelected,
+  });
   final Map<String, int> values;
+  final String? selected;
+  final ValueChanged<String>? onSelected;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -6456,39 +6462,54 @@ class _CompactSummaryStrip extends StatelessWidget {
                   width: compact
                       ? box.maxWidth / 2
                       : box.maxWidth / values.length,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 16,
-                    ),
-                    decoration: const BoxDecoration(
-                      border: Border(
-                        right: BorderSide(color: AdminColors.border),
-                        bottom: BorderSide(color: AdminColors.border),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Text(
-                          '${entry.value}',
-                          style: const TextStyle(
-                            fontSize: 24,
-                            height: 1,
-                            fontWeight: FontWeight.w800,
+                  child: Material(
+                    color: entry.key == selected
+                        ? AdminColors.accentFaint
+                        : Colors.transparent,
+                    child: InkWell(
+                      key: ValueKey('summary-filter-${entry.key}'),
+                      onTap: onSelected == null
+                          ? null
+                          : () => onSelected!(entry.key),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 16,
+                        ),
+                        decoration: const BoxDecoration(
+                          border: Border(
+                            right: BorderSide(color: AdminColors.border),
+                            bottom: BorderSide(color: AdminColors.border),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            entry.key,
-                            style: const TextStyle(
-                              color: AdminColors.muted,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                        child: Row(
+                          children: [
+                            Text(
+                              '${entry.value}',
+                              style: const TextStyle(
+                                fontSize: 24,
+                                height: 1,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                entry.key,
+                                style: TextStyle(
+                                  color: entry.key == selected
+                                      ? AdminColors.ink
+                                      : AdminColors.muted,
+                                  fontSize: 12,
+                                  fontWeight: entry.key == selected
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -6554,6 +6575,8 @@ String _inquiryDisplayStatusKey(
 
 class _AdminInquiriesPageState extends State<AdminInquiriesPage> {
   int _streamEpoch = 0;
+  // Summary tile the queue is filtered by: Total, New, Pending or Resolved.
+  String _statusFilter = 'Total';
   bool _showTestingServiceTab = false;
   late Stream<List<AdminInquiryModel>> _badgeInquiriesStream;
   StreamSubscription<List<AdminInquiryModel>>? _badgeSub;
@@ -6850,8 +6873,15 @@ class _AdminInquiriesPageState extends State<AdminInquiriesPage> {
             : rawAll;
         // Deterministic queue order: New first, Pending second,
         // Resolved last, newest within each group.
-        final items = List<AdminInquiryModel>.of(all)
-          ..sort((a, b) {
+        final items =
+            all
+                .where(
+                  (item) =>
+                      _statusFilter == 'Total' ||
+                      _inquiryDisplayStatusLabel(item) == _statusFilter,
+                )
+                .toList()
+              ..sort((a, b) {
             final orderCompare = _inquiryStatusOrder(
               a,
             ).compareTo(_inquiryStatusOrder(b));
@@ -6900,12 +6930,17 @@ class _AdminInquiriesPageState extends State<AdminInquiriesPage> {
                           .where((item) => item.status == InquiryStatus.resolved)
                           .length,
                     },
+              selected: _statusFilter,
+              onSelected: (value) => setState(() => _statusFilter = value),
             ),
             const SizedBox(height: 14),
             _InquiryList(
               items: items,
               selected: null,
               onSelect: _openInquiry,
+              filteredEmpty: all.isNotEmpty && items.isEmpty
+                  ? 'No ${_statusFilter.toLowerCase()} inquiries.'
+                  : null,
               operationalEmpty: _isOperationalStaff && all.isEmpty,
               adminEmpty: widget.repository.isSuperAdmin && all.isEmpty,
             ),
@@ -6923,8 +6958,10 @@ class _InquiryList extends StatelessWidget {
     required this.onSelect,
     this.operationalEmpty = false,
     this.adminEmpty = false,
+    this.filteredEmpty,
   });
   final List<AdminInquiryModel> items;
+  final String? filteredEmpty;
   final AdminInquiryModel? selected;
   final ValueChanged<AdminInquiryModel> onSelect;
   final bool operationalEmpty;
@@ -6934,7 +6971,9 @@ class _InquiryList extends StatelessWidget {
   Widget build(BuildContext context) {
     if (items.isEmpty) {
       return _EmptyPanel(
-        message: operationalEmpty
+        message: filteredEmpty != null
+            ? filteredEmpty!
+            : operationalEmpty
             ? 'No inquiry status items are currently assigned to you for monitoring.'
             : adminEmpty
             ? 'No counselor-processed inquiries are ready for administrator review yet.'
