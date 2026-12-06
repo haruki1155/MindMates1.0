@@ -1,8 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mind_mates/features/counseling/screens/client_feedback_form_screen.dart';
+import 'package:mind_mates/models/profile_roles.dart';
+import 'package:mind_mates/models/user_model.dart';
 
 void main() {
+  testWidgets('steps 1 and 2 are prefilled from the signed-in profile', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(430, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ClientFeedbackFormScreen(
+          user: UserModel(
+            id: 'u1',
+            email: 'juan@example.com',
+            firstName: 'Juan',
+            lastName: 'Dela Cruz',
+            course: 'BS Psychology',
+            gender: 'Male',
+            populationRole: PopulationRole.student,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Juan Dela Cruz'), findsOneWidget);
+    expect(find.text('BS Psychology'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('STEP 2 OF 3'), findsOneWidget);
+    expect(find.text('juan@example.com'), findsOneWidget);
+  });
+
   testWidgets('feedback form follows the supplied three-step sequence', (
     tester,
   ) async {

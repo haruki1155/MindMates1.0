@@ -47,6 +47,8 @@ class _MobileFacebookEmbedViewState extends State<_MobileFacebookEmbedView> {
   bool _failed = false;
   bool _slow = false;
   double? _configuredWidth;
+  // Height the post actually renders at, so short posts leave no blank space.
+  double? _contentHeight;
 
   bool get _supportsWebView =>
       (defaultTargetPlatform == TargetPlatform.android ||
@@ -89,6 +91,7 @@ class _MobileFacebookEmbedViewState extends State<_MobileFacebookEmbedView> {
     _loaded = false;
     _failed = false;
     _slow = false;
+    _contentHeight = null;
 
     final safeSrc = FacebookEmbedView.sizedEmbedUrl(
       widget.embedUrl,
@@ -102,6 +105,15 @@ class _MobileFacebookEmbedViewState extends State<_MobileFacebookEmbedView> {
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.white)
+      ..addJavaScriptChannel(
+        'FbHeight',
+        onMessageReceived: (message) {
+          final measured = double.tryParse(message.message);
+          if (measured == null || measured < 80 || !mounted) return;
+          final next = measured.ceilToDouble().clamp(80.0, widget.height);
+          if (next != _contentHeight) setState(() => _contentHeight = next);
+        },
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) {
@@ -170,6 +182,38 @@ class _MobileFacebookEmbedViewState extends State<_MobileFacebookEmbedView> {
   <div class="wrap">
     <iframe src="$escaped" scrolling="yes" frameborder="0" allowfullscreen="true" allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"></iframe>
   </div>
+  <script>
+    // The page's origin is www.facebook.com (baseUrl), so the plugin iframe is
+    // same-origin and its rendered height can be read. Viewport-sized
+    // containers are skipped; if nothing measurable is found the height stays.
+    (function () {
+      var frame = document.querySelector('iframe');
+      var last = 0;
+      function measure() {
+        try {
+          var doc = frame.contentDocument;
+          if (!doc || !doc.body) return;
+          var limit = frame.clientHeight * 0.98, bottom = 0;
+          var all = doc.body.getElementsByTagName('*');
+          for (var i = 0; i < all.length; i++) {
+            var r = all[i].getBoundingClientRect();
+            if (r.height > 0 && r.height < limit && r.bottom > bottom) bottom = r.bottom;
+          }
+          if (bottom > 0 && Math.abs(bottom - last) > 1) {
+            last = bottom;
+            FbHeight.postMessage(String(bottom + 4));
+          }
+        } catch (e) {}
+      }
+      frame.addEventListener('load', function () {
+        measure();
+        var n = 0, timer = setInterval(function () {
+          measure();
+          if (++n >= 12) clearInterval(timer);
+        }, 500);
+      });
+    })();
+  </script>
 </body>
 </html>
 ''';
@@ -223,7 +267,7 @@ class _MobileFacebookEmbedViewState extends State<_MobileFacebookEmbedView> {
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                height: widget.height,
+                height: _contentHeight ?? widget.height,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [

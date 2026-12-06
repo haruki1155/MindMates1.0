@@ -1006,8 +1006,6 @@ class _ResearchBackedPattern extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final evidence = BreathingPlan.evidenceFor(technique);
-
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -1058,15 +1056,6 @@ class _ResearchBackedPattern extends StatelessWidget {
                 'choose Anxiety or Overwhelm for a pattern without holds.',
                 style: TextStyle(color: _BreathingPalette.ink, fontSize: 12),
               ),
-            const SizedBox(height: 6),
-            Text(
-              'Evidence: ${evidence.source}',
-              style: const TextStyle(
-                color: _BreathingPalette.mutedGreen,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
