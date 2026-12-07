@@ -71,11 +71,15 @@ class RequirementPage {
     required this.items,
     required this.rows,
     required this.nextPageToken,
+    this.colleges,
   });
 
   final List<RequirementItem> items;
   final List<RequirementRow> rows;
   final String? nextPageToken;
+
+  /// College filter choices (collegeId -> name); sent with the first page only.
+  final Map<String, String>? colleges;
 }
 
 class RequirementCollegeCount {
@@ -143,11 +147,17 @@ class StudentRequirementsRepository {
     String search = '',
     String? pageToken,
     String? userId,
+    String? collegeId,
+    String? yearLevel,
+    bool sortByName = false,
   }) async {
     final result = await _call('listStudentRequirements', {
       if (search.trim().isNotEmpty) 'search': search.trim(),
       'userId': ?userId,
       'pageToken': ?pageToken,
+      'collegeId': ?collegeId,
+      'yearLevel': ?yearLevel,
+      if (sortByName) 'sort': 'name',
     });
     return RequirementPage(
       items: [
@@ -176,6 +186,14 @@ class StudentRequirementsRepository {
           }(),
       ],
       nextPageToken: result['nextPageToken'] as String?,
+      colleges: result['colleges'] == null
+          ? null
+          : {
+              for (final raw in asList(result['colleges']))
+                asText(asStringMap(raw)['collegeId']): asText(
+                  asStringMap(raw)['college'],
+                ),
+            },
     );
   }
 

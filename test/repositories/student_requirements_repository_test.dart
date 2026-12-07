@@ -33,10 +33,26 @@ void main() {
         },
       ],
       'nextPageToken': 'S1',
+      'colleges': [
+        {'collegeId': 'C1', 'college': 'College One'},
+      ],
     };
-    final page = await build().list(search: ' 2021-1 ', pageToken: 'S0');
+    final page = await build().list(
+      search: ' 2021-1 ',
+      pageToken: 'S0',
+      collegeId: 'C1',
+      yearLevel: '2nd Year',
+      sortByName: true,
+    );
     expect(sent.single.$1, 'listStudentRequirements');
-    expect(sent.single.$2, {'search': '2021-1', 'pageToken': 'S0'});
+    expect(sent.single.$2, {
+      'search': '2021-1',
+      'pageToken': 'S0',
+      'collegeId': 'C1',
+      'yearLevel': '2nd Year',
+      'sort': 'name',
+    });
+    expect(page.colleges, {'C1': 'College One'});
     expect(page.items.single.regular, isTrue);
     expect(page.items.single.transferee, isFalse);
     expect(page.rows.single.transferee, isTrue);
