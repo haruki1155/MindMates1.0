@@ -51,6 +51,10 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
   List<RequirementRow> _rows = const [];
   String? _nextPageToken;
   RequirementSummary? _summary;
+  Map<String, String> _colleges = const {};
+  String? _collegeId;
+  String? _yearLevel;
+  bool _sortByName = false;
   bool _loading = true;
   String? _error;
   final _busy = <String>{};
@@ -88,6 +92,9 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
       final page = await _repo.list(
         search: _search.text,
         pageToken: more ? _nextPageToken : null,
+        collegeId: _collegeId,
+        yearLevel: _yearLevel,
+        sortByName: _sortByName,
       );
       final summary = await summaryFuture;
       if (!mounted) return;
@@ -96,6 +103,7 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
         _rows = more ? [..._rows, ...page.rows] : page.rows;
         _nextPageToken = page.nextPageToken;
         _summary = summary;
+        if (page.colleges != null) _colleges = page.colleges!;
       });
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -354,6 +362,36 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
     );
   }
 
+  Widget _filter<T>({
+    required Key key,
+    required String label,
+    required double width,
+    required T value,
+    required Map<T, String> options,
+    required void Function(T) onChanged,
+  }) => SizedBox(
+    width: width,
+    child: DropdownButtonFormField<T>(
+      key: key,
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        for (final e in options.entries)
+          DropdownMenuItem<T>(
+            value: e.key,
+            child: Text(e.value, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: _loading
+          ? null
+          : (v) {
+              setState(() => onChanged(v as T));
+              _load();
+            },
+    ),
+  );
+
   Widget _studentsCard() => _card(
     title: 'Students',
     child: Column(
@@ -373,6 +411,44 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
             ),
             const SizedBox(width: 16),
             OutlinedButton(onPressed: _load, child: const Text('Search')),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 16,
+          runSpacing: 16,
+          children: [
+            _filter<String?>(
+              key: const Key('filter-college'),
+              label: 'College',
+              width: 320,
+              value: _collegeId,
+              options: {null: 'All colleges', ..._colleges},
+              onChanged: (v) => _collegeId = v,
+            ),
+            _filter<String?>(
+              key: const Key('filter-year'),
+              label: 'Year level',
+              width: 180,
+              value: _yearLevel,
+              options: const {
+                null: 'All years',
+                '1st Year': '1st Year',
+                '2nd Year': '2nd Year',
+                '3rd Year': '3rd Year',
+                '4th Year': '4th Year',
+                '5th Year': '5th Year',
+              },
+              onChanged: (v) => _yearLevel = v,
+            ),
+            _filter<bool>(
+              key: const Key('filter-sort'),
+              label: 'Sort by',
+              width: 200,
+              value: _sortByName,
+              options: const {false: 'Student No.', true: 'Name (A–Z)'},
+              onChanged: (v) => _sortByName = v,
+            ),
           ],
         ),
         const SizedBox(height: 24),

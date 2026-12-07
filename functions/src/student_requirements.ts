@@ -6,6 +6,7 @@ import {HttpsError, onCall} from "firebase-functions/v2/https";
 import {configuredSuperAdminUid, requireAdmin, requireClinical, requireUid, roleOf} from "./access";
 import {resolveEvidenceBucket} from "./appointment_session_evidence";
 import {AUDIT_CATEGORIES, actorName, writeAudit} from "./audit";
+import {normalizeYearLevel} from "./student_roster_domain";
 
 if (!getApps().length) initializeApp();
 
@@ -139,9 +140,18 @@ export const listStudentRequirements = onCall(async (request) => {
     throw new HttpsError("permission-denied", "That college is not assigned to you.");
   }
   const userId = typeof raw.userId === "string" ? raw.userId.trim() : "";
+  const rawYear = typeof raw.yearLevel === "string" ? raw.yearLevel.trim() : "";
+  const yearLevel = rawYear ? normalizeYearLevel(rawYear) : "";
+  if (yearLevel === null) throw new HttpsError("invalid-argument", "yearLevel is invalid.");
+  const byName = raw.sort === "name";
   const scope = collegeId ? [collegeId] : actor.superAdmin ? null : assigned.slice(0, 30);
   const items = REQUIREMENT_ITEMS;
-  if (scope && scope.length === 0) return {items, rows: [], nextPageToken: null};
+  // College filter choices, only with the first page: every active college for a super admin, else assigned ones.
+  const collegesPromise = pageToken ? Promise.resolve(undefined) : db().collection("colleges").get().then((snap) =>
+    snap.docs.filter((d) => d.data().active !== false && (actor.superAdmin || assigned.includes(d.id)))
+      .map((d) => ({collegeId: d.id, college: String(d.data().name ?? d.id)}))
+      .sort((a, b) => a.college.localeCompare(b.college)));
+  if (scope && scope.length === 0) return {items, rows: [], nextPageToken: null, colleges: await collegesPromise};
 
   let rosterDocs: FirebaseFirestore.DocumentSnapshot[];
   let nextPageToken: string | null = null;
@@ -155,11 +165,18 @@ export const listStudentRequirements = onCall(async (request) => {
   } else {
     let query = db().collection("student_roster").where("status", "==", "active");
     if (scope) query = query.where("collegeId", "in", scope);
-    query = query.orderBy(FieldPath.documentId()).limit(PAGE_SIZE);
-    if (pageToken) query = query.startAfter(pageToken);
+    if (yearLevel) query = query.where("yearLevel", "==", yearLevel);
+    // A-Z by surname (ties by Student No.); otherwise by Student No.
+    query = byName ? query.orderBy("surnameNormalized").orderBy(FieldPath.documentId()) :
+      query.orderBy(FieldPath.documentId());
+    query = query.limit(PAGE_SIZE);
+    if (pageToken) query = query.startAfter(...pageCursor(pageToken, byName));
     const snap = await query.get();
     rosterDocs = snap.docs;
-    if (snap.size === PAGE_SIZE) nextPageToken = snap.docs[snap.size - 1].id;
+    const last = snap.docs[snap.size - 1];
+    if (snap.size === PAGE_SIZE) {
+      nextPageToken = byName ? JSON.stringify([String(last.data().surnameNormalized ?? ""), last.id]) : last.id;
+    }
   }
   const records = rosterDocs.length ?
     await db().getAll(...rosterDocs.map((d) => db().collection(RECORDS).doc(d.id))) : [];
@@ -182,8 +199,19 @@ export const listStudentRequirements = onCall(async (request) => {
       complete: completion(marks, transferee).requirementsComplete,
     };
   });
-  return {items, rows, nextPageToken};
+  return {items, rows, nextPageToken, colleges: await collegesPromise};
 });
+
+function pageCursor(token: string, byName: boolean): string[] {
+  if (!byName) return [token];
+  try {
+    const cursor: unknown = JSON.parse(token);
+    if (Array.isArray(cursor) && cursor.length === 2 && cursor.every((v) => typeof v === "string")) return cursor;
+  } catch {
+    // falls through to the error below
+  }
+  throw new HttpsError("invalid-argument", "pageToken is invalid.");
+}
 
 export const setStudentRequirementMark = onCall(async (request) => {
   const {actor, row, raw} = await actorAndStudent(request);

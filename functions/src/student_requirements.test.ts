@@ -42,16 +42,17 @@ async function seedUser(uid: string, data: Record<string, unknown>) {
   await ref.set(data);
 }
 
-async function seedRoster(key: string, collegeId: string, surname: string) {
+async function seedRoster(key: string, collegeId: string, surname: string, yearLevel = "1st Year") {
   const ref = db.collection("student_roster").doc(key);
   refs.push(ref, db.collection("student_requirements").doc(key));
   await ref.set({studentKey: key, studentNo: key, surname, firstName: "Ana", middleName: "", collegeId,
-    college: collegeId === c1 ? "College One" : "College Two", course: "BS Testing", yearLevel: "1st Year",
-    status: "active", activated: false});
+    college: collegeId === c1 ? "College One" : "College Two", course: "BS Testing", yearLevel,
+    surnameNormalized: surname.toLowerCase(), status: "active", activated: false});
 }
 
 async function listFor(uid: string, data: Record<string, unknown> = {}) {
-  return (await call(listStudentRequirements, uid, data)) as {items: Item[]; rows: Row[]; nextPageToken: string | null};
+  return (await call(listStudentRequirements, uid, data)) as {items: Item[]; rows: Row[]; nextPageToken: string | null;
+    colleges?: {collegeId: string; college: string}[]};
 }
 
 const pdf = Buffer.from("%PDF-1.4 requirement test file");
@@ -127,6 +128,24 @@ test("counselor lists only assigned-college students, by search or by linked acc
   assert.deepEqual((await listFor(counselor, {userId: `${run}-nobody`})).rows, []);
   const admin = await listFor(adminUid, {collegeId: c2});
   assert.deepEqual(admin.rows.map((r) => r.studentKey), [keyOther]);
+});
+
+test("filters by year level, sorts A-Z by surname and returns scoped college choices", async () => {
+  const keyZ = `${run}A0`.toUpperCase(); // first by Student No., last by name
+  await seedRoster(keyZ, c1, "Zulu", "2nd Year");
+  const ours = (rows: Row[]) => rows.map((r) => r.studentKey).filter((k) => [keyA, keyB, keyZ].includes(k));
+  assert.deepEqual(ours((await listFor(counselor)).rows), [keyZ, keyA, keyB]);
+  assert.deepEqual(ours((await listFor(counselor, {sort: "name"})).rows), [keyA, keyB, keyZ]);
+  assert.deepEqual(ours((await listFor(counselor, {yearLevel: "2nd"})).rows), [keyZ]);
+  assert.deepEqual(ours((await listFor(counselor, {yearLevel: "1st Year", sort: "name"})).rows), [keyA, keyB]);
+  assert.deepEqual((await listFor(adminUid, {collegeId: c1, yearLevel: "2nd Year", sort: "name"}))
+    .rows.map((r) => r.studentKey), [keyZ]);
+  await denied(listFor(counselor, {yearLevel: "senior"}), "invalid-argument");
+  await denied(listFor(counselor, {sort: "name", pageToken: "not-json"}), "invalid-argument");
+  const colleges = (await listFor(counselor)).colleges ?? [];
+  assert.ok(colleges.some((c) => c.collegeId === c1) && !colleges.some((c) => c.collegeId === c2));
+  assert.equal((await listFor(counselor, {pageToken: keyA})).colleges, undefined);
+  await db.collection("student_roster").doc(keyZ).delete(); // keep later per-college counts unchanged
 });
 
 test("complete follows the student's list; switching list keeps marks", async () => {

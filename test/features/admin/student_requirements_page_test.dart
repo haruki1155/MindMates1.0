@@ -35,9 +35,21 @@ class _Repo extends StudentRequirementsRepository {
     String search = '',
     String? pageToken,
     String? userId,
+    String? collegeId,
+    String? yearLevel,
+    bool sortByName = false,
   }) async {
-    calls.add('list $userId');
-    return RequirementPage(items: _items, rows: [row], nextPageToken: null);
+    calls.add(
+      userId != null
+          ? 'list $userId'
+          : 'list $collegeId $yearLevel ${sortByName ? 'name' : 'no'}',
+    );
+    return RequirementPage(
+      items: _items,
+      rows: [row],
+      nextPageToken: null,
+      colleges: const {'C1': 'College One', 'C2': 'College Two'},
+    );
   }
 
   Completer<void>? gate;
@@ -221,5 +233,25 @@ void main() {
       find.text('Something went wrong. Please try again.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('college, year and A-Z filters reload the list', (tester) async {
+    final repo = _Repo();
+    await _pump(tester, repo);
+    expect(repo.calls.last, 'list null null no');
+
+    Future<void> pick(String key, String option) async {
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+    }
+
+    await pick('filter-college', 'College Two');
+    expect(repo.calls.last, 'list C2 null no');
+    await pick('filter-year', '3rd Year');
+    expect(repo.calls.last, 'list C2 3rd Year no');
+    await pick('filter-sort', 'Name (A–Z)');
+    expect(repo.calls.last, 'list C2 3rd Year name');
   });
 }
