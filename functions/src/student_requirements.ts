@@ -257,6 +257,20 @@ export const uploadStudentRequirementFile = onCall(async (request) => {
   return {fileName: name};
 });
 
+/** Clears the item's file reference and keeps its tick. The stored object stays, like replaced uploads, for audit. */
+export const removeStudentRequirementFile = onCall(async (request) => {
+  const {actor, row, raw} = await actorAndStudent(request);
+  const itemId = text(raw, "itemId");
+  if (!REQUIREMENT_ITEMS.some((i) => i.id === itemId)) throw new HttpsError("invalid-argument", "itemId is invalid.");
+  const {requirementsComplete} = await writeRecord(actor, row, "STUDENT_REQUIREMENT_FILE_REMOVED", {itemId},
+    ({marks, transferee}) => {
+      const {file, ...rest} = marks[itemId] ?? {};
+      if (!file) throw new HttpsError("not-found", "No file was uploaded for this requirement.");
+      return {transferee, marks: {...marks, [itemId]: {...rest, updatedAt: Timestamp.now(), updatedBy: actor.uid}}};
+    });
+  return {complete: requirementsComplete};
+});
+
 export const downloadStudentRequirementFile = onCall(async (request) => {
   const {actor, row, raw} = await actorAndStudent(request);
   const itemId = text(raw, "itemId");

@@ -83,4 +83,11 @@ void main() {
     expect(sent[1].$1, 'setStudentRequirementTrack');
     expect(sent[1].$2, {'studentKey': 'S1', 'transferee': true});
   });
+
+  test('removeFile sends the student and item', () async {
+    respond = (name) => {'complete': false};
+    expect(await build().removeFile('S1', 'form-138'), isFalse);
+    expect(sent.single.$1, 'removeStudentRequirementFile');
+    expect(sent.single.$2, {'studentKey': 'S1', 'itemId': 'form-138'});
+  });
 }

@@ -64,10 +64,21 @@ class _Repo extends StudentRequirementsRepository {
     return false;
   }
 
+  var failTrack = false;
+
   @override
   Future<bool> setTransferee(String studentKey, bool value) async {
     calls.add('setTransferee $studentKey $value');
+    await gate?.future;
+    if (failTrack) throw Exception('offline');
     transferee = value;
+    return false;
+  }
+
+  @override
+  Future<bool> removeFile(String studentKey, String itemId) async {
+    calls.add('removeFile $studentKey $itemId');
+    marks[itemId] = RequirementMark(done: marks[itemId]?.done ?? false);
     return false;
   }
 
@@ -166,6 +177,50 @@ void main() {
     expect(repo.calls, contains('setTransferee S1 true'));
     expect(find.byKey(const Key('mark-S1-otr')), findsOneWidget);
     expect(find.byKey(const Key('mark-S1-form-138')), findsNothing);
+  });
+
+  testWidgets('the new list shows at once and reverts if the save fails', (
+    tester,
+  ) async {
+    final repo = _Repo()
+      ..gate = Completer<void>()
+      ..failTrack = true;
+    await _pump(tester, repo);
+    await _expand(tester);
+    await tester.tap(find.text('Transferee').last);
+    await tester.pump();
+    // Still saving, but the Transferee list is already showing.
+    expect(find.byKey(const Key('mark-S1-otr')), findsOneWidget);
+    expect(find.byKey(const Key('mark-S1-form-138')), findsNothing);
+    repo.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mark-S1-form-138')), findsOneWidget);
+    expect(find.byKey(const Key('mark-S1-otr')), findsNothing);
+  });
+
+  testWidgets('the X removes an uploaded file after confirming', (
+    tester,
+  ) async {
+    final repo = _Repo()
+      ..marks['form-138'] = const RequirementMark(
+        done: true,
+        fileName: 'old.pdf',
+      );
+    await _pump(tester, repo);
+    await _expand(tester);
+    expect(find.text('old.pdf'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('remove-S1-form-138')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(repo.calls, contains('removeFile S1 form-138'));
+    expect(find.text('old.pdf'), findsNothing);
+    expect(find.byKey(const Key('remove-S1-form-138')), findsNothing);
+    // The tick stays: removing a wrong file is not un-submitting.
+    expect(
+      tester.widget<Checkbox>(find.byKey(const Key('mark-S1-form-138'))).value,
+      isTrue,
+    );
   });
 
   testWidgets('upload marks the document done and shows the file name', (
