@@ -237,6 +237,16 @@ class StudentRequirementsRepository {
     );
   }
 
+  /// Clears the item's file reference; the stored file is kept for audit.
+  /// Returns whether the student has every document of their list.
+  Future<bool> removeFile(String studentKey, String itemId) async {
+    final result = await _call('removeStudentRequirementFile', {
+      'studentKey': studentKey,
+      'itemId': itemId,
+    });
+    return result['complete'] == true;
+  }
+
   /// Returns whether the student now has every document of the new list.
   Future<bool> setTransferee(String studentKey, bool transferee) async {
     final result = await _call('setStudentRequirementTrack', {

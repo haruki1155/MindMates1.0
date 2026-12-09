@@ -5,7 +5,7 @@ import {getFirestore} from "firebase-admin/firestore";
 
 import {
   REQUIREMENT_ITEMS, downloadStudentRequirementFile, getStudentRequirementSummary, listStudentRequirements,
-  setStudentRequirementMark, setStudentRequirementTrack, uploadStudentRequirementFile,
+  removeStudentRequirementFile, setStudentRequirementMark, setStudentRequirementTrack, uploadStudentRequirementFile,
 } from "./student_requirements";
 import {ensureAuthUser} from "./test_auth_helper";
 
@@ -180,6 +180,21 @@ test("counselor upload stores file and marks done; download returns same bytes",
   assert.equal(file.contentType, "application/pdf");
   assert.equal(file.fileName, "form.pdf");
   assert.deepEqual(Buffer.from(file.dataBase64, "base64"), pdf);
+});
+
+test("remove clears the file and keeps the tick; scope and missing file are refused", async () => {
+  await upload(counselor, keyA, "good-moral");
+  await denied(call(removeStudentRequirementFile, staff, {studentKey: keyA, itemId: "good-moral"}), "permission-denied");
+  await upload(adminUid, keyOther, "good-moral");
+  await denied(call(removeStudentRequirementFile, counselor, {studentKey: keyOther, itemId: "good-moral"}),
+    "permission-denied");
+  await denied(call(removeStudentRequirementFile, counselor, {studentKey: keyA, itemId: "nope"}), "invalid-argument");
+  await call(removeStudentRequirementFile, counselor, {studentKey: keyA, itemId: "good-moral"});
+  const mark = (await listFor(counselor, {search: keyA})).rows[0].marks["good-moral"];
+  assert.equal(mark.done, true, "the tick stays");
+  assert.equal(mark.fileName, undefined);
+  await denied(call(downloadStudentRequirementFile, counselor, {studentKey: keyA, itemId: "good-moral"}), "not-found");
+  await denied(call(removeStudentRequirementFile, counselor, {studentKey: keyA, itemId: "good-moral"}), "not-found");
 });
 
 test("upload rejects mime/extension mismatch, bad data, >5 MiB and unknown items", async () => {

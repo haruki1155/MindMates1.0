@@ -140,10 +140,7 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
 
   void _applyMark(RequirementRow stale, String itemId, RequirementMark mark) {
     // Read the live row: another tick on it may have landed since.
-    final row = _rows.firstWhere(
-      (r) => r.studentKey == stale.studentKey,
-      orElse: () => stale,
-    );
+    final row = _live(stale);
     final marks = {...row.marks, itemId: mark};
     final complete = row
         .itemsOf(_items)
@@ -186,17 +183,68 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
     });
   }
 
-  Future<void> _setTransferee(RequirementRow row, bool transferee) =>
-      _withBusy('${row.studentKey}/track', () async {
-        final complete = await _repo.setTransferee(row.studentKey, transferee);
-        if (!mounted) return;
-        setState(
-          () => _replaceRow(
-            row.studentKey,
-            (r) => _copy(r, transferee: transferee, complete: complete),
+  RequirementRow _live(RequirementRow stale) => _rows.firstWhere(
+    (r) => r.studentKey == stale.studentKey,
+    orElse: () => stale,
+  );
+
+  void _applyTrack(RequirementRow stale, bool transferee) {
+    final row = _copy(_live(stale), transferee: transferee, complete: false);
+    final complete = row
+        .itemsOf(_items)
+        .every((i) => row.marks[i.id]?.done == true);
+    setState(
+      () => _replaceRow(row.studentKey, (r) => _copy(row, complete: complete)),
+    );
+  }
+
+  /// Shows the new list at once and saves in the background; a failed save
+  /// puts the previous list back. Taps while it saves are ignored.
+  Future<void> _setTransferee(RequirementRow row, bool transferee) {
+    final key = '${row.studentKey}/track';
+    if (_pending.contains(key)) return Future.value();
+    _pending.add(key);
+    _applyTrack(row, transferee);
+    return _run(() async {
+      try {
+        await _repo.setTransferee(row.studentKey, transferee);
+      } catch (_) {
+        if (mounted) _applyTrack(row, !transferee);
+        rethrow;
+      } finally {
+        _pending.remove(key);
+      }
+    });
+  }
+
+  /// Clears the item's file; its tick is left as the counselor set it.
+  Future<void> _removeFile(RequirementRow row, RequirementItem item) async {
+    final fileName = row.marks[item.id]?.fileName ?? 'This file';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove file?'),
+        content: Text('$fileName will be removed from "${item.label}".'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
           ),
-        );
-      });
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _withBusy('${row.studentKey}/${item.id}', () async {
+      await _repo.removeFile(row.studentKey, item.id);
+      if (!mounted) return;
+      final done = _live(row).marks[item.id]?.done == true;
+      _applyMark(row, item.id, RequirementMark(done: done));
+    });
+  }
 
   Future<void> _upload(RequirementRow row, RequirementItem item) async {
     final file = await widget.pickFile();
@@ -476,7 +524,6 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
   );
 
   Widget _studentTile(RequirementRow row) {
-    final trackBusy = _busy.contains('${row.studentKey}/track');
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: AdminColors.border),
@@ -507,9 +554,7 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
               ],
               selected: {row.transferee},
               showSelectedIcon: false,
-              onSelectionChanged: trackBusy
-                  ? null
-                  : (v) => _setTransferee(row, v.single),
+              onSelectionChanged: (v) => _setTransferee(row, v.single),
             ),
           ),
           const SizedBox(height: 16),
@@ -520,6 +565,7 @@ class _StudentRequirementsPageState extends State<StudentRequirementsPage> {
             onMark: (item, done) => _setMark(row, item, done),
             onUpload: (item) => _upload(row, item),
             onDownload: (item) => _download(row, item),
+            onRemove: (item) => _removeFile(row, item),
           ),
         ],
       ),
@@ -567,6 +613,7 @@ class StudentRequirementChecklist extends StatelessWidget {
     this.onMark,
     this.onUpload,
     this.onDownload,
+    this.onRemove,
   });
 
   final RequirementRow row;
@@ -575,6 +622,7 @@ class StudentRequirementChecklist extends StatelessWidget {
   final void Function(RequirementItem item, bool done)? onMark;
   final void Function(RequirementItem item)? onUpload;
   final void Function(RequirementItem item)? onDownload;
+  final void Function(RequirementItem item)? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -622,10 +670,17 @@ class StudentRequirementChecklist extends StatelessWidget {
                     onPressed: isBusy ? null : () => onDownload!(item),
                     child: Text(fileName),
                   ),
+          if (fileName != null && onRemove != null)
+            IconButton(
+              key: Key('remove-$id'),
+              tooltip: 'Remove file',
+              icon: const Icon(Icons.close),
+              onPressed: isBusy ? null : () => onRemove!(item),
+            ),
           if (onUpload != null)
             IconButton(
               key: Key('upload-$id'),
-              tooltip: 'Upload file',
+              tooltip: fileName == null ? 'Upload file' : 'Replace file',
               icon: const Icon(Icons.upload_file),
               onPressed: isBusy ? null : () => onUpload!(item),
             ),

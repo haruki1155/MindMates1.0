@@ -3457,7 +3457,7 @@ export {
 export {importAcademicCatalog, previewAcademicCatalogImport} from "./academic_import";
 export {
   downloadStudentRequirementFile, getStudentRequirementSummary, listStudentRequirements, setStudentRequirementMark,
-  setStudentRequirementTrack, uploadStudentRequirementFile,
+  removeStudentRequirementFile, setStudentRequirementTrack, uploadStudentRequirementFile,
 } from "./student_requirements";
 export {activateStudentAccount, activateStudentAccountDev} from "./student_activation";
 export {
