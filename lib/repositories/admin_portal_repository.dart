@@ -34,6 +34,7 @@ import '../features/admin/domain/report_generation_models.dart';
 import '../services/firebase/firebase_app_check_service.dart';
 import '../services/firebase/firebase_callable_router.dart';
 import '../services/firebase/firestore_service.dart';
+import '../services/firebase/shared_latest_stream.dart';
 
 class AdminAssessmentRecord {
   const AdminAssessmentRecord({
@@ -331,6 +332,23 @@ class AdminPortalRepository {
   bool get isSuperAdmin => _isSuperAdmin;
   bool _mustChangePassword = false;
   bool _staffQueueRefreshAttempted = false;
+  // One live listener per collection and session, shared by every screen.
+  final _sharedStreams = <String, SharedLatestStream<Object?>>{};
+
+  Stream<T> _shared<T>(String name, Stream<T> Function() source) {
+    final key = '$name|$currentUserId|${currentAccessRole.name}|$isSuperAdmin';
+    return (_sharedStreams[key] ??= SharedLatestStream<T>(source)
+            as SharedLatestStream<Object?>)
+        .stream as Stream<T>;
+  }
+
+  /// Closes the shared listeners; called on sign-out and portal teardown.
+  void disposeSharedStreams() {
+    for (final shared in _sharedStreams.values) {
+      shared.dispose();
+    }
+    _sharedStreams.clear();
+  }
   String? _recentSignInPassword;
   bool get mustChangePassword => _mustChangePassword;
   bool get hasRecentSignInPassword =>
@@ -618,6 +636,7 @@ class AdminPortalRepository {
     _isSuperAdmin = false;
     _mustChangePassword = false;
     _recentSignInPassword = null;
+    disposeSharedStreams();
     await FirebaseAuth.instance.signOut();
   }
 
@@ -1206,7 +1225,7 @@ class AdminPortalRepository {
     return (result.data['processed'] as num?)?.toInt() ?? 0;
   }
 
-  Stream<List<UserModel>> watchUsers() => _firestoreService
+  Stream<List<UserModel>> watchUsers() => _shared('users', () => _firestoreService
       .watchDocuments(FirestoreCollections.users)
       .map(
         (items) =>
@@ -1217,7 +1236,7 @@ class AdminPortalRepository {
                 )
                 .toList()
               ..sort((a, b) => a.displayName.compareTo(b.displayName)),
-      );
+      ));
 
   Stream<List<AdminRoleCorrectionRequest>> watchRoleCorrectionRequests() =>
       _firestoreService
@@ -1429,8 +1448,10 @@ class AdminPortalRepository {
 
   /// College-scoped appointments for counselors (verified students in
   /// `assignedCollegeIds`), or all appointments for the super-administrator.
-  Stream<List<AppointmentModel>> watchAppointments() =>
-      _watchCollegeScopedAppointments(errorWhenUnauthorized: true);
+  Stream<List<AppointmentModel>> watchAppointments() => _shared(
+    'appointments',
+    () => _watchCollegeScopedAppointments(errorWhenUnauthorized: true),
+  );
 
   /// The counselor's college-scoped caseload within their currently assigned colleges.
   Stream<List<AppointmentModel>> watchMyAssignedAppointments() {
@@ -1441,7 +1462,10 @@ class AdminPortalRepository {
         userId.trim().isEmpty) {
       return Stream.value(const <AppointmentModel>[]);
     }
-    return _watchCollegeScopedAppointments(errorWhenUnauthorized: false);
+    return _shared(
+      'myAssignedAppointments',
+      () => _watchCollegeScopedAppointments(errorWhenUnauthorized: false),
+    );
   }
 
   /// Explicitly backfill the staff-safe queue from canonical appointments.
@@ -1991,13 +2015,16 @@ class AdminPortalRepository {
         });
   }
 
-  Stream<List<AdminAssessmentRecord>> watchAssessments() => _firestoreService
-      .watchDocuments(FirestoreCollections.assessments)
-      .map(
-        (items) =>
-            items.map(AdminAssessmentRecord.fromJson).toList()
-              ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
-      );
+  Stream<List<AdminAssessmentRecord>> watchAssessments() => _shared(
+    'assessments',
+    () => _firestoreService
+        .watchDocuments(FirestoreCollections.assessments)
+        .map(
+          (items) =>
+              items.map(AdminAssessmentRecord.fromJson).toList()
+                ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+        ),
+  );
 
   Future<void> setAssessmentArchived(String assessmentId, bool archived) {
     final actor = FirebaseAuth.instance.currentUser;
@@ -2033,7 +2060,7 @@ class AdminPortalRepository {
         ),
       );
     }
-    return _firestoreService
+    return _shared('inquiries', () => _firestoreService
         .watchDocuments(
           FirestoreCollections.inquiries,
           whereArrayContains: isSuperAdmin ? const {} : {'assigneeIds': uid},
@@ -2052,7 +2079,7 @@ class AdminPortalRepository {
             uid: uid,
             isSuperAdmin: isSuperAdmin,
           )..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
-        );
+        ));
   }
 
   /// Sanitized operational inquiry status projection for operational
@@ -2068,7 +2095,7 @@ class AdminPortalRepository {
         ),
       );
     }
-    return _firestoreService
+    return _shared('inquiryStatuses', () => _firestoreService
         .watchDocuments(
           FirestoreCollections.inquiryStatuses,
           whereArrayContains: isSuperAdmin
@@ -2089,7 +2116,7 @@ class AdminPortalRepository {
             uid: uid,
             isSuperAdmin: isSuperAdmin,
           )..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
-        );
+        ));
   }
 
   Stream<List<AdminActivityAnalyticsModel>> watchActivityAnalytics() =>
