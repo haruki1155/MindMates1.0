@@ -219,8 +219,7 @@ void main() {
       await expectLater(
         adminRepo.voidAcademicYear(
           schoolYear: '2028-2029',
-          reason: 'Accidental future year',
-          confirmationText: 'VOID 2028-2029',
+          confirmationText: 'CLOSE 2028-2029',
           expectedRevision: 1,
         ),
         throwsStateError,
@@ -233,8 +232,7 @@ void main() {
       );
       await superRepo.voidAcademicYear(
         schoolYear: '2028-2029',
-        reason: 'Accidental future year',
-        confirmationText: 'VOID 2028-2029',
+        confirmationText: 'CLOSE 2028-2029',
         expectedRevision: 1,
       );
 
@@ -245,8 +243,7 @@ void main() {
       expect(calls[2].$1, 'voidAcademicYear');
       expect(calls[2].$2, {
         'schoolYear': '2028-2029',
-        'reason': 'Accidental future year',
-        'confirmation': 'VOID 2028-2029',
+        'confirmation': 'CLOSE 2028-2029',
         'expectedRevision': 1,
       });
       expect(calls[2].$2.containsKey('confirmationText'), isFalse);
