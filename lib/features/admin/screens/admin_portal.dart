@@ -713,6 +713,7 @@ class _AdminPortalHomeState extends State<AdminPortalHome> {
     _appointmentsSub?.cancel();
     _queueAppointmentsSub?.cancel();
     _inquiriesSub?.cancel();
+    _repository.disposeSharedStreams();
     _seenController?.removeListener(_recomputeBadges);
     _seenController?.dispose();
     _appointmentsBadgeNotifier.dispose();
