@@ -227,37 +227,35 @@ class _AcademicStructurePageState extends State<AcademicStructurePage> {
   }) {
     Widget wrap(Widget child) =>
         wide ? SingleChildScrollView(child: child) : child;
+    // All three builders stay mounted so the listeners start in parallel
+    // instead of waiting on each other.
     return StreamBuilder<List<College>>(
       stream: _collegesStream,
-      builder: (context, collegeSnapshot) {
-        if (collegeSnapshot.hasError) return wrap(_error());
-        if (!collegeSnapshot.hasData) return wrap(const _StructureSkeleton());
-        return StreamBuilder<List<Department>>(
-          stream: _departmentsStream,
-          builder: (context, departmentSnapshot) {
-            if (departmentSnapshot.hasError) return wrap(_error());
-            if (!departmentSnapshot.hasData) {
+      builder: (context, collegeSnapshot) => StreamBuilder<List<Department>>(
+        stream: _departmentsStream,
+        builder: (context, departmentSnapshot) => StreamBuilder<List<Course>>(
+          stream: _coursesStream,
+          builder: (context, courseSnapshot) {
+            if (collegeSnapshot.hasError ||
+                departmentSnapshot.hasError ||
+                courseSnapshot.hasError) {
+              return wrap(_error());
+            }
+            if (!collegeSnapshot.hasData ||
+                !departmentSnapshot.hasData ||
+                !courseSnapshot.hasData) {
               return wrap(const _StructureSkeleton());
             }
-            return StreamBuilder<List<Course>>(
-              stream: _coursesStream,
-              builder: (context, courseSnapshot) {
-                if (courseSnapshot.hasError) return wrap(_error());
-                if (!courseSnapshot.hasData) {
-                  return wrap(const _StructureSkeleton());
-                }
-                _loadedDepartments = departmentSnapshot.data!;
-                _loadedColleges = collegeSnapshot.data!;
-                return builder(
-                  _loadedColleges,
-                  _loadedDepartments,
-                  courseSnapshot.data!,
-                );
-              },
+            _loadedDepartments = departmentSnapshot.data!;
+            _loadedColleges = collegeSnapshot.data!;
+            return builder(
+              _loadedColleges,
+              _loadedDepartments,
+              courseSnapshot.data!,
             );
           },
-        );
-      },
+        ),
+      ),
     );
   }
 

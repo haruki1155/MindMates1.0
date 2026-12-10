@@ -1221,12 +1221,14 @@ class AdminPortalRepository {
 
   Stream<List<AdminRoleCorrectionRequest>> watchRoleCorrectionRequests() =>
       _firestoreService
-          .watchDocuments(FirestoreCollections.roleCorrectionRequests)
+          .watchDocuments(
+            FirestoreCollections.roleCorrectionRequests,
+            whereEquals: {'status': 'pending'},
+          )
           .map(
             (items) =>
                 items
                     .map(AdminRoleCorrectionRequest.fromJson)
-                    .where((item) => item.status == 'pending')
                     .toList()
                   ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
           );
