@@ -165,13 +165,11 @@ class _AcademicYearFakeRepository extends AdminPortalRepository {
   @override
   Future<List<AcademicYearRecord>> voidAcademicYear({
     required String schoolYear,
-    required String reason,
     required String confirmationText,
     int? expectedRevision,
   }) async {
     voidCalls.add({
       'schoolYear': schoolYear,
-      'reason': reason,
       'confirmation': confirmationText,
       'expectedRevision': expectedRevision,
     });
@@ -185,7 +183,6 @@ class _AcademicYearFakeRepository extends AdminPortalRepository {
                   endDate: year.endDate,
                   status: 'voided',
                   revision: year.revision + 1,
-                  voidReason: reason,
                 )
               : year,
         )
@@ -497,7 +494,7 @@ void main() {
       await tester.tap(find.text('Close year'));
       await tester.pumpAndSettle();
 
-      final lockButton = find.widgetWithText(FilledButton, 'Lock year');
+      final lockButton = find.widgetWithText(FilledButton, 'Close year');
       expect(tester.widget<FilledButton>(lockButton).onPressed, isNull);
 
       await tester.enterText(
@@ -645,7 +642,7 @@ void main() {
         'CLOSE 2026-2027',
       );
       await tester.pump();
-      await tester.tap(find.widgetWithText(FilledButton, 'Lock year'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Close year'));
       await tester.pumpAndSettle();
       expect(
         find.textContaining('Activation opens on 2027-07-01'),
@@ -679,9 +676,9 @@ void main() {
   );
 
   testWidgets(
-    'only super-admin can Void year with written reason and confirmation, and voided year can be reinstated',
+    'only super-admin can Close (remove) an unused year with confirmation only, and it can be reinstated',
     (tester) async {
-      // Regular admin never sees Void year (nor Delete).
+      // Regular admin cannot remove a year before its end date (nor Delete).
       final adminRepo = _AcademicYearFakeRepository(
         superAdmin: false,
         initialYears: const [
@@ -708,6 +705,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(adminRepo.fetchIncludeVoidedCalls, [true]);
       expect(find.text('Void year'), findsNothing);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, 'Close year'),
+            )
+            .onPressed,
+        isNull,
+      );
       expect(find.textContaining('Delete'), findsNothing);
 
       // Super-admin voids 2028-2029 cleanly and can reinstate it with note.
@@ -744,31 +749,35 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Void year').last);
+      // One "Close year" button per open year; the old Void button is gone.
+      expect(find.text('Void year'), findsNothing);
+      expect(
+        find.widgetWithText(OutlinedButton, 'Close year'),
+        findsNWidgets(2),
+      );
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Close year').last);
       await tester.pumpAndSettle();
 
-      final submitVoid = find.widgetWithText(FilledButton, 'Void year');
-      expect(tester.widget<FilledButton>(submitVoid).onPressed, isNull);
+      // Warning + confirmation only: no reason field.
+      expect(find.text('What will happen'), findsOneWidget);
+      expect(find.textContaining('Nothing is deleted'), findsOneWidget);
+      expect(find.textContaining('reason'), findsNothing);
+      final submitClose = find.widgetWithText(FilledButton, 'Close year');
+      expect(tester.widget<FilledButton>(submitClose).onPressed, isNull);
 
       await tester.enterText(
-        find.widgetWithText(TextField, 'Void reason (required)'),
-        'Created before enrollment confirmation',
-      );
-      await tester.enterText(
         find.widgetWithText(TextField, 'Confirmation'),
-        'VOID 2027-2028',
+        'CLOSE 2027-2028',
       );
       await tester.pump();
-      await tester.tap(submitVoid);
+      await tester.tap(submitClose);
       await tester.pumpAndSettle();
 
       expect(superRepo.voidCalls.single['schoolYear'], '2027-2028');
+      expect(superRepo.voidCalls.single['confirmation'], 'CLOSE 2027-2028');
       expect(superRepo.voidCalls.single['expectedRevision'], 2);
+      expect(superRepo.closeCalls, isEmpty);
       expect(find.text('Voided · audit preserved'), findsOneWidget);
-      expect(
-        find.textContaining('Created before enrollment confirmation'),
-        findsOneWidget,
-      );
 
       // Reinstatement uses Create flow and shows Reinstatement note field.
       await tester.tap(find.text('Create academic year'));
@@ -793,7 +802,7 @@ void main() {
   );
 
   testWidgets(
-    'when extended lifecycle is disabled on server, disables Activate/Void and explains future Create limits',
+    'when extended lifecycle is disabled on server, disables Activate/Close (remove) and explains future Create limits',
     (tester) async {
       final repo = _AcademicYearFakeRepository(
         superAdmin: true,
@@ -845,7 +854,7 @@ void main() {
       expect(
         tester
             .widget<OutlinedButton>(
-              find.widgetWithText(OutlinedButton, 'Void year').first,
+              find.widgetWithText(OutlinedButton, 'Close year').first,
             )
             .onPressed,
         isNull,
@@ -975,7 +984,7 @@ void main() {
       );
       final voidButtons = tester
           .widgetList<OutlinedButton>(
-            find.widgetWithText(OutlinedButton, 'Void year'),
+            find.widgetWithText(OutlinedButton, 'Close year'),
           )
           .toList();
       expect(voidButtons, hasLength(2));

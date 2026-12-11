@@ -273,20 +273,34 @@ class _AcademicYearManagementPageState
     });
   }
 
-  Future<void> _openCloseDialog(AcademicYearRecord year) async {
+  /// "Close year" locks a finished current year ([removes] false) or, for a
+  /// year that was never used, removes it from the list ([removes] true;
+  /// server-side void, super-admin only).
+  Future<void> _openCloseDialog(
+    AcademicYearRecord year, {
+    required bool removes,
+  }) async {
+    if (removes && !_isSuperAdmin) return;
     final updated = await showDialog<List<AcademicYearRecord>>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _CloseAcademicYearDialog(
         schoolYear: year.schoolYear,
+        removes: removes,
         onConfirm: (confirmation) async {
           setState(() => _submitting = true);
           try {
-            return await widget.repository.closeAcademicYear(
-              year.schoolYear,
-              expectedRevision: year.revision,
-              confirmation: confirmation,
-            );
+            return removes
+                ? await widget.repository.voidAcademicYear(
+                    schoolYear: year.schoolYear,
+                    confirmationText: confirmation,
+                    expectedRevision: year.revision,
+                  )
+                : await widget.repository.closeAcademicYear(
+                    year.schoolYear,
+                    expectedRevision: year.revision,
+                    confirmation: confirmation,
+                  );
           } finally {
             if (mounted) {
               setState(() => _submitting = false);
@@ -299,41 +313,9 @@ class _AcademicYearManagementPageState
     setState(() {
       _years = _sortedYears(updated);
       _statusIsError = false;
-      _statusMessage = 'Academic year ${year.schoolYear} closed and locked.';
-    });
-  }
-
-  Future<void> _openVoidDialog(AcademicYearRecord year) async {
-    if (!_isSuperAdmin) return;
-    final updated = await showDialog<List<AcademicYearRecord>>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _VoidAcademicYearDialog(
-        schoolYear: year.schoolYear,
-        onConfirm:
-            ({required String reason, required String confirmation}) async {
-              setState(() => _submitting = true);
-              try {
-                return await widget.repository.voidAcademicYear(
-                  schoolYear: year.schoolYear,
-                  reason: reason,
-                  confirmationText: confirmation,
-                  expectedRevision: year.revision,
-                );
-              } finally {
-                if (mounted) {
-                  setState(() => _submitting = false);
-                }
-              }
-            },
-      ),
-    );
-    if (!mounted || updated == null) return;
-    setState(() {
-      _years = _sortedYears(updated);
-      _statusIsError = false;
-      _statusMessage =
-          'Academic year ${year.schoolYear} voided (audit history preserved).';
+      _statusMessage = removes
+          ? 'Academic year ${year.schoolYear} closed and removed from the active list (audit history preserved).'
+          : 'Academic year ${year.schoolYear} closed and locked.';
     });
   }
 
@@ -451,8 +433,8 @@ class _AcademicYearManagementPageState
                           hasActiveCurrentYear: hasActiveCurrent,
                           todayManila: manilaTodayDateKey(now),
                           onActivate: () => _openActivateDialog(year),
-                          onClose: () => _openCloseDialog(year),
-                          onVoid: () => _openVoidDialog(year),
+                          onClose: () => _openCloseDialog(year, removes: false),
+                          onVoid: () => _openCloseDialog(year, removes: true),
                         ),
                       );
                     }),
@@ -922,12 +904,10 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
         ),
         FilledButton(
           onPressed: _saving ? null : _submit,
-          child: Text(
-            _saving
-                ? 'Creating...'
-                : isReinstating
-                ? 'Reinstate'
-                : 'Create',
+          child: _BusyButtonLabel(
+            busy: _saving,
+            label: isReinstating ? 'Reinstate' : 'Create',
+            busyLabel: isReinstating ? 'Reinstating...' : 'Creating...',
           ),
         ),
       ],
@@ -938,10 +918,15 @@ class _CreateAcademicYearDialogState extends State<_CreateAcademicYearDialog> {
 class _CloseAcademicYearDialog extends StatefulWidget {
   const _CloseAcademicYearDialog({
     required this.schoolYear,
+    required this.removes,
     required this.onConfirm,
   });
 
   final String schoolYear;
+
+  /// True for a year that was never used: closing removes it from the list.
+  /// False for a finished current year: closing locks it as history.
+  final bool removes;
   final Future<List<AcademicYearRecord>> Function(String confirmation)
   onConfirm;
 
@@ -989,24 +974,81 @@ class _CloseAcademicYearDialogState extends State<_CloseAcademicYearDialog> {
   @override
   Widget build(BuildContext context) {
     final matchesPhrase = _confirmController.text.trim() == _expectedPhrase;
+    final year = widget.schoolYear;
+    final warnings = widget.removes
+        ? [
+            '$year will be removed from the active academic year list and from reporting.',
+            'Nothing is deleted: the record and its audit history are kept, and you can create $year again later.',
+            'This is only allowed if $year has no appointments, walk-in imports, reports or population figures.',
+          ]
+        : [
+            '$year will be locked as read-only history and cannot be reopened.',
+            'Its appointments, reports and population figures are kept but can no longer be changed.',
+            'You can then activate the next academic year.',
+          ];
     return AlertDialog(
-      title: Text('Close academic year ${widget.schoolYear}'),
+      title: Text('Close academic year $year'),
       content: SizedBox(
-        width: 440,
+        width: 460,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7E6),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFF5C26B)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: 18,
+                          color: Color(0xFF9A5B00),
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'What will happen',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF9A5B00),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (final line in warnings)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '• $line',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AdminColors.ink,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
               Text(
-                'Closing ${widget.schoolYear} marks the period read-only while preserving historical counseling reports and population snapshots. Type "$_expectedPhrase" to confirm.',
+                'Type "$_expectedPhrase" to confirm.',
                 style: const TextStyle(
                   fontSize: 13,
                   color: AdminColors.muted,
                   height: 1.4,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 8),
               TextField(
                 controller: _confirmController,
                 enabled: !_closing,
@@ -1032,8 +1074,42 @@ class _CloseAcademicYearDialogState extends State<_CloseAcademicYearDialog> {
         FilledButton(
           onPressed: _closing || !matchesPhrase ? null : _submit,
           style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
-          child: Text(_closing ? 'Locking...' : 'Lock year'),
+          child: _BusyButtonLabel(
+            busy: _closing,
+            label: 'Close year',
+            busyLabel: 'Closing...',
+          ),
         ),
+      ],
+    );
+  }
+}
+
+/// Button label that shows a spinner while an action is in progress.
+class _BusyButtonLabel extends StatelessWidget {
+  const _BusyButtonLabel({
+    required this.busy,
+    required this.label,
+    required this.busyLabel,
+  });
+
+  final bool busy;
+  final String label;
+  final String busyLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!busy) return Text(label);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        const SizedBox(width: 8),
+        Text(busyLabel),
       ],
     );
   }
@@ -1135,136 +1211,6 @@ class _ActivateAcademicYearDialogState
         FilledButton(
           onPressed: _activating || !matchesPhrase ? null : _submit,
           child: Text(_activating ? 'Activating...' : 'Activate year'),
-        ),
-      ],
-    );
-  }
-}
-
-class _VoidAcademicYearDialog extends StatefulWidget {
-  const _VoidAcademicYearDialog({
-    required this.schoolYear,
-    required this.onConfirm,
-  });
-
-  final String schoolYear;
-  final Future<List<AcademicYearRecord>> Function({
-    required String reason,
-    required String confirmation,
-  })
-  onConfirm;
-
-  @override
-  State<_VoidAcademicYearDialog> createState() =>
-      _VoidAcademicYearDialogState();
-}
-
-class _VoidAcademicYearDialogState extends State<_VoidAcademicYearDialog> {
-  final _reasonController = TextEditingController();
-  final _confirmController = TextEditingController();
-  bool _voiding = false;
-  String? _error;
-
-  String get _expectedPhrase => 'VOID ${widget.schoolYear}';
-
-  @override
-  void dispose() {
-    _reasonController.dispose();
-    _confirmController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final reason = _reasonController.text.trim();
-    final confirmation = _confirmController.text.trim();
-    if (reason.length < 10 || confirmation != _expectedPhrase) return;
-    setState(() {
-      _voiding = true;
-      _error = null;
-    });
-    try {
-      final updated = await widget.onConfirm(
-        reason: reason,
-        confirmation: confirmation,
-      );
-      if (!mounted) return;
-      Navigator.of(context).pop(updated);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _voiding = false;
-        _error = _AcademicYearManagementPageState._friendlyError(
-          error,
-          fallback: 'Could not void academic year.',
-        );
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reasonLength = _reasonController.text.trim().length;
-    final canSubmit =
-        !_voiding &&
-        reasonLength >= 10 &&
-        reasonLength <= 500 &&
-        _confirmController.text.trim() == _expectedPhrase;
-    return AlertDialog(
-      title: Text('Void academic year ${widget.schoolYear}'),
-      content: SizedBox(
-        width: 460,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Voiding ${widget.schoolYear} hides this unreferenced period from operational reporting while preserving immutable audit snapshots. It does NOT physically delete records. Enter a reason (10–500 characters) and type "$_expectedPhrase" to confirm.',
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AdminColors.muted,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _reasonController,
-                enabled: !_voiding,
-                maxLines: 3,
-                maxLength: 500,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  labelText: 'Void reason (required)',
-                  hintText: 'Explain why this academic year is being voided',
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _confirmController,
-                enabled: !_voiding,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'Confirmation',
-                  hintText: _expectedPhrase,
-                ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                _InlineMessageBanner(message: _error!, isError: true),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _voiding ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: canSubmit ? _submit : null,
-          style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
-          child: Text(_voiding ? 'Voiding...' : 'Void year'),
         ),
       ],
     );
@@ -1400,6 +1346,7 @@ class _AcademicYearRowCard extends StatelessWidget {
   }
 
   Widget _buildActions() {
+    // "Close year" on a year that was never used removes it (server void).
     final voidButton = isSuperAdmin
         ? OutlinedButton.icon(
             onPressed: busy || !extendedLifecycleEnabled ? null : onVoid,
@@ -1407,8 +1354,8 @@ class _AcademicYearRowCard extends StatelessWidget {
               foregroundColor: AdminColors.danger,
               side: const BorderSide(color: Color(0xFFFCA5A5)),
             ),
-            icon: const Icon(Icons.block_outlined, size: 16),
-            label: const Text('Void year'),
+            icon: const Icon(Icons.lock_outline, size: 16),
+            label: const Text('Close year'),
           )
         : null;
     final voidDisabledNote = isSuperAdmin && !extendedLifecycleEnabled
@@ -1417,7 +1364,7 @@ class _AcademicYearRowCard extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 320),
               child: Text(
-                'Voiding is disabled until updated report analytics are deployed.',
+                'Closing this year is disabled until updated report analytics are deployed.',
                 textAlign: compact ? TextAlign.left : TextAlign.right,
                 style: const TextStyle(fontSize: 12, color: AdminColors.muted),
               ),
@@ -1498,6 +1445,9 @@ class _AcademicYearRowCard extends StatelessWidget {
         year.endDate.isNotEmpty && todayManila.compareTo(year.endDate) <= 0
         ? 'Closure opens after ${year.endDate} (Asia/Manila: $todayManila).'
         : null;
+    // Before its end date a current year can only be removed by the
+    // super-admin (server refuses if it has records); afterwards it is locked.
+    final removesBeforeEnd = closeDisabledReason != null && voidButton != null;
     return Column(
       crossAxisAlignment: compact
           ? CrossAxisAlignment.start
@@ -1508,15 +1458,17 @@ class _AcademicYearRowCard extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            OutlinedButton.icon(
-              onPressed: busy || closeDisabledReason != null ? null : onClose,
-              icon: const Icon(Icons.lock_outline, size: 16),
-              label: const Text('Close year'),
-            ),
-            ?voidButton,
+            if (removesBeforeEnd)
+              voidButton
+            else
+              OutlinedButton.icon(
+                onPressed: busy || closeDisabledReason != null ? null : onClose,
+                icon: const Icon(Icons.lock_outline, size: 16),
+                label: const Text('Close year'),
+              ),
           ],
         ),
-        if (closeDisabledReason != null) ...[
+        if (closeDisabledReason != null && !removesBeforeEnd) ...[
           const SizedBox(height: 6),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 320),
@@ -1527,7 +1479,7 @@ class _AcademicYearRowCard extends StatelessWidget {
             ),
           ),
         ],
-        ?voidDisabledNote,
+        if (removesBeforeEnd) ?voidDisabledNote,
       ],
     );
   }

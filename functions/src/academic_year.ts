@@ -33,7 +33,6 @@ const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MIN_START_YEAR = 2000;
 const MAX_START_YEAR = 2100;
 export const MAX_PLANNING_AHEAD_YEARS = 1;
-export const MIN_VOID_REASON_LENGTH = 10;
 export const MAX_VOID_REASON_LENGTH = 500;
 
 function text(value: unknown): string {
@@ -374,15 +373,17 @@ export function validateAcademicYearVoid(input: {
   if (target.status !== "planned" && target.status !== "current") {
     throw new AcademicYearError("failed-precondition", "Academic year has an unrecognized status and cannot be voided.");
   }
-  const expectedConfirmation = `VOID ${target.schoolYear}`;
-  if (text(input.confirmation) !== expectedConfirmation) {
-    throw new AcademicYearError("invalid-argument", `Type "${expectedConfirmation}" to confirm voiding.`);
+  // The portal labels this action "Close year"; "VOID" stays accepted for older clients.
+  const confirmation = text(input.confirmation);
+  if (confirmation !== `CLOSE ${target.schoolYear}` && confirmation !== `VOID ${target.schoolYear}`) {
+    throw new AcademicYearError("invalid-argument", `Type "CLOSE ${target.schoolYear}" to confirm.`);
   }
+  // Reason is optional; when given it is still kept in the audit trail.
   const reason = text(input.reason);
-  if (reason.length < MIN_VOID_REASON_LENGTH || reason.length > MAX_VOID_REASON_LENGTH) {
+  if (reason.length > MAX_VOID_REASON_LENGTH) {
     throw new AcademicYearError(
       "invalid-argument",
-      `Enter a written reason (${MIN_VOID_REASON_LENGTH}-${MAX_VOID_REASON_LENGTH} characters).`,
+      `Reason must be ${MAX_VOID_REASON_LENGTH} characters or fewer.`,
     );
   }
   const currentRevision = revisionOfAcademicYear(target);

@@ -1929,7 +1929,6 @@ class AdminPortalRepository {
 
   Future<List<AcademicYearRecord>> voidAcademicYear({
     required String schoolYear,
-    required String reason,
     required String confirmationText,
     int? expectedRevision,
   }) async {
@@ -1938,7 +1937,6 @@ class AdminPortalRepository {
     }
     return _callAcademicYearAction('voidAcademicYear', {
       'schoolYear': schoolYear,
-      'reason': reason,
       'confirmation': confirmationText,
       'expectedRevision': ?expectedRevision,
     });

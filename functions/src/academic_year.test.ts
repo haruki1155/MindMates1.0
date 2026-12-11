@@ -253,7 +253,7 @@ test("validateAcademicYearActivation enforces start date, single active year, an
   assert.equal(ok.nextRevision, 2);
 });
 
-test("validateAcademicYearVoid enforces confirmation, reason, revision, empty population, and zero refs", () => {
+test("validateAcademicYearVoid enforces confirmation, optional reason length, revision, empty population, and zero refs", () => {
   const baseTarget = {
     schoolYear: "2028-2029",
     startDate: "2028-06-01",
@@ -277,7 +277,8 @@ test("validateAcademicYearVoid enforces confirmation, reason, revision, empty po
   rejects(() => validateAcademicYearVoid({...validInput, target: {...baseTarget, status: "voided"}}), "failed-precondition");
   rejects(() => validateAcademicYearVoid({...validInput, target: {...baseTarget, status: "unknown"}}), "failed-precondition");
   rejects(() => validateAcademicYearVoid({...validInput, confirmation: "void 2028-2029"}), "invalid-argument");
-  rejects(() => validateAcademicYearVoid({...validInput, reason: "too short"}), "invalid-argument");
+  rejects(() => validateAcademicYearVoid({...validInput, confirmation: "CLOSE 2027-2028"}), "invalid-argument");
+  rejects(() => validateAcademicYearVoid({...validInput, reason: "x".repeat(501)}), "invalid-argument");
   rejects(() => validateAcademicYearVoid({...validInput, expectedRevision: "0"}), "invalid-argument");
   rejects(() => validateAcademicYearVoid({...validInput, expectedRevision: -1}), "invalid-argument");
   rejects(() => validateAcademicYearVoid({...validInput, expectedRevision: 2}), "aborted");
@@ -288,4 +289,8 @@ test("validateAcademicYearVoid enforces confirmation, reason, revision, empty po
 
   const ok = validateAcademicYearVoid(validInput);
   assert.equal(ok.nextRevision, 1);
+  // Portal "Close year" flow: CLOSE phrase and no reason are accepted.
+  const closeFlow = validateAcademicYearVoid({...validInput, confirmation: "CLOSE 2028-2029", reason: undefined});
+  assert.equal(closeFlow.reason, "");
+  assert.equal(validateAcademicYearVoid({...validInput, reason: "too short"}).reason, "too short");
 });
