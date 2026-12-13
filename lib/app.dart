@@ -20,6 +20,7 @@ class MindMateApp extends StatelessWidget {
       darkTheme: AppTheme.dark,
       themeMode: ThemeMode.light,
       initialRoute: RouteNames.splash,
+      onGenerateInitialRoutes: RouteGenerator.generateInitialRoutes,
       onGenerateRoute: RouteGenerator.generateRoute,
     );
   }
