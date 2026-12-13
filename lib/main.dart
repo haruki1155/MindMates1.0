@@ -8,6 +8,7 @@ import 'dart:ui';
 import 'app.dart';
 import 'app_bootstrap.dart';
 import 'core/config/app_environment.dart';
+import 'features/mind_aid/widgets/mind_aid_launcher_overlay.dart';
 import 'firebase_options_selector.dart';
 import 'providers/assessment_provider.dart';
 import 'providers/appointment_provider.dart';
@@ -58,6 +59,7 @@ void main() {
   runApp(
     AppBootstrap(
       initializer: _initializeFirebaseRuntime,
+      navigatorKey: kIsWeb ? null : MindAidNavigation.navigatorKey,
       child: selectMindMateRoot(isWeb: kIsWeb, mobileApp: _mobileApp()),
     ),
   );

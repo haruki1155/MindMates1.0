@@ -91,11 +91,17 @@ class MindMateAdminApp extends StatelessWidget {
   static Uri resolveActionUri(String? routeName, Uri baseUri) {
     if (routeName != null && routeName.isNotEmpty) {
       final parsed = Uri.tryParse(routeName);
-      if (parsed != null && AdminEmailActionScreen.supports(parsed)) {
+      if (parsed != null &&
+          (StudentSetPasswordPage.supports(parsed) ||
+              AdminEmailActionScreen.supports(parsed))) {
         if (!parsed.hasAuthority &&
             baseUri.hasAuthority &&
             (baseUri.scheme == 'http' || baseUri.scheme == 'https')) {
-          return baseUri.replace(
+          return Uri(
+            scheme: baseUri.scheme,
+            userInfo: baseUri.userInfo,
+            host: baseUri.host,
+            port: baseUri.hasPort ? baseUri.port : null,
             path: parsed.path,
             query: parsed.hasQuery ? parsed.query : null,
           );
@@ -107,16 +113,17 @@ class MindMateAdminApp extends StatelessWidget {
   }
 
   Widget _buildScreenForUri(BuildContext context, Uri uri) {
+    if (StudentSetPasswordPage.supports(uri)) {
+      return StudentSetPasswordPage(
+        initialStudentId: StudentSetPasswordPage.queryParameter(uri, 'id'),
+        webUri: uri,
+      );
+    }
     if (AdminEmailActionScreen.supports(uri)) {
       return AdminEmailActionScreen(
         uri: uri,
         auth: auth,
         onReplaceLocation: onReplaceLocation,
-      );
-    }
-    if (StudentSetPasswordPage.supports(uri)) {
-      return StudentSetPasswordPage(
-        initialStudentId: uri.queryParameters['id'],
       );
     }
     return authGateBuilder?.call(context) ?? const AdminAuthGate();

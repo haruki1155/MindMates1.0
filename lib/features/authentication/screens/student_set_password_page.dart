@@ -4,53 +4,205 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/config/app_environment.dart';
+import '../../../core/platform/browser_navigation.dart';
 import '../../../repositories/auth_repository.dart';
 import '../../../repositories/student_roster_repository.dart';
 import 'student_change_password_screen.dart';
 
 typedef StudentSignIn = Future<void> Function(String email, String password);
+typedef StudentPasswordSetCallback =
+    Future<void> Function(
+      BuildContext context,
+      String studentId,
+      String newPassword,
+    );
+typedef IsolatedFirebaseAppLoader = Future<FirebaseApp> Function();
 
 const _isolatedAppName = 'student-set-password';
 Future<FirebaseApp>? _isolatedAppFuture;
 
+final RegExp _androidMobileUserAgentPattern = RegExp(
+  r'Android.*Mobile|Mobile.*Android',
+  caseSensitive: false,
+);
+
+/// Returns true only for Android mobile phone browsers. Desktop browsers,
+/// Android tablets, and iPhone/iPad browsers stay on the web form by default.
+bool isAndroidMobileBrowser(String userAgent) =>
+    _androidMobileUserAgentPattern.hasMatch(userAgent);
+
+/// Builds an Android `intent://` URI targeting the MindMate app's
+/// `/student/set-password` deep link, with a fragment-free `S.browser_fallback_url`
+/// carrying `web=1` so uninstalled devices fall back to the browser form
+/// without a redirect loop.
+String buildAndroidSetPasswordIntentUri({
+  required Uri webUri,
+  required String androidPackageName,
+  String? studentId,
+}) {
+  final explicitId = studentId?.trim() ?? '';
+  final resolvedStudentId = explicitId.isNotEmpty
+      ? explicitId
+      : (StudentSetPasswordPage.queryParameter(webUri, 'id')?.trim() ?? '');
+  final query = resolvedStudentId.isEmpty
+      ? ''
+      : '?id=${Uri.encodeQueryComponent(resolvedStudentId)}';
+  final buffer = StringBuffer(
+    'intent://open${StudentSetPasswordPage.path}$query#Intent;scheme=mindmate;',
+  );
+  final trimmedPackage = androidPackageName.trim();
+  if (trimmedPackage.isNotEmpty) {
+    buffer.write('package=${Uri.encodeComponent(trimmedPackage)};');
+  }
+  final scheme = webUri.scheme.toLowerCase();
+  if ((scheme == 'http' || scheme == 'https') && webUri.host.isNotEmpty) {
+    final cleanWebUri = webUri.removeFragment();
+    final fallbackQuery = <String, String>{
+      ...StudentSetPasswordPage.safeQueryParameters(cleanWebUri),
+      'web': '1',
+    };
+    if (resolvedStudentId.isNotEmpty) {
+      fallbackQuery['id'] = resolvedStudentId;
+    } else {
+      fallbackQuery.remove('id');
+    }
+    final fallbackUri = cleanWebUri.replace(queryParameters: fallbackQuery);
+    buffer.write(
+      'S.browser_fallback_url=${Uri.encodeComponent(fallbackUri.toString())};',
+    );
+  }
+  buffer.write('end');
+  return buffer.toString();
+}
+
 /// A second Firebase app with its own, unsaved auth session, so a student
 /// using this page never signs out (or replaces) a staff session in the same
 /// browser.
-Future<FirebaseApp> _isolatedApp() => _isolatedAppFuture ??= () async {
-  for (final app in Firebase.apps) {
-    if (app.name == _isolatedAppName) return app;
-  }
-  final app = await Firebase.initializeApp(
-    name: _isolatedAppName,
-    options: Firebase.app().options,
-  );
-  if (kIsWeb) {
-    await FirebaseAuth.instanceFor(app: app).setPersistence(Persistence.NONE);
-  }
-  return app;
-}();
+@visibleForTesting
+Future<FirebaseApp> loadIsolatedStudentSetPasswordApp({
+  IsolatedFirebaseAppLoader? loader,
+}) {
+  final existing = _isolatedAppFuture;
+  if (existing != null) return existing;
+  late final Future<FirebaseApp> future;
+  future = Future<FirebaseApp>.microtask(() async {
+    try {
+      if (loader != null) return await loader();
+      FirebaseApp? app;
+      for (final candidate in Firebase.apps) {
+        if (candidate.name == _isolatedAppName) {
+          app = candidate;
+          break;
+        }
+      }
+      if (app == null) {
+        try {
+          app = await Firebase.initializeApp(
+            name: _isolatedAppName,
+            options: Firebase.app().options,
+          );
+        } on FirebaseException catch (error) {
+          if (error.code != 'duplicate-app') rethrow;
+          app = Firebase.app(_isolatedAppName);
+        }
+      }
+      if (kIsWeb) {
+        await FirebaseAuth.instanceFor(
+          app: app,
+        ).setPersistence(Persistence.NONE);
+      }
+      return app;
+    } catch (_) {
+      if (identical(_isolatedAppFuture, future)) {
+        _isolatedAppFuture = null;
+      }
+      rethrow;
+    }
+  });
+  _isolatedAppFuture = future;
+  return future;
+}
 
-/// Web page linked from the emailed student login: the student proves the
-/// temporary password and sets a permanent one. The server
-/// (`completeStudentPasswordChange`) enforces every rule; this page always
-/// signs out afterwards so no student session is kept.
+@visibleForTesting
+void resetIsolatedStudentSetPasswordAppForTesting() {
+  _isolatedAppFuture = null;
+}
+
+Future<FirebaseApp> _isolatedApp() => loadIsolatedStudentSetPasswordApp();
+
+/// Set-password page linked from the emailed student login: the student proves
+/// the temporary password and sets a permanent one. On Android mobile phone
+/// browsers this first offers a 1-tap hand-off into the MindMate mobile app;
+/// desktop browsers and in-app launches go straight to the form.
 class StudentSetPasswordPage extends StatefulWidget {
   const StudentSetPasswordPage({
     super.key,
     this.initialStudentId,
+    this.webUri,
     this.repository,
     this.signIn,
     this.signOut,
+    this.onPasswordSet,
+    this.onOpenExternalUrl,
+    this.isWebOverride,
+    this.userAgentOverride,
+    this.androidPackageNameOverride,
   });
 
   static const path = '/student/set-password';
 
-  static bool supports(Uri uri) => uri.path == path;
+  static bool supports(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    final validScheme = switch (scheme) {
+      '' => !uri.hasAuthority,
+      'http' || 'https' => uri.host.isNotEmpty,
+      'mindmate' => uri.host.toLowerCase() == 'open',
+      _ => false,
+    };
+    if (!validScheme) return false;
+    final normalizedPath = uri.path.replaceFirst(RegExp(r'/+$'), '');
+    return normalizedPath == path;
+  }
+
+  /// Decodes query parameters one entry at a time so an invalid UTF-8
+  /// percent-escape in any query entry never crashes deep-link or web routing.
+  static Map<String, String> safeQueryParameters(Uri uri) {
+    if (!uri.hasQuery || uri.query.isEmpty) return const <String, String>{};
+    final result = <String, String>{};
+    for (final segment in uri.query.split('&')) {
+      if (segment.isEmpty) continue;
+      final index = segment.indexOf('=');
+      try {
+        if (index == -1) {
+          result[Uri.decodeQueryComponent(segment)] = '';
+        } else if (index != 0) {
+          final key = Uri.decodeQueryComponent(segment.substring(0, index));
+          final value = Uri.decodeQueryComponent(segment.substring(index + 1));
+          result[key] = value;
+        }
+      } on FormatException {
+        // Skip malformed percent-encoded query entry.
+      } on ArgumentError {
+        // Skip malformed percent-encoded query entry.
+      }
+    }
+    return result;
+  }
+
+  static String? queryParameter(Uri uri, String name) =>
+      safeQueryParameters(uri)[name];
 
   final String? initialStudentId;
+  final Uri? webUri;
   final StudentRosterRepository? repository;
   final StudentSignIn? signIn;
   final Future<void> Function()? signOut;
+  final StudentPasswordSetCallback? onPasswordSet;
+  final void Function(String url)? onOpenExternalUrl;
+  final bool? isWebOverride;
+  final String? userAgentOverride;
+  final String? androidPackageNameOverride;
 
   @override
   State<StudentSetPasswordPage> createState() => _StudentSetPasswordPageState();
@@ -59,17 +211,42 @@ class StudentSetPasswordPage extends StatefulWidget {
 class _StudentSetPasswordPageState extends State<StudentSetPasswordPage> {
   final _formKey = GlobalKey<FormState>();
   late final _studentId = TextEditingController(
-    text: widget.initialStudentId?.trim() ?? '',
+    text: _resolveInitialStudentId(),
   );
+
+  String _resolveInitialStudentId() {
+    final explicit = widget.initialStudentId?.trim() ?? '';
+    if (explicit.isNotEmpty) return explicit;
+    final webUri = widget.webUri;
+    if (webUri == null) return '';
+    return StudentSetPasswordPage.queryParameter(webUri, 'id')?.trim() ?? '';
+  }
   final _temporary = TextEditingController();
   final _password = TextEditingController();
   final _confirmation = TextEditingController();
   bool _saving = false;
   bool _done = false;
   bool _obscure = true;
+  bool _useWebForm = false;
   String? _error;
 
   bool get _hasPrefilledId => _studentId.text.isNotEmpty;
+  bool get _isWeb => widget.isWebOverride ?? kIsWeb;
+  Uri get _effectiveWebUri => widget.webUri ?? Uri.base;
+  String get _effectiveUserAgent =>
+      widget.userAgentOverride ?? browserUserAgent();
+  String get _effectiveAndroidPackageName =>
+      widget.androidPackageNameOverride ??
+      AppEnvironmentConfig.expectedAndroidPackageName;
+  bool get _webBypassRequested =>
+      StudentSetPasswordPage.queryParameter(_effectiveWebUri, 'web')?.trim() ==
+      '1';
+  bool get _shouldShowMobileAppHandoff =>
+      !_useWebForm &&
+      !_done &&
+      _isWeb &&
+      !_webBypassRequested &&
+      isAndroidMobileBrowser(_effectiveUserAgent);
 
   @override
   void dispose() {
@@ -78,6 +255,16 @@ class _StudentSetPasswordPageState extends State<StudentSetPasswordPage> {
     _password.dispose();
     _confirmation.dispose();
     super.dispose();
+  }
+
+  void _openInAndroidApp() {
+    final studentId = _studentId.text.trim();
+    final intentUri = buildAndroidSetPasswordIntentUri(
+      webUri: _effectiveWebUri,
+      androidPackageName: _effectiveAndroidPackageName,
+      studentId: studentId.isNotEmpty ? studentId : widget.initialStudentId,
+    );
+    (widget.onOpenExternalUrl ?? assignBrowserLocation)(intentUri);
   }
 
   Future<void> _signIn(String email, String password) async {
@@ -99,7 +286,7 @@ class _StudentSetPasswordPageState extends State<StudentSetPasswordPage> {
       StudentRosterRepository(
         functions: FirebaseFunctions.instanceFor(
           app: await _isolatedApp(),
-          region: 'us-central1',
+          region: AppEnvironmentConfig.functionsRegion,
         ),
       );
 
@@ -131,6 +318,8 @@ class _StudentSetPasswordPageState extends State<StudentSetPasswordPage> {
   Future<void> _submit() async {
     if (_saving || !_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
+    final studentId = _studentId.text.trim();
+    final newPassword = _password.text;
     setState(() {
       _saving = true;
       _error = null;
@@ -140,21 +329,95 @@ class _StudentSetPasswordPageState extends State<StudentSetPasswordPage> {
       // Copy-paste from an email often brings spaces; generated IDs and
       // temporary passwords never contain them.
       await _signIn(
-        AuthRepository.studentAuthAliasEmail(_studentId.text.trim()),
+        AuthRepository.studentAuthAliasEmail(studentId),
         _temporary.text.trim(),
       );
-      await (await _repository()).completePasswordChange(_password.text);
+      await (await _repository()).completePasswordChange(newPassword);
     } catch (e) {
       error = _messageFor(e);
     } finally {
       await _signOut().catchError((_) {});
     }
     if (!mounted) return;
+    if (error == null && widget.onPasswordSet != null) {
+      try {
+        await widget.onPasswordSet!(context, studentId, newPassword);
+      } catch (e, stackTrace) {
+        debugPrint('Post-password-set navigation failed: $e');
+        debugPrintStack(stackTrace: stackTrace);
+      }
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _done = true;
+      });
+      return;
+    }
     setState(() {
       _saving = false;
       _error = error;
       _done = error == null;
     });
+  }
+
+  Widget _mobileAppHandoff(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Icon(
+          Icons.phone_android_outlined,
+          size: 56,
+          color: theme.colorScheme.primary,
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Open MindMate to set your password',
+          style: theme.textTheme.headlineSmall,
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Continue in the MindMate mobile app to change your temporary '
+          'password and sign in to your account.',
+          textAlign: TextAlign.center,
+        ),
+        if (_hasPrefilledId) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              'Student ID: ${_studentId.text}',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 24),
+        FilledButton(
+          onPressed: _openInAndroidApp,
+          child: const Text('Open MindMate app'),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton(
+          onPressed: () => setState(() => _useWebForm = true),
+          child: const Text('Continue in browser instead'),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'If MindMate is not installed on this phone yet, you can still set '
+          'your password right here in your browser.',
+          style: theme.textTheme.bodySmall,
+          textAlign: TextAlign.center,
+        ),
+      ],
+    );
   }
 
   Widget _field(
@@ -312,7 +575,11 @@ class _StudentSetPasswordPageState extends State<StudentSetPasswordPage> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: _done ? _success(context) : _form(context),
+              child: _done
+                  ? _success(context)
+                  : _shouldShowMobileAppHandoff
+                  ? _mobileAppHandoff(context)
+                  : _form(context),
             ),
           ),
         ),

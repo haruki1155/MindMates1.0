@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/assessment_provider.dart';
 import '../../../providers/user_provider.dart';
+import '../../../routes/route_generator.dart';
 import '../../../routes/route_names.dart';
 import '../../authentication/auth_flow_routes.dart';
 
@@ -45,6 +46,23 @@ class _SplashScreenState extends State<SplashScreen>
     _openNextScreen();
   }
 
+  void _navigateFromSplash(String routeName) {
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    if (route == null || route.isCurrent) {
+      navigator.pushReplacementNamed(routeName);
+      return;
+    }
+    if (route.isActive) {
+      final settings = RouteSettings(name: routeName);
+      final newRoute =
+          navigator.widget.onGenerateRoute?.call(settings) ??
+          RouteGenerator.generateRoute(settings);
+      navigator.replace<dynamic>(oldRoute: route, newRoute: newRoute);
+    }
+  }
+
   Future<void> _openNextScreen() async {
     await Future<void>.delayed(const Duration(milliseconds: 1900));
     if (!mounted) return;
@@ -61,21 +79,18 @@ class _SplashScreenState extends State<SplashScreen>
         // screen resumes exactly that.
         final unfinishedStudentSetup = authProvider.currentUserIsStudentAlias;
         if (unfinishedStudentSetup && !authProvider.currentUserEmailVerified) {
-          if (mounted) {
-            Navigator.of(
-              context,
-            ).pushReplacementNamed(RouteNames.emailVerification);
-          }
+          _navigateFromSplash(RouteNames.emailVerification);
           return;
         }
         final profileLoaded = await userProvider.loadProfile(userId);
+        if (!mounted) return;
+        if (authProvider.authenticatedUserId != userId) {
+          _navigateFromSplash(RouteNames.login);
+          return;
+        }
         if (!profileLoaded || userProvider.user == null) {
           if (unfinishedStudentSetup) {
-            if (mounted) {
-              Navigator.of(
-                context,
-              ).pushReplacementNamed(RouteNames.emailVerification);
-            }
+            _navigateFromSplash(RouteNames.emailVerification);
             return;
           }
           throw StateError('Your profile could not be loaded.');
@@ -86,35 +101,42 @@ class _SplashScreenState extends State<SplashScreen>
             !authEmail.endsWith('@mindmate.local') &&
             !authProvider.currentUserEmailVerified) {
           routeName = RouteNames.emailVerification;
-          if (mounted) {
-            Navigator.of(context).pushReplacementNamed(routeName);
-          }
+          _navigateFromSplash(routeName);
           return;
         }
         final gateRoute = gateRouteForUser(userProvider.user!);
         if (gateRoute != null) {
           routeName = gateRoute;
-          if (mounted) {
-            Navigator.of(context).pushReplacementNamed(routeName);
-          }
+          _navigateFromSplash(routeName);
           return;
         }
         final completed = await assessmentProvider
             .ensureQuickAssessmentCompletion(userId);
+        if (!mounted) return;
+        if (authProvider.authenticatedUserId != userId) {
+          _navigateFromSplash(RouteNames.login);
+          return;
+        }
         if (completed && userProvider.user?.quickAssessmentCompleted != true) {
           await userProvider.loadProfile(userId);
+          if (!mounted) return;
+          if (authProvider.authenticatedUserId != userId) {
+            _navigateFromSplash(RouteNames.login);
+            return;
+          }
         }
         routeName = destinationAfterAuthentication(
           hasCompletedQuickAssessment: completed,
         );
       } catch (error) {
         debugPrint('Unable to verify assessment status on startup: $error');
-        await authProvider.signOut();
+        if (!mounted) return;
+        if (authProvider.authenticatedUserId == userId) {
+          await authProvider.signOut();
+        }
       }
     }
-    if (!mounted) return;
-
-    Navigator.of(context).pushReplacementNamed(routeName);
+    _navigateFromSplash(routeName);
   }
 
   @override
